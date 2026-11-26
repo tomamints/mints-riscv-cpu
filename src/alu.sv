@@ -42,7 +42,11 @@ module alu (
 	assign sltu = { {XLEN - 1{1'b0}} , (op1 < op2) };
 
 	always_comb begin
-		if (ctrl.is_aluop) begin
+		if (ctrl.is_aluop && ctrl.itype == INST_R && !ctrl.is_op32 && ctrl.funct7 == FUNCT7_CZERO) begin
+			// Zicond tests the full XLEN-bit second source. Both inputs use
+			// the same execute-stage forwarding as ordinary register ALU ops.
+			result = ((op2 == '0) == (ctrl.funct3 == 3'b101)) ? '0 : op1;
+		end else if (ctrl.is_aluop) begin
 			case (ctrl.funct3)
 				3'b000: result = (ctrl.itype == INST_I || ctrl.funct7 == 7'b0000000) ? sel_w(ctrl.is_op32, add32, add) : sel_w(ctrl.is_op32, sub32, sub);
 				3'b001: result = sel_w(ctrl.is_op32,sll32,sll);

@@ -1,6 +1,7 @@
 import eei::*;
 
 package corectrl;
+	localparam logic [6:0] FUNCT7_CZERO = 7'b0000111;
 	typedef enum logic [5:0]{
 		INST_X = 6'b000000,
 		INST_R = 6'b000001,

@@ -82,6 +82,38 @@ hpm_read:
     bne t3, t2, fail
     j pass
 
+#elif defined(TEST_zicond)
+    li t0, 0x8000000000000123
+    li t1, 0x100000000      /* Nonzero only in the high word. */
+    /* Use .insn so the baseline assembler flags need no new extension. */
+    .insn r 0x33, 5, 0x07, t2, t0, zero  /* czero.eqz */
+    bnez t2, fail
+    .insn r 0x33, 7, 0x07, t2, t0, zero  /* czero.nez */
+    bne t2, t0, fail
+    .insn r 0x33, 5, 0x07, t2, t0, t1
+    bne t2, t0, fail
+    .insn r 0x33, 7, 0x07, t2, t0, t1
+    bnez t2, fail
+
+    /* Forward a condition and then a result without an intervening bubble
+       in the instruction stream. Overlap destination with the value source. */
+    addi t1, zero, 1
+    addi t0, t0, 1
+    .insn r 0x33, 5, 0x07, t0, t0, t1
+    .insn r 0x33, 7, 0x07, t2, t0, zero
+    li t3, 0x8000000000000124
+    bne t2, t3, fail
+    .insn r 0x33, 7, 0x07, zero, t2, zero
+    bnez zero, fail
+    j pass
+
+#elif defined(TEST_zicond_illegal)
+    la s0, zicond_bad_word
+    li s1, 2
+zicond_bad_word:
+    .insn r 0x3b, 5, 0x07, t0, t1, t2   /* No czero.eqz on OP-32. */
+    j fail
+
 #elif defined(TEST_pmp_upper_bank)
     li t0, -1
     .irp csr, pmpcfg2, pmpaddr8, pmpaddr9, pmpaddr10, pmpaddr11, pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15
@@ -270,7 +302,7 @@ trap:
     bne t0, s2, fail
     csrw mepc, s3
     mret
-#elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval)
+#elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval) || defined(TEST_zicond_illegal)
     csrr t0, mepc
     bne t0, s0, fail
     csrr t0, mcause

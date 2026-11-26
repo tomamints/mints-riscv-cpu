@@ -44,7 +44,7 @@ def main():
     extensions = config["extensions"]
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = False
-    for name in ("S", "U", "Svbare", "Sv39"):
+    for name in ("S", "U", "Svbare", "Sv39", "Zicond"):
         extensions[name]["supported"] = True
     (output / "sail.json").write_text(json.dumps(config, indent=2) + "\n")
 

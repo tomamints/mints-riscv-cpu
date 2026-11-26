@@ -39,6 +39,47 @@ board cache data arrays use synchronous M10K RAM. The board also enables
 read-only JTAG CPU snapshots. Its 100 Hz kernel setting changes interrupt
 frequency, not CPU frequency or the `riscv_clocksource` timebase.
 
+## RVA23S64 readiness
+
+The target is the mandatory profile in the [ratified RVA23 v1.0 specification](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html).
+The current configuration is an RV64IMAC Linux platform with selected
+extensions, **not** an RVA23S64 implementation. This initial audit tracks
+the requirements inherited from RVA23U64 as well as the S-mode additions.
+“Present” means the feature has a functioning implementation with some
+evidence, not an assertion of full compliance. “Review” includes features
+for which a related facility exists but the profile guarantee is unproven.
+
+| Mandatory requirement | Current state | Evidence or next acceptance check |
+| --- | --- | --- |
+| RV64I, little-endian; M, A, C | Present | Existing RV64 ACT4 and riscv-tests, including exceptions and atomics; track outstanding failures by case |
+| Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
+| Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
+| F, D | Missing | Add FP register state, `fcsr`, NaN boxing, rounding and exception flags, memory operations and arithmetic. Check state save/restore and run an LP64D workload before claiming the milestone |
+| B; Zcb | Missing | Add and test the required bit-manipulation and additional compressed instruction sets |
+| V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
+| Zfhmin, Zfa | Missing | Depend on scalar FP state. Test format conversion, NaN handling and rounding/flags |
+| Zimop, Zcmop, Zawrs | Missing | CPU decode and, for Zawrs, reservation/interrupt interaction tests |
+| Zihintpause, Zihintntl | Review | Audit the hint encodings and architectural behavior even when the hints do not change performance |
+| Zihpm | Review | The HPM CSR ranges exist, with no active programmable HPM counters. Audit required user access and counter semantics against the profile |
+| Ziccif, Ziccrse, Ziccamoa, Zicclsm, Za64rs | Review | Validate instruction-fetch atomicity, LR/SC progress and reservation granularity, required atomics and misaligned memory behavior under the declared PMAs |
+| Zic64b | Missing | Both caches currently use 32-byte lines. Validate 64-byte cache blocks, boundaries and data consistency in a new configuration |
+| Zicbom, Zicboz | Missing | Add architectural cache-management and zeroing operations, permissions and ordering; test under concurrent memory activity |
+| Zicbop | Review | Check the prefetch encodings, compatibility with existing decode and allowed no-op behavior |
+| Zkt | Review | Establish data-independent latency for instructions covered by the extension. Functional test passes do not show that guarantee |
+| Supm, Ssnpm | Missing | Add pointer masking and check privilege selection and interaction with translation |
+| Svbare, Sv39, Sstvecd | Present | Existing mode-switch, page-table and trap-vector tests; retain Linux boot as a regression |
+| Svade, Ssccptr, Sstvala | Review | Existing A/D fault logic, hardware PTW and `stval` plumbing. Check the full required fault cases and PMAs |
+| Ssu64xl | Present | `sstatus.UXL` exposes 64-bit UXLEN, as used by the Linux userspace |
+| Sscounterenw | Review | Audit enable-bit writability against the implemented counters |
+| Ss1p13 | Missing as a target | The current ACT4 target declares supervisor version 1.12. Audit the 1.13 requirements and move the declaration only with matched coverage |
+| Svpbmt, Svinval, Svnapot | Missing | Check reserved PTE encodings, memory type propagation, invalidation and contiguous translations |
+| Sstc, Sscofpmf | Missing | Direct supervisor timer compare and HPM filtering/overflow tests |
+| Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Missing | Add hypervisor state and two-stage translation. Verify guest traps, state-enable/counter behavior and each required guest translation mode |
+
+The RVA23S64 audit is separate from the physical DE0-CV Linux results. The
+initial Zicond result is a simulator result. See
+[the verification scope and reproduction commands](TEST_STATUS.md#rv64-act4-sail-and-spike).
+
 ## Board GPIO
 
 The board-only `SVCPU_BOARD_GPIO=1` build exposes a small MMIO peripheral at

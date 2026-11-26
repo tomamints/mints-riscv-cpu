@@ -71,6 +71,7 @@ module inst_decoder(
 					7'b0000000: valid_pre = T; // RV64I
 					7'b0100000: valid_pre = (f3 == 3'b000) || (f3 == 3'b101); // SUB, SRA
 					7'b0000001: valid_pre = T; // RV64M (MUL/DIV/REM)
+					FUNCT7_CZERO: valid_pre = (f3 == 3'b101) || (f3 == 3'b111); // Zicond
 					default   : valid_pre = F;
 				endcase
 			end

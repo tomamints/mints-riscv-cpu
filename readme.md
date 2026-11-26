@@ -61,6 +61,7 @@ table below for the settings used by the two Linux environments.
 
 These are prototype results, not a claim of complete RISC-V certification or
 production readiness. See [verification results and limitations](Docs/TEST_STATUS.md).
+The [RVA23S64 requirements audit](Docs/CURRENT_STATUS.md#rva23s64-readiness) tracks the gap to that profile.
 
 ## Performance checkpoint
 

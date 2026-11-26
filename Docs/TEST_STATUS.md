@@ -27,8 +27,9 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 11/11 | CSR and trap checks, `FENCE.I`, `REMW` by zero, the inactive PMP CSR bank, and locked PMP entries |
-| RV64 ACT4 | 296/357 | Verilator 5.046, with 132/132 unprivileged and 164/225 privileged tests passing (72/80 PMP) |
+| Directed RV64 regression | 13/13 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, and Zicond including an illegal encoding |
+| RV64 ACT4 baseline replay | 296/357 | Same pre-Zicond ELF fixture on Verilator 5.046, no new failing cases. 132/132 unprivileged and 164/225 privileged (72/80 PMP). |
+| RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
 | Delayed-memory `fence.i` regression | Recorded pass after store-drain fix | Directed posted-store/latency tests, distinct from ordinary zero/short-latency ISA tests |
@@ -153,6 +154,14 @@ Set `ACT4_SUITES=Exceptions` to select just the exception suite. The generated
 configuration, ELF hashes, and individual results are kept under
 `build/act4/run.*/`. The runner reports reference generation and MiNTs
 simulation exit codes independently.
+
+`ACT4_SUITES=Zicond bash tools/run-act4.sh` generates the two RV64 Zicond
+tests with the extension enabled in both UDB and Sail. The Zicond-capable
+RTL also passed the directed checks for a condition that is nonzero only
+above bit 31, back-to-back forwarding, and rejection of an OP-32 encoding.
+The pre-Zicond fixture is reported separately so that changes in the
+generated test set do not appear as changes in RTL pass rate. No FPGA
+rebuild or physical Zicond test is recorded for this revision.
 
 To test a new RTL revision against the exact same ACT4 payloads, replay the
 existing run and compare its results with the new run:
