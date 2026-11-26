@@ -21,7 +21,7 @@ all regressions on the latest commit.
 | Board SPI polling optimization | Physical comparison | Initial sector-check command 85.279777 s → 5.679393 s; same content hash, includes kernel buffering/read-ahead |
 | Private kernel-source view | Pass | Original sources preserved; repeatable private view and rejection of unexpected edits/context drift |
 | File verifier | Host failure tests and physical RAM-file test pass | Independent pattern, overwrite/corruption/truncation/extra-data/symlink checks; 64 KiB file verified in RAM and on FAT32 after remount |
-| Quartus implementation | Pass | 17,269 ALMs, all four corners pass setup/hold/recovery/removal at 20 MHz, 84 pins checked |
+| Quartus implementation | Pass | 17,315 / 18,480 ALMs. At 20 MHz, all four corners pass setup/hold/recovery/removal with worst setup +3.512 ns and worst hold +0.073 ns. |
 | JTAG image transfer | Pass | SD-enabled image's 608,569 words written and read back before CPU release |
 | 64-bit timer probe | Pass on board | High bits, low-word rollover, monotonic reads and timer-compare expiry/clear |
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
@@ -49,6 +49,14 @@ Follow [the board guide](../fpga/de0-cv/soc/README.md). Expected behavior includ
 3. `current_clocksource` reports `riscv_clocksource`.
 4. Timer/serial interrupt counts increase; file and load commands complete.
 5. Sleep and an idle interval do not prevent subsequent command responses.
+
+The RV64 regression checkpoint with the `REMW` and PMP CSR changes was
+retested on hardware. JTAG read back all 608,569 image words before CPU
+release. At the Linux 6.12 BusyBox prompt, UART commands confirmed
+`riscv_clocksource`, a temporary RAM-file write/read/remove, and responsiveness
+after `sleep 1`. For automated UART tests, send one command at a time and
+pace the characters if needed. A single unpaced long write caused an RX
+overrun during this check.
 
 A 1 MiB transfer from `/dev/zero` to `/dev/null` is a load check, not a complete
 SDRAM test. The standalone SDRAM test and JTAG loaded-word verification have
@@ -126,8 +134,9 @@ External interrupt injection is outside the harness scope.
 The tested unprivileged suite passes all 132 cases, including
 `M-remw-00`. The eight inactive PMP entries (8–15) read as zero and
 ignore writes through their address CSRs and `pmpcfg2`. This does not add
-protection regions. The PMP suite passes 20 of 80 tests, so full PMP
-specification coverage is not established.
+protection regions. The PMP suite passes 20 of 80 tests. Locked-entry
+behavior remains unresolved, so this result does not establish full PMP
+conformance.
 
 ```sh
 bash tools/run-act4.sh
