@@ -93,8 +93,10 @@ profile. They are selected configurations, not the maximum capacities of the RTL
 | Linux userspace | BusyBox autotest | Interactive BusyBox shell |
 
 The plain Makefile defaults differ from the Linux simulator rebuild profile.
-No controlled benchmark has yet quantified the performance difference between
-these profiles. See [current status](Docs/CURRENT_STATUS.md) for details.
+A separate [bare-metal benchmark comparison](Docs/PERFORMANCE_COUNTERS.md#controlled-bare-metal-comparison)
+compares these CPU configurations in Verilator using identical ELFs and
+simulated RAM. No physical-board performance comparison is claimed. See
+[current status](Docs/CURRENT_STATUS.md) for details.
 
 ## Run in Verilator
 

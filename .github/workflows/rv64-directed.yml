@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check ACT4 comparison tool
+        run: python3 -m unittest discover -s tools/act4 -p test_compare.py
       - name: Build the pinned Verilator toolchain
         run: docker build -f Dockerfile.linux -t mints-linux-verilator:5.046 .
       - name: Run the RV64 directed tests

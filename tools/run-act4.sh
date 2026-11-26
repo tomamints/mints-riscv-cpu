@@ -6,16 +6,25 @@ repo=$PWD
 revision=${ACT4_REVISION:-98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924}
 simulator=${VERILATOR_IMAGE:-mints-linux-verilator:5.046}
 jobs=${JOBS:-4}
+timeout=${TEST_TIMEOUT:-10}
 
-if [[ $# -gt 1 ]]; then
-    echo "Usage: $0 [path-to-act4-checkout]" >&2
+replay=
+if [[ $# -eq 2 && $1 == --replay ]]; then
+    replay=$(cd "$2" && pwd)
+elif [[ $# -gt 1 || ${1:-} == --replay ]]; then
+    echo "Usage: $0 [path-to-act4-checkout] | --replay ACT4_RUN_DIR" >&2
     exit 2
 fi
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
 echo "ACT4 output $out"
-if [[ $# -eq 1 ]]; then
+git rev-parse HEAD > "$out/mints-revision"
+git status --short --untracked-files=normal > "$out/mints-status"
+docker image inspect "$simulator" --format '{{.Id}}' > "$out/simulator-image"
+if [[ -n $replay ]]; then
+    python3 tools/act4/compare.py stage "$replay" "$out"
+elif [[ $# -eq 1 ]]; then
     source=$(cd "$1" && pwd)
     # Include local source edits while keeping generation in an isolated copy.
     mkdir "$out/source"
@@ -30,25 +39,32 @@ else
     git -C "$out/source" rev-parse HEAD > "$out/source-revision"
 fi
 
-python3 tools/act4/prepare.py "$out/source" "$out/config"
-if [[ -n ${ACT4_IMAGE:-} ]]; then
-    generator=$ACT4_IMAGE
-else
-    generator=mints-act4:sail-0.16
-    docker build -t "$generator" tools/act4
-fi
-docker image inspect "$generator" --format '{{.Id}}' > "$out/generator-image"
 generation_status=0
-docker run --rm --init -e MISE_TRUSTED_CONFIG_PATHS=/act4 \
-    -v "$out/source:/act4" -v "$out/config:/cfg:ro" -v "$out:/work" \
-    "$generator" bash -ec '
-        make tests WORKDIR=/work/generated JOBS="$1"
-        mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
-            --jobs "$1" --extensions "$2" --keep-going
-    ' act4 "$jobs" "${ACT4_SUITES:-all}" 2>&1 | tee "$out/generate.log" || generation_status=$?
+if [[ -z $replay ]]; then
+    python3 tools/act4/prepare.py "$out/source" "$out/config"
+    if [[ -n ${ACT4_IMAGE:-} ]]; then
+        generator=$ACT4_IMAGE
+    else
+        generator=mints-act4:sail-0.16
+        docker build -t "$generator" tools/act4
+    fi
+    docker image inspect "$generator" --format '{{.Id}}' > "$out/generator-image"
+    docker run --rm --init -e MISE_TRUSTED_CONFIG_PATHS=/act4 \
+        -v "$out/source:/act4" -v "$out/config:/cfg:ro" -v "$out:/work" \
+        "$generator" bash -ec '
+            make tests WORKDIR=/work/generated JOBS="$1"
+            mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
+                --jobs "$1" --extensions "$2" --keep-going
+        ' act4 "$jobs" "${ACT4_SUITES:-all}" 2>&1 | tee "$out/generate.log" || generation_status=$?
+else
+    echo "Reusing verified ACT4 ELFs from $replay"
+fi
 
+printf '%s\n' "$generation_status" > "$out/generation-exit"
+printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
-docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_JOBS="$jobs" \
+docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
     -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
+printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
 (( generation_status == 0 && simulation_status == 0 ))

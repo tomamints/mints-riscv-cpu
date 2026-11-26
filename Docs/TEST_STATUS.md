@@ -154,6 +154,28 @@ configuration, ELF hashes, and individual results are kept under
 `build/act4/run.*/`. The runner reports reference generation and MiNTs
 simulation exit codes independently.
 
+To test a new RTL revision against the exact same ACT4 payloads, replay the
+existing run and compare its results with the new run:
+
+```sh
+bash tools/run-act4.sh --replay build/act4/run.BASELINE
+python3 tools/act4/compare.py compare build/act4/run.BASELINE build/act4/run.CANDIDATE
+```
+
+Replay verifies the recorded ELF hashes, copies the fixture to a new run
+directory, and rebuilds the simulator from the current checkout. The original
+run is not modified. Use the output directory printed by the replay command as
+the candidate. The test runner exits nonzero when any test fails, including
+known failures. The comparison separately reports new passes and regressions
+for identical inputs. It exits 1 for a newly failing case and 2 if the runs
+cannot be compared, such as when a result is missing or an ELF hash differs.
+Keep the initial fixture and its outputs outside Git.
+
+The `a0588a9` RTL was replayed on the existing 357-ELF fixture and reproduced
+296 passes, including 132/132 unprivileged and 72/80 PMP. Relative to the
+older 225-pass run on that same fixture, 71 cases gained a pass and none
+lost one. This is not an architectural certification result.
+
 For a short seeded M-mode comparison, replace the example path with the ACT4
 output directory printed by the runner.
 
@@ -178,7 +200,8 @@ SPIKE_BIN=/path/to/linux/spike RV64_DIFF_COUNT=50000 \
   bash tools/test-rv64-differential.sh build/act4/run.ABC123 12345
 ```
 
-The assembly, ELF and traces are kept under `build/act4/differential.*/`.
+The assembly, ELF, Sail configuration, tool identifiers and traces are kept
+under `build/act4/differential.*/`.
 GitHub Actions runs the directed RV64 tests on changes to `main` and on pull
 requests. ACT4 and the reference comparisons are run separately.
 

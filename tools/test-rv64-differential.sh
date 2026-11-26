@@ -13,6 +13,10 @@ out=$(mktemp -d "$PWD/build/act4/differential.XXXXXX")
 echo "Differential output $out (seed $seed)"
 python3 tools/act4/mixed_workload.py generate "$seed" "$count" > "$out/workload.S"
 printf '%s\n' "$seed" > "$out/seed"
+printf '%s\n' "$count" > "$out/requested-operations"
+cp "$config/sail.json" "$out/sail.json"
+git rev-parse HEAD > "$out/mints-revision"
+docker image inspect "$image" --format '{{.Id}}' > "$out/simulator-image"
 # Allow for traps, divides, and cold misses without forcing every run to be long.
 cycle_limit=$((200000 + 512 * 10#$count))
 inst_limit=$((20000 + 8 * 10#$count))
@@ -32,9 +36,11 @@ docker run --rm --init -e OUT="${out#"$PWD"/}" -e SIM="${RV64_DIFF_SIM:-}" -e CY
         "$SIM" "$OUT/bootrom.hex" "$OUT/workload.bin.hex" "$CYCLES" +TRACE_RETIRE > "$OUT/mints.trace"
     grep -q "test success!" "$OUT/mints.trace"
 '
-docker run --rm --init -v "$out:/run:ro" -v "$config:/cfg:ro" "$sail" sail_riscv_sim \
-    --config /cfg/sail.json --inst-limit "$inst_limit" --trace-instr --trace-gpr --trace-mem /run/workload.elf \
+docker run --rm --init -v "$out:/run:ro" "$sail" sail_riscv_sim \
+    --config /run/sail.json --inst-limit "$inst_limit" --trace-instr --trace-gpr --trace-mem /run/workload.elf \
     > "$out/sail.trace" 2>&1
+docker image inspect "$sail" --format '{{.Id}}' > "$out/sail-image"
+shasum -a 256 "$out/workload.elf" > "$out/workload.sha256"
 end=$(awk '$3 == "trace_end" { print $1 }' "$out/symbols")
 set --
 if [[ -n ${SPIKE_BIN:-} ]]; then
@@ -44,6 +50,7 @@ if [[ -n ${SPIKE_BIN:-} ]]; then
         timeout 120 "/reference/$spike_name" --isa=RV64IMAC_Zicsr_Zifencei --priv=MSU \
         -m0x80000000:0x100000 -l --log-commits /run/workload.elf \
         > "$out/spike.trace" 2>&1
+    shasum -a 256 "$spike_dir/$spike_name" | awk '{ print $1 }' > "$out/spike.sha256"
     set -- --spike "$out/spike.trace"
 fi
 python3 tools/act4/mixed_workload.py compare "$out/sail.trace" "$out/mints.trace" "$end" "$@"

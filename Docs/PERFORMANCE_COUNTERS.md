@@ -121,3 +121,43 @@ ideal scalar in-order CPI
 
 This format keeps optimization decisions tied to measured stall sources rather
 than raw event counts.
+
+## Controlled bare-metal comparison
+
+```sh
+bash tools/run-rv64-benchmarks.sh
+python3 tools/benchmark_results.py compare build/benchmarks/run.BASELINE build/benchmarks/run.CANDIDATE
+```
+
+The runner builds the pinned upstream [riscv-tests integer workloads](https://github.com/riscv-software-src/riscv-tests/tree/3df703cd52d5f0d8224e3c50bf03c6cb70efff98/benchmarks)
+`median`, `multiply` and `vvadd` for RV64IMAC/LP64. To use an existing
+pinned checkout, pass its path as the first argument. Otherwise the runner
+uses the checkout prepared by `tools/setup-riscv-tests.sh`. The upstream
+kernels, input data and result checks are unchanged. A small standalone
+port replaces the runtime and puts retired marker instructions at the two
+`setStats` calls. The difference in retire order and cycle count between
+these markers measures the workload region, including call/return overhead
+at its boundaries. Boot, final result checking and UART output are outside
+the interval. Cache preallocation is disabled.
+
+Each ELF is built once and run twice on each simulator profile. Both repeats
+must produce the same counts and pass the workload's result check. The
+runner saves the ELF hashes, compiler flags, profile definitions, raw traces
+and `benchmark.json`. The comparison command rejects mismatched ELFs,
+toolchain images and profile definitions so that a change in the workloads
+does not masquerade as an RTL improvement.
+
+Initial measurement using the `a0588a9` RTL:
+
+| Workload | Instructions (both) | Large cycles | Large CPI | Board-sized cycles | Board-sized CPI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| median | 4,651 | 8,267 | 1.777 | 11,193 | 2.407 |
+| multiply | 24,192 | 29,143 | 1.205 | 49,368 | 2.041 |
+| vvadd | 2,413 | 4,352 | 1.804 | 5,798 | 2.403 |
+
+The large profile uses 4/16 KiB instruction/data caches and branch prediction.
+The board-sized profile uses 1/1 KiB synchronous caches and disables
+prediction. Both use Verilator's simulated RAM rather than physical SDRAM.
+Several configuration variables change together, so these numbers do not
+isolate the effect of a single component. They are not wall-clock measurements,
+FPGA performance results, or CoreMark scores.
