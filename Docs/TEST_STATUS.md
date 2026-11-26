@@ -27,9 +27,9 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 7/7 | Machine configuration pointer, HPM access, retired-instruction counting, compressed trap value, `FENCE.I`, and supervisor trap-vector update |
-| RV64 ACT4 | 225/357 | Verilator 5.046, with 131/132 unprivileged and 94/225 privileged tests passing |
-| Seeded Sail comparison | 653/653 retire events across two workloads | M-mode retire PC and integer register writeback, including CSR readback and exception handling |
+| Directed RV64 regression | 9/9 | CSR and trap checks, `FENCE.I`, `REMW` by zero, and the inactive PMP CSR bank |
+| RV64 ACT4 | 244/357 | Verilator 5.046, with 132/132 unprivileged and 112/225 privileged tests passing (20/80 PMP) |
+| Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
 | Delayed-memory `fence.i` regression | Recorded pass after store-drain fix | Directed posted-store/latency tests, distinct from ordinary zero/short-latency ISA tests |
 
@@ -114,7 +114,7 @@ bash tools/test-sdram-native16.sh
 bash tools/test-sdram-bridge64.sh
 ```
 
-## RV64 ACT4 and Sail
+## RV64 ACT4, Sail and Spike
 
 The runner uses upstream riscv-arch-test commit
 `98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924` and Sail 0.16 to generate
@@ -123,8 +123,11 @@ mode and Sv39. The harness can stimulate software and timer interrupts.
 External interrupt injection is outside the harness scope.
 [riscv-arch-test](https://github.com/riscv/riscv-arch-test)
 
-The outstanding unprivileged case is `M-remw-00`. The PMP suite passed 2 of
-80 tests and accounts for most of the outstanding privileged cases.
+The tested unprivileged suite passes all 132 cases, including
+`M-remw-00`. The eight inactive PMP entries (8–15) read as zero and
+ignore writes through their address CSRs and `pmpcfg2`. This does not add
+protection regions. The PMP suite passes 20 of 80 tests, so full PMP
+specification coverage is not established.
 
 ```sh
 bash tools/run-act4.sh
@@ -142,11 +145,26 @@ output directory printed by the runner.
 bash tools/test-rv64-differential.sh build/act4/run.ABC123
 ```
 
-The comparison checks the order of retired PCs and integer register writes
-through arithmetic, compressed instructions, loads/stores, CSR operations,
-and exception return. The recorded workloads used seeds `20261126` and
-`12345`. An optional second argument selects the seed. The assembly, ELF,
-and traces are kept under `build/act4/differential.*/`.
+This checks ordered retire PCs, privilege tags, integer register writeback, and
+the address and value of aligned 64-bit data accesses. The workload exercises
+arithmetic (including zero-divisor word operations), compressed instructions,
+branches, CSR readback and M-mode exception handling. It does not separately
+compare all CSR writes or inject interrupts.
+
+The optional second argument selects the seed. `RV64_DIFF_COUNT` sets the
+number of generated operations (default 128, maximum 50,000). To compare
+against Spike as well, set `SPIKE_BIN` to a Linux Spike executable compatible
+with the Verilator container's architecture. The recorded three-way comparison
+used [Spike at `982f078`](https://github.com/riscv-software-src/riscv-isa-sim/commit/982f078e65ab52d5d9a91248c2178f5399df7783).
+
+```sh
+SPIKE_BIN=/path/to/linux/spike RV64_DIFF_COUNT=50000 \
+  bash tools/test-rv64-differential.sh build/act4/run.ABC123 12345
+```
+
+The assembly, ELF and traces are kept under `build/act4/differential.*/`.
+GitHub Actions runs the directed RV64 tests on changes to `main` and on pull
+requests. ACT4 and the reference comparisons are run separately.
 
 ## Historical architectural reference checks
 

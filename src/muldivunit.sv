@@ -254,7 +254,10 @@ module muldivunit(
 								end
 							end else if (du_signed_divzero)begin
 								state <= Finish;
-								result <= (funct3[1]) ? op1 : '1;//REM:DIV
+								if (funct3[1])
+									result <= is_op32 ? sext_xlen(op1[31:0]) : op1;
+								else
+									result <= '1;
 							end else begin
 								state <= WaitValid;
 							end

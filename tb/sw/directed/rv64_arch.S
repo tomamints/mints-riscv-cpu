@@ -65,6 +65,33 @@ hpm_read:
     bne t0, t1, fail
     j pass
 
+#elif defined(TEST_remw_zero)
+    /* Upper input bits do not contribute to the signed 32-bit result. */
+    li t0, 0xa3f2d7cb9a8076a2
+    li t1, 0x1234567800000000
+    li t2, -0x657f895e
+    remw t3, t0, t1
+    bne t3, t2, fail
+    remuw t3, t0, t1
+    bne t3, t2, fail
+    rem t3, t0, zero
+    bne t3, t0, fail
+    li t0, 0x123456787fffffff
+    li t2, 0x7fffffff
+    remw t3, t0, zero
+    bne t3, t2, fail
+    j pass
+
+#elif defined(TEST_pmp_upper_bank)
+    li t0, -1
+    .irp csr, pmpcfg2, pmpaddr8, pmpaddr9, pmpaddr10, pmpaddr11, pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15
+    csrrw t1, \csr, t0
+    bnez t1, fail
+    csrr t1, \csr
+    bnez t1, fail
+    .endr
+    j pass
+
 #elif defined(TEST_compressed_mtval)
     la s0, compressed_illegal
     li s1, 2

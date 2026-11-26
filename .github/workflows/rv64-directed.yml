@@ -1,0 +1,27 @@
+name: RV64 directed regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rv64-directed-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  directed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build the pinned Verilator toolchain
+        run: docker build -f Dockerfile.linux -t mints-linux-verilator:5.046 .
+      - name: Run the RV64 directed tests
+        run: |
+          docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+            make test-rv64-directed OBJ_DIR=build/rv64-directed/obj \
+            TEST_BUILD_DIR=build/rv64-directed TEST_OUT=build/rv64-directed/results

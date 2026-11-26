@@ -84,6 +84,12 @@ module csrunit (
 	localparam logic [11:0] HPMCOUNTER_FIRST_ADDR  = 12'hc03;
 	localparam logic [11:0] HPMCOUNTER_LAST_ADDR   = 12'hc1f;
 
+	// RV64 PMP exposes a 16-entry CSR bank with eight usable entries.
+	// pmpcfg2 and pmpaddr8–15 are WARL zero and have no storage.
+	localparam logic [11:0] PMPCFG2_ADDR = 12'h3a2;
+	localparam logic [11:0] PMPADDR8_ADDR = 12'h3b8;
+	localparam logic [11:0] PMPADDR15_ADDR = 12'h3bf;
+
 
 	//read masks
 	localparam UIntX SSTATUS_RMASK  = UIntX'(64'h8000_0003_018f_e762);
@@ -852,6 +858,8 @@ module csrunit (
 		begin
 			if ((addr == MENVCFG_ADDR) ||
 				(addr == MCOUNTINHIBIT_ADDR) ||
+				(addr == PMPCFG2_ADDR) ||
+				((addr >= PMPADDR8_ADDR) && (addr <= PMPADDR15_ADDR)) ||
 				((addr >= MHPMEVENT_FIRST_ADDR) &&
 				 (addr <= MHPMEVENT_LAST_ADDR)) ||
 				((addr >= MHPMCOUNTER_FIRST_ADDR) &&
