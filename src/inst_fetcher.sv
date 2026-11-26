@@ -702,10 +702,19 @@ module inst_fetcher #(
         .mem_rdata(mem_if.rdata)
     );
 
+    // Side-effect-free physical memory can fetch a bus word wider than the
+    // instruction. Check its selected first parcel here and its actual
+    // 2- or 4-byte width at issue. Keep the full-word check for translated
+    // fetches and addresses outside RAM/ROM, including MMIO.
+    logic fetch_check_parcel;
+    assign fetch_check_parcel = !need_translate &&
+        ((fetch_pc >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || fetch_pc < MMAP_RAM_LIMIT)) ||
+         (fetch_pc >= MMAP_ROM_BEGIN && fetch_pc <= MMAP_ROM_END));
     pmp_checker #(.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)) pmp_fetch_checker (
         .priv_mode(priv_mode),
-        .access_start(need_translate ? fetch_req_paddr : fetch_pc),
-        .access_size(UIntX'(8)),
+        .access_start(need_translate ? fetch_req_paddr :
+                      (fetch_check_parcel ? {fetch_pc[XLEN-1:3], fetch_start_offset} : fetch_pc)),
+        .access_size(fetch_check_parcel ? UIntX'(2) : UIntX'(8)),
         .access_type(PMP_ACCESS_EXEC),
         .pmpcfg0(pmpcfg0),
         .pmp_regions(pmp_regions),

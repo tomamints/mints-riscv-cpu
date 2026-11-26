@@ -21,10 +21,30 @@ module tb_pmp_prefix #(
     function automatic logic[63:0] random64();
         rng^=rng<<13;rng^=rng>>7;rng^=rng<<17;return rng;
     endfunction
+    // The historical reference bypasses M-mode entirely. Use separate
+    // range arithmetic to evaluate first match and L for M-mode accesses.
+    function automatic logic machine_expected();
+        logic [64:0] access_end, lo, hi;
+        logic permission;
+        if (size == 0) return 1'b1;
+        access_end = {1'b0, start} + {1'b0, size};
+        for (int i = 0; i < 8; i++) begin
+            lo = {1'b0, regions[i].start};
+            hi = {1'b0, regions[i].upper} + 65'(regions[i].upper_inclusive);
+            permission = int'(kind) < 3 && cfg[8*i + int'(kind)];
+            if (regions[i].valid && (regions[i].all || ({1'b0, start} < hi && lo < access_end))) begin
+                if (!regions[i].all && ({1'b0, start} < lo || hi < access_end))
+                    return 1'b0;
+                return !cfg[8*i + 7] || permission;
+            end
+        end
+        return 1'b1;
+    endfunction
+
     int checks=0;
     task automatic check();
         #1;
-        if(actual!==expected)$fatal(1,"PMP mismatch start=%h size=%h cfg=%h mode=%0d kind=%0d",start,size,cfg,mode,kind);
+        if(actual!==(mode == M ? machine_expected() : expected))$fatal(1,"PMP mismatch start=%h size=%h cfg=%h mode=%0d kind=%0d",start,size,cfg,mode,kind);
         checks++;
     endtask
     // Sizes 15/16/17 straddle the narrow/full-width decrement boundary.
@@ -90,6 +110,17 @@ module tb_pmp_prefix #(
                 end
             end
         end
+        // Test M-mode priority and partial matches with a locked 16-byte
+        // NAPOT region overlapping an unlocked lower-numbered TOR region.
+        mode=M; kind=PMP_ACCESS_WRITE; start=64'h1000; size=8;
+        cfg=64'h9808;
+        for(int j=0;j<8;j++)pa[j]=0;
+        pa[0]=64'h402; pa[1]=64'h401;
+        check();                        // Entry 0 wins and skips W.
+        size=16; check();               // Entry 0 matches only half.
+        start=64'h1008; size=8; check(); // Entry 1 wins and denies W.
+        start=64'h1010; check();         // Unmatched M-mode access.
+
         // Mixed TOR/NAPOT/OFF regions, permissions, priority and privilege.
         for(int n=0;n<100000;n++)begin
             mode=PrivMode'(random64()%4);kind=PmpAccessType'(random64()%4);

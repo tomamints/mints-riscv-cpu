@@ -228,6 +228,19 @@ module csrunit (
 	assign pmpaddr5_value = pmpaddr5;
 	assign pmpaddr6_value = pmpaddr6;
 	assign pmpaddr7_value = pmpaddr7;
+
+	// L locks its own address even with A=OFF. A locked TOR entry also
+	// locks the preceding address, which supplies its lower bound.
+	logic [7:0] pmpaddr_locked;
+	for (genvar i = 0; i < 8; i++) begin : g_pmpaddr_lock
+		if (i == 7) begin : g_last
+			assign pmpaddr_locked[i] = pmpcfg0[i*8 + 7];
+		end else begin : g_with_successor
+			assign pmpaddr_locked[i] = pmpcfg0[i*8 + 7] ||
+				(pmpcfg0[(i+1)*8 + 7] && pmpcfg0[(i+1)*8 + 3 +: 2] == 2'b01);
+		end
+	end
+
 	assign satp_value = satp;
 	assign sstatus_sum = mstatus[18];
 	assign sstatus_mxr = mstatus[19];
@@ -805,15 +818,20 @@ module csrunit (
 								MIE      : mie      <= wdata & MIE_WMASK;
 								MCYCLE   : mcycle   <= wdata;
 								MCOUNTEREN : mcounteren <= wdata[31:0];
-							PMPCFG0 : pmpcfg0 <= wdata & PMPCFG0_WMASK;
-							PMPADDR0 : pmpaddr0 <= wdata & PMPADDR_WMASK;
-							PMPADDR1 : pmpaddr1 <= wdata & PMPADDR_WMASK;
-							PMPADDR2 : pmpaddr2 <= wdata & PMPADDR_WMASK;
-							PMPADDR3 : pmpaddr3 <= wdata & PMPADDR_WMASK;
-							PMPADDR4 : pmpaddr4 <= wdata & PMPADDR_WMASK;
-							PMPADDR5 : pmpaddr5 <= wdata & PMPADDR_WMASK;
-							PMPADDR6 : pmpaddr6 <= wdata & PMPADDR_WMASK;
-							PMPADDR7 : pmpaddr7 <= wdata & PMPADDR_WMASK;
+							PMPCFG0 : begin
+								for (int i = 0; i < 8; i++) begin
+									if (!pmpcfg0[i*8 + 7])
+										pmpcfg0[i*8 +: 8] <= wdata[i*8 +: 8] & PMPCFG0_WMASK[i*8 +: 8];
+								end
+							end
+							PMPADDR0 : if (!pmpaddr_locked[0]) pmpaddr0 <= wdata & PMPADDR_WMASK;
+							PMPADDR1 : if (!pmpaddr_locked[1]) pmpaddr1 <= wdata & PMPADDR_WMASK;
+							PMPADDR2 : if (!pmpaddr_locked[2]) pmpaddr2 <= wdata & PMPADDR_WMASK;
+							PMPADDR3 : if (!pmpaddr_locked[3]) pmpaddr3 <= wdata & PMPADDR_WMASK;
+							PMPADDR4 : if (!pmpaddr_locked[4]) pmpaddr4 <= wdata & PMPADDR_WMASK;
+							PMPADDR5 : if (!pmpaddr_locked[5]) pmpaddr5 <= wdata & PMPADDR_WMASK;
+							PMPADDR6 : if (!pmpaddr_locked[6]) pmpaddr6 <= wdata & PMPADDR_WMASK;
+							PMPADDR7 : if (!pmpaddr_locked[7]) pmpaddr7 <= wdata & PMPADDR_WMASK;
 							MSCRATCH : mscratch <= wdata;
 							MEPC     : mepc     <= wdata;
 							MCAUSE   : mcause   <= wdata;

@@ -92,6 +92,113 @@ hpm_read:
     .endr
     j pass
 
+#elif defined(TEST_pmp_lock_csrs)
+    /* Entry 4 is locked TOR. Entry 7 is locked even with A=OFF. */
+    li t0, 0x80000
+    csrw pmpaddr3, t0
+    li t1, 0x80100
+    csrw pmpaddr4, t1
+    li t2, 0x80200
+    csrw pmpaddr7, t2
+    li t3, 0x8000008900000000
+    csrw pmpcfg0, t3
+
+    csrw pmpaddr3, zero
+    csrw pmpaddr4, zero
+    csrw pmpaddr7, zero
+    csrr t4, pmpaddr3
+    bne t4, t0, fail
+    csrr t4, pmpaddr4
+    bne t4, t1, fail
+    csrr t4, pmpaddr7
+    bne t4, t2, fail
+
+    /* Neighbor config and the unrelated address remain writable. */
+    li t0, 0x01000000
+    csrw pmpcfg0, t0
+    or t0, t0, t3
+    csrr t4, pmpcfg0
+    bne t4, t0, fail
+    csrw pmpaddr2, t1
+    csrr t4, pmpaddr2
+    bne t4, t1, fail
+    j pass
+
+#elif defined(TEST_pmp_lock_access)
+    la s4, pmp_payload
+    srli t0, s4, 2
+    ori t0, t0, 1 /* 16-byte NAPOT. */
+    csrw pmpaddr0, t0
+    addi t0, s4, 16
+    srli t0, t0, 2
+    ori t0, t0, 1
+    csrw pmpaddr1, t0
+    li t0, 0x19 /* Unlocked read only still allows a machine store. */
+    csrw pmpcfg0, t0
+    li s5, 0x1234
+    sd s5, 0(s4)
+    ld t0, 0(s4)
+    bne t0, s5, fail
+    li t0, 0x9899 /* Entry 1 locked deny-all, entry 0 locked read-only. */
+    csrw pmpcfg0, t0
+    sfence.vma
+    ld t0, 0(s4)
+    bne t0, s5, fail
+
+    la s0, pmp_store
+    li s1, 7
+    mv s2, s4
+    la s3, after_pmp_store
+pmp_store:
+    sd zero, 0(s4)
+    j fail
+after_pmp_store:
+    ld t0, 0(s4)
+    bne t0, s5, fail
+
+    la s0, pmp_load
+    li s1, 5
+    addi s2, s4, 16
+    la s3, after_pmp_load
+pmp_load:
+    ld t0, 0(s2)
+    j fail
+after_pmp_load:
+    addi s0, s4, 8
+    li s1, 1
+    mv s2, s0
+    la s3, after_pmp_exec
+    jalr zero, 0(s0)
+after_pmp_exec:
+    /* A permitted compressed instruction shares its fetch word with a
+       non-executable TOR entry. The fetch word is not the PMP access. */
+    la t0, pmp_tor_code
+    srli t1, t0, 2
+    csrw pmpaddr2, t1
+    addi t1, t1, 1
+    csrw pmpaddr3, t1
+    addi t1, t1, 1
+    csrw pmpaddr4, t1
+    li t1, 0x888c000000
+    csrs pmpcfg0, t1
+    sfence.vma
+    jalr ra, 2(t0)
+    j pass
+.balign 8
+pmp_tor_code:
+    .option push
+    .option rvc
+    c.nop
+    c.jr ra
+    .option pop
+    .word 0
+.balign 16
+pmp_payload:
+    .dword 0
+    j fail /* Reaching this instruction means the execute check failed. */
+    nop
+    .dword 0, 0
+
 #elif defined(TEST_compressed_mtval)
     la s0, compressed_illegal
     li s1, 2
@@ -154,7 +261,16 @@ supervisor_trap:
 
 .balign 4
 trap:
-#if defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval)
+#if defined(TEST_pmp_lock_access)
+    csrr t0, mepc
+    bne t0, s0, fail
+    csrr t0, mcause
+    bne t0, s1, fail
+    csrr t0, mtval
+    bne t0, s2, fail
+    csrw mepc, s3
+    mret
+#elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval)
     csrr t0, mepc
     bne t0, s0, fail
     csrr t0, mcause

@@ -51,7 +51,7 @@ package eei;
 	} Sv39Fault;
 
 	localparam UIntX MACHINE_IMPLEMENTATION_ID = 1;
-	localparam UIntX PMPCFG0_WMASK = UIntX'(64'h1f1f_1f1f_1f1f_1f1f);
+	localparam UIntX PMPCFG0_WMASK = UIntX'(64'h9f9f_9f9f_9f9f_9f9f);
 	localparam UIntX PMPADDR_WMASK = UIntX'(64'h003f_ffff_ffff_ffff);
 
 	localparam UInt64 MSTATUS_UXL = 64'd2 << 32;
