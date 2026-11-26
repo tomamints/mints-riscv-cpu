@@ -232,14 +232,15 @@ module csrunit (
 	// L locks its own address even with A=OFF. A locked TOR entry also
 	// locks the preceding address, which supplies its lower bound.
 	logic [7:0] pmpaddr_locked;
-	for (genvar i = 0; i < 8; i++) begin : g_pmpaddr_lock
-		if (i == 7) begin : g_last
-			assign pmpaddr_locked[i] = pmpcfg0[i*8 + 7];
-		end else begin : g_with_successor
-			assign pmpaddr_locked[i] = pmpcfg0[i*8 + 7] ||
-				(pmpcfg0[(i+1)*8 + 7] && pmpcfg0[(i+1)*8 + 3 +: 2] == 2'b01);
+	genvar pmp_lock_index;
+	generate
+		for (pmp_lock_index = 0; pmp_lock_index < 7; pmp_lock_index = pmp_lock_index + 1) begin : g_pmpaddr_lock
+			localparam int BIT_BASE = 8*pmp_lock_index;
+			assign pmpaddr_locked[pmp_lock_index] = pmpcfg0[BIT_BASE + 7] ||
+				(pmpcfg0[BIT_BASE + 15] && pmpcfg0[BIT_BASE + 11 +: 2] == 2'b01);
 		end
-	end
+	endgenerate
+	assign pmpaddr_locked[7] = pmpcfg0[63];
 
 	assign satp_value = satp;
 	assign sstatus_sum = mstatus[18];
