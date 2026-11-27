@@ -17,6 +17,9 @@ module csrunit (
 	input  logic [4:0]  rs1_addr,
 	input  UIntX rs1_data,
 	input  logic can_intr,
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	input  logic fp_fpr_write_commit,
+`endif
 	output UIntX rdata,
 	output PrivMode mode,
 	output logic raise_trap,
@@ -46,7 +49,12 @@ module csrunit (
 );
 
 //WMASK determines which bit can change or not. WARL can write anything but read legal.
-	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) ;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	localparam UIntX FP_FS_WMASK = UIntX'(64'h0000_0000_0000_6000);
+`else
+	localparam UIntX FP_FS_WMASK = '0;
+`endif
+	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK;
 	localparam UIntX MTVEC_WMASK  = 64'hffff_ffff_ffff_fffd; //MTVECは[1:0]はMODE設定
 	localparam UIntX MEDELEG_WMASK  = 64'hffff_ffff_ffff_f7ff;
 	localparam UIntX MIDELEG_WMASK  = UIntX'(64'h0000_0000_0000_0222);
@@ -59,7 +67,7 @@ module csrunit (
 	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa);
 	localparam UIntX MCYCLE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MINSTRET_WMASK = 64'hffff_ffff_ffff_ffff;
-	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122);
+	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122) | FP_FS_WMASK;
 	localparam UIntX SIP_WMASK      = UIntX'(64'h0000_0000_0000_0022);
 	localparam UIntX SIE_WMASK      = UIntX'(64'h0000_0000_0000_0222);
 	localparam UIntX SCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007);
@@ -151,6 +159,18 @@ module csrunit (
 
 	logic expt_unimplemented_csr;
 	assign expt_unimplemented_csr = ctrl.is_csr && !csr_implemented;
+
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	localparam logic [11:0] FFLAGS_ADDR = 12'h001;
+	localparam logic [11:0] FRM_ADDR = 12'h002;
+	localparam logic [11:0] FCSR_ADDR = 12'h003;
+	logic [7:0] fcsr;
+	logic expt_fp_off;
+	assign expt_fp_off = (mstatus[14:13] == 2'b00) &&
+		((ctrl.is_csr && csr_is_fp(csr_addr)) || ctrl.fp_op != FP_NONE);
+`else
+	wire expt_fp_off = 1'b0;
+`endif
 
 	// expt_write_readonly_csr: 書き込み系で、書き込み禁止CSRにアクセスしたとき
 	logic expt_write_readonly_csr;
@@ -293,7 +313,15 @@ module csrunit (
 
 	//Supevisor mode CSR
 	UIntX  sstatus , stvec, sscratch, sip, sie, sepc, scause, stval;
-	assign sstatus = mstatus & SSTATUS_RMASK;
+	UIntX mstatus_read;
+	always_comb begin
+		mstatus_read = mstatus;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		// SD is a read-only summary. Neither VS nor XS is implemented.
+		mstatus_read[XLEN-1] = mstatus[14:13] == 2'b11;
+`endif
+	end
+	assign sstatus = mstatus_read & SSTATUS_RMASK;
 	UInt32 scounteren;
 	logic senvcfg_fiom;
 
@@ -347,12 +375,12 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr) begin
+		end else if (expt_unimplemented_csr || expt_fp_off) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -439,7 +467,12 @@ module csrunit (
 			MIMPID  : rdata = MACHINE_IMPLEMENTATION_ID;
 			MHARTID : rdata = mhartid;
 			MCONFIGPTR: rdata = '0; // No machine configuration data structure.
-			MSTATUS : rdata = mstatus;
+			MSTATUS : rdata = mstatus_read;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			FFLAGS_ADDR : rdata = UIntX'(fcsr[4:0]);
+			FRM_ADDR    : rdata = UIntX'(fcsr[7:5]);
+			FCSR_ADDR   : rdata = UIntX'(fcsr);
+`endif
 			MTVEC   : rdata = mtvec;
 			MEDELEG   : rdata = medeleg;
 			MIDELEG   : rdata = mideleg;
@@ -491,6 +524,11 @@ module csrunit (
 		// write mask
 		case (csr_addr)
 			MSTATUS  : wmask = MSTATUS_WMASK;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			FFLAGS_ADDR : wmask = UIntX'(8'h1f);
+			FRM_ADDR    : wmask = UIntX'(8'h07);
+			FCSR_ADDR   : wmask = UIntX'(8'hff);
+`endif
 			MTVEC    : wmask = MTVEC_WMASK;
 			MEDELEG    : wmask = MEDELEG_WMASK;
 			MIDELEG    : wmask = MIDELEG_WMASK;
@@ -587,6 +625,9 @@ module csrunit (
 		if (!rst) begin
 			mode     <=  M;
 			mstatus  <=  MSTATUS_UXL | MSTATUS_SXL;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			fcsr     <= '0;
+`endif
 			mtvec    <= '0;
 			medeleg    <= '0;
 			mideleg    <= '0;
@@ -767,6 +808,10 @@ module csrunit (
 					end
 					mode <= trap_mode_next;
 				end else begin
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+					if (fp_fpr_write_commit || (csr_write_en && csr_is_fp(csr_addr)))
+						mstatus[14:13] <= 2'b11;
+`endif
 					if (csr_write_en) begin
 `ifndef SYNTHESIS
 						if ($test$plusargs("TRACE_CSR") && (
@@ -812,6 +857,11 @@ module csrunit (
 `endif
 						case (csr_addr) //これらはそれぞれのCSRレジスタにwdataを入れている。
 							MSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata);
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+							FFLAGS_ADDR : fcsr[4:0] <= wdata[4:0];
+							FRM_ADDR    : fcsr[7:5] <= wdata[2:0];
+							FCSR_ADDR   : fcsr      <= wdata[7:0];
+`endif
 							MTVEC    : mtvec    <= wdata;
 							MEDELEG    : medeleg    <= wdata;
 							MIDELEG   : mideleg    <= wdata;
@@ -861,6 +911,9 @@ module csrunit (
 	);
 		UIntX result;
 		result = wdata;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		result[XLEN-1] = 1'b0; // SD is derived by the read view.
+`endif
 
 		// MPP: only M(11) or U(00) allowed
 		if (wdata[12:11] == 2'b10)
@@ -871,10 +924,21 @@ module csrunit (
 		return result;
 	endfunction
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	function automatic logic csr_is_fp(input logic [11:0] addr);
+		return addr == FFLAGS_ADDR || addr == FRM_ADDR || addr == FCSR_ADDR;
+	endfunction
+`endif
+
 	function automatic logic csr_is_implemented(
 		input logic [11:0] addr
 	);
 		begin
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			if (csr_is_fp(addr)) begin
+				return 1'b1;
+			end
+`endif
 			if ((addr == MENVCFG_ADDR) ||
 				(addr == MCOUNTINHIBIT_ADDR) ||
 				(addr == PMPCFG2_ADDR) ||

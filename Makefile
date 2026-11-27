@@ -37,6 +37,11 @@ VERILATOR_DEFINES += -DSVCPU_TLB_ENTRIES=$(TLB_ENTRIES)
 endif
 # Carry-chain PMP compares on the critical checkers (same results; board timing).
 PMP_CARRY_COMPARE ?= 0
+# Development-only scalar FP state/moves, not an advertised ISA extension.
+EXPERIMENTAL_FP_STATE ?= 0
+ifeq ($(EXPERIMENTAL_FP_STATE),1)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_STATE=1
+endif
 ifneq ($(PMP_CARRY_COMPARE),0)
 VERILATOR_DEFINES += -DSVCPU_PMP_CARRY_COMPARE=$(PMP_CARRY_COMPARE)
 endif
@@ -307,6 +312,26 @@ test-rv64-directed: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-directed --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-directed -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+# Test either the opt-in state/move slice or that the default build hides it.
+ifeq ($(EXPERIMENTAL_FP_STATE),1)
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_supervisor fp_scope
+else
+RV64_FP_STATE_CASES = fp_disabled
+endif
+
+.PHONY: test-rv64-fp-state
+test-rv64-fp-state: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rv64-fp-state
+	set -e; for name in $(RV64_FP_STATE_CASES); do \
+		elf=$(TEST_BUILD_DIR)/rv64-fp-state/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imafdc_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_fp_state.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-fp-state $(RV64_FP_STATE_CASES) \
+		--rom $(BOOTROM) -o $(TEST_OUT)/rv64-fp-state -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 test-rv64ui: SUITE=rv64ui-p
 test-rv64ui: test-suite

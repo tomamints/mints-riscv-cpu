@@ -45,6 +45,22 @@ module inst_decoder(
 
     logic valid_pre;
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	FpOp fp_op;
+	always_comb begin
+		fp_op = FP_NONE;
+		if (op == OP_FP && bits[24:20] == 5'd0 && f3 == 3'b000) begin
+			unique case (f7)
+				7'h78: fp_op = FP_FMV_W_X;
+				7'h79: fp_op = FP_FMV_D_X;
+				7'h70: fp_op = FP_FMV_X_W;
+				7'h71: fp_op = FP_FMV_X_D;
+				default: ;
+			endcase
+		end
+	end
+`endif
+
 	always_comb begin
 		unique case (op)
 			OP_LUI,
@@ -102,6 +118,9 @@ module inst_decoder(
 				endcase
 			end
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			OP_FP: valid_pre = fp_op != FP_NONE;
+`endif
 			OP_SYSTEM: begin
 				valid_pre =  (f3 != 3'b000 && f3 != 3'b100) || // CSR系
 						(bits == 32'h00000073)        || // ECALL
@@ -152,6 +171,9 @@ module inst_decoder(
 		ctrl.is_csr = F;
 
 		ctrl.is_amo = F;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		ctrl.fp_op = fp_op;
+`endif
 
 		unique case (op)
 		OP_LUI: begin
@@ -208,6 +230,11 @@ module inst_decoder(
 			ctrl.is_aluop = T;
 			ctrl.is_op32  = T;
 		end
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		OP_FP:begin
+			ctrl.rwb_en = fp_reads_fpr(fp_op);
+		end
+`endif
 		OP_SYSTEM:begin
 			ctrl.itype = INST_I;
 			ctrl.rwb_en = (f3 != 3'b000);

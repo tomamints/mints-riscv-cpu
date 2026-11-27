@@ -301,7 +301,11 @@ module core (
 
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	assign exs_rs1_addr = fp_reads_fpr(exs_ctrl.fp_op) ? 5'd0 : exs_inst_bits[19:15];
+`else
 	assign exs_rs1_addr = exs_inst_bits[19:15];
+`endif
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr = exs_inst_bits[24:20];
 	logic [4:0] exs_rd_addr;
@@ -357,6 +361,11 @@ module core (
 	assign exs_data_hazard = exs_mem_data_hazard || exs_wb_data_hazard;
 
 	always_comb begin
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		if (fp_reads_fpr(mems_ctrl.fp_op)) begin
+			mems_forward_data = mems_fp_xdata;
+		end else
+`endif
 		if (mems_ctrl.is_lui) begin
 			mems_forward_data = memq_rdata.imm;
 		end else if (mems_ctrl.is_jump) begin
@@ -706,6 +715,27 @@ module core (
 	logic[4:0] mems_rd_addr;
 	assign mems_rd_addr = mems_inst_bits[11:7];
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	// Access FP state at the in-order MEM acceptance boundary, shared with
+	// CSR effects. A trapped or flushed move must not update this bank.
+	// FP register contents are unspecified at reset and f0 is writable.
+	UInt64 fp_regfile [0:31];
+	UInt64 mems_fp_raw, mems_fp_fdata;
+	UIntX mems_fp_xdata;
+	logic mems_fp_write_commit;
+	assign mems_fp_raw = fp_regfile[mems_inst_bits[19:15]];
+	assign mems_fp_xdata = (mems_ctrl.fp_op == FP_FMV_X_W)
+		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
+	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X)
+		? {32'hffff_ffff, memq_rdata.rs1_data[31:0]} : memq_rdata.rs1_data;
+	assign mems_fp_write_commit =
+		wbq_wvalid && wbq_wready && !csru_raise_trap && fp_writes_fpr(mems_ctrl.fp_op);
+	always_ff @(posedge clk) begin
+		if (rst && mems_fp_write_commit)
+			fp_regfile[mems_rd_addr] <= mems_fp_fdata;
+	end
+`endif
+
 	logic mems_satp_access;
 	logic mems_sfence_vma;
 	logic mems_fence_i;
@@ -918,6 +948,9 @@ module core (
 		.csr_addr (mems_inst_bits[31:20]),
 		.rs1_addr (memq_rdata.rs1_addr),
 		.rs1_data (memq_rdata.rs1_data),
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		.fp_fpr_write_commit(mems_fp_write_commit),
+`endif
 			.can_intr (mems_is_new),
 			.rdata    (csru_rdata),
 				.mode     (csru_priv_mode),
@@ -974,7 +1007,11 @@ module core (
 		wbq_wdata.bits = memq_rdata.bits;
 		wbq_wdata.ctrl = memq_rdata.ctrl;
 		wbq_wdata.imm = memq_rdata.imm;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		wbq_wdata.alu_result = fp_reads_fpr(mems_ctrl.fp_op) ? mems_fp_xdata : memq_rdata.alu_result;
+`else
 		wbq_wdata.alu_result = memq_rdata.alu_result;
+`endif
 		wbq_wdata.mem_rdata = memu_rdata;
 		wbq_wdata.csr_rdata = csru_rdata;
 		wbq_wdata.raise_trap = csru_raise_trap && !csru_trap_return;

@@ -12,6 +12,21 @@ package corectrl;
 		INST_J = 6'b100000
 	}InstType;
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	localparam logic [6:0] OP_FP = 7'h53;
+	typedef enum logic [2:0] {
+		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D
+	} FpOp;
+
+	function automatic logic fp_writes_fpr(input FpOp op);
+		return op == FP_FMV_W_X || op == FP_FMV_D_X;
+	endfunction
+
+	function automatic logic fp_reads_fpr(input FpOp op);
+		return op == FP_FMV_X_W || op == FP_FMV_X_D;
+	endfunction
+`endif
+
 	typedef struct packed{
 		InstType itype; //命令の形式
 		logic rwb_en;   //レジスタに書き込むかどうか
@@ -24,6 +39,9 @@ package corectrl;
 		logic is_csr;   //CSR命令である
 		logic is_amo;   //AMO instruction
 		logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		FpOp fp_op;
+`endif
 		logic[2:0] funct3;  //命令のfunct3フィールド
 		logic [6:0] funct7; //命令のfunct7フィールド
 	}InstCtrl;
