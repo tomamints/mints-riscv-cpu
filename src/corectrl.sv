@@ -13,16 +13,27 @@ package corectrl;
 	}InstType;
 
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	localparam logic [6:0] OP_FP = 7'h53;
-	typedef enum logic [2:0] {
-		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D
+	localparam logic [6:0] OP_FP       = 7'h53;
+	localparam logic [6:0] OP_LOAD_FP  = 7'h07;
+	localparam logic [6:0] OP_STORE_FP = 7'h27;
+	typedef enum logic [3:0] {
+		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D,
+		FP_FLW, FP_FLD, FP_FSW, FP_FSD
 	} FpOp;
 
-	function automatic logic fp_writes_fpr(input FpOp op);
-		return op == FP_FMV_W_X || op == FP_FMV_D_X;
+	function automatic logic fp_is_load(input FpOp op);
+		return op == FP_FLW || op == FP_FLD;
 	endfunction
 
-	function automatic logic fp_reads_fpr(input FpOp op);
+	function automatic logic fp_is_store(input FpOp op);
+		return op == FP_FSW || op == FP_FSD;
+	endfunction
+
+	function automatic logic fp_writes_fpr(input FpOp op);
+		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op);
+	endfunction
+
+	function automatic logic fp_moves_to_gpr(input FpOp op);
 		return op == FP_FMV_X_W || op == FP_FMV_X_D;
 	endfunction
 `endif

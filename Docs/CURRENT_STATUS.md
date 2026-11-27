@@ -54,7 +54,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | RV64I, little-endian; M, A, C | Present | Existing RV64 ACT4 and riscv-tests, including exceptions and atomics; track outstanding failures by case |
 | Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
-| F, D | Missing | Add FP register state, `fcsr`, NaN boxing, rounding and exception flags, memory operations and arithmetic. Check state save/restore and run an LP64D workload before claiming the milestone |
+| F, D | Partial, experimental | Opt-in scalar state, bit moves and loads/stores pass directed tests. FP arithmetic, flags, compressed FP memory ops and Linux LP64D execution are not established. Neither extension is advertised |
 | B; Zcb | Missing | Add and test the required bit-manipulation and additional compressed instruction sets |
 | V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
 | Zfhmin, Zfa | Missing | Depend on scalar FP state. Test format conversion, NaN handling and rounding/flags |

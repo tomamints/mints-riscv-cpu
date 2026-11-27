@@ -1,4 +1,4 @@
-/* Directed tests for the opt-in scalar FP state and bit-move slice. */
+/* Directed tests for the opt-in scalar FP state, bit moves and memory ops. */
 .option norvc
 .option norelax
 
@@ -138,6 +138,102 @@ after_off_move_read:
     check_status mstatus, 2, 0
     j pass
 
+#elif defined(TEST_fp_memory)
+    li t0, 0x2000
+    csrs mstatus, t0
+    la s2, scratch
+    li s0, 0xfedcba9881234567
+    sd s0, 0(s2)
+    fld f0, 0(s2)
+    fmv.x.d t1, f0
+    bne t1, s0, fail
+    check_status mstatus, 3, 1
+
+    fsd f0, 8(s2)
+    ld t1, 8(s2)
+    bne t1, s0, fail
+    li t0, 0x2000
+    csrc mstatus, t0
+    fsw f0, 12(s2)
+    ld t1, 8(s2)
+    li s1, 0x8123456781234567
+    bne t1, s1, fail
+    check_status mstatus, 2, 0
+
+    flw f31, 12(s2)
+    fmv.x.d t1, f31
+    li s3, 0xffffffff81234567
+    bne t1, s3, fail
+    check_status mstatus, 3, 1
+    li t0, 0x6000
+    csrc mstatus, t0
+
+    expect_illegal off_store, after_off_store
+off_store:
+    fsd f31, 8(s2)
+    j fail
+after_off_store:
+    ld t1, 8(s2)
+    bne t1, s1, fail
+    expect_illegal off_load, after_off_load
+off_load:
+    fld f31, 0(s2)
+    j fail
+after_off_load:
+    check_status sstatus, 0, 0
+    li t0, 0x4000
+    csrs sstatus, t0
+    fmv.x.d t1, f31
+    bne t1, s3, fail
+    check_status mstatus, 2, 0
+    j pass
+
+#elif defined(TEST_fp_load_fault)
+    li t0, 0x2000
+    csrs mstatus, t0
+    la s2, scratch
+    li s0, 0x123456789abcdef0
+    li s1, 0x3141592653589793
+    sd s1, 0(s2)
+    sd s1, 8(s2)
+    fmv.d.x f12, s0
+    li t0, 0x2000
+    csrc mstatus, t0
+
+    /* Lock one 8-byte NAPOT region with no access, and the next with
+       read-only access, to exercise the ordinary privilege checks. */
+    srli t0, s2, 2
+    csrw pmpaddr0, t0
+    addi t0, t0, 2
+    csrw pmpaddr1, t0
+    li t0, 0x9998
+    csrw pmpcfg0, t0
+    sfence.vma
+    li s8, 5
+    mv s9, s2
+    la s10, denied_load
+    la s11, after_denied_load
+denied_load:
+    fld f12, 0(s2)
+    j fail
+after_denied_load:
+    fmv.x.d t1, f12
+    bne t1, s0, fail
+    check_status sstatus, 2, 0
+
+    li s8, 7
+    addi s9, s2, 8
+    la s10, denied_store
+    la s11, after_denied_store
+denied_store:
+    fsd f12, 8(s2)
+    j fail
+after_denied_store:
+    ld t1, 8(s2)
+    bne t1, s1, fail
+    check_status mstatus, 2, 0
+    j pass
+
 #elif defined(TEST_fp_supervisor)
     li t0, -1
     csrw pmpaddr0, t0
@@ -191,9 +287,19 @@ disabled_csr:
     csrr t0, fcsr
     j fail
 after_disabled_csr:
-    expect_illegal disabled_move, pass
+    expect_illegal disabled_move, after_disabled_move
 disabled_move:
     fmv.d.x f1, a0
+    j fail
+after_disabled_move:
+    expect_illegal disabled_fld, after_disabled_fld
+disabled_fld:
+    fld f1, 0(zero)
+    j fail
+after_disabled_fld:
+    expect_illegal disabled_fsd, pass
+disabled_fsd:
+    fsd f1, 0(zero)
     j fail
 
 #else
@@ -206,11 +312,17 @@ trap:
     csrr t3, mepc
     bne t3, s10, fail
     csrr t3, mcause
+#if defined(TEST_fp_load_fault)
+    bne t3, s8, fail
+    csrr t3, mtval
+    bne t3, s9, fail
+#else
     li t4, 2
     bne t3, t4, fail
     csrr t3, mtval
     lwu t4, 0(s10)
     bne t3, t4, fail
+#endif
     li s10, 0
     csrw mepc, s11
     mret
@@ -223,6 +335,11 @@ report:
     la t0, tohost
     sw a0, 0(t0)
     j report
+
+#if defined(TEST_fp_memory) || defined(TEST_fp_load_fault)
+.balign 16
+scratch: .dword 0, 0
+#endif
 
 .section .tohost,"aw"
 .balign 8

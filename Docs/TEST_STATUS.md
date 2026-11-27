@@ -127,6 +127,31 @@ bash tools/test-sdram-native16.sh
 bash tools/test-sdram-bridge64.sh
 ```
 
+## Experimental scalar FP
+
+Build and test the development-only state and data-transfer slice in Verilator:
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make test-rv64-fp-state EXPERIMENTAL_FP_STATE=1 OBJ_DIR=build/rv64-fp/obj \
+  TEST_BUILD_DIR=build/rv64-fp TEST_OUT=build/rv64-fp/results
+```
+
+The opt-in build implements `mstatus/sstatus.FS`, the `SD` summary, the
+`fcsr`/`frm`/`fflags` views of one register, and 32 64-bit FP registers.
+It supports the four scalar `FMV` bit moves and `FLW`, `FLD`, `FSW`, and
+`FSD`. It does not enable the F/D bits in `misa`. The default configuration
+keeps FP state inaccessible and traps on the added encodings.
+
+Six RV64 directed cases passed on the opt-in build, including with the
+RAM latency shim (seed 47, 8–48 added response cycles). They check transfer
+width, NaN boxing, status and flag aliases, M/S access, `FS=Off`, and
+PMP-denied loads/stores without changing the destination register or memory.
+The five cases that do not depend on the deliberately incomplete FP
+configuration also passed as identical ELFs on Spike. The default FP-disabled
+guard passed separately, with no new failures in the ACT4 baseline. These
+checks do not validate FP arithmetic, Linux LP64D, or the physical FPGA.
+
 ## RV64 ACT4, Sail and Spike
 
 The runner uses upstream riscv-arch-test commit

@@ -302,12 +302,17 @@ module core (
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	assign exs_rs1_addr = fp_reads_fpr(exs_ctrl.fp_op) ? 5'd0 : exs_inst_bits[19:15];
+	assign exs_rs1_addr = fp_moves_to_gpr(exs_ctrl.fp_op) ? 5'd0 : exs_inst_bits[19:15];
 `else
 	assign exs_rs1_addr = exs_inst_bits[19:15];
 `endif
 	logic [4:0] exs_rs2_addr;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op))
+		? 5'd0 : exs_inst_bits[24:20];
+`else
 	assign exs_rs2_addr = exs_inst_bits[24:20];
+`endif
 	logic [4:0] exs_rd_addr;
 	assign exs_rd_addr = exs_inst_bits[11:7];
 
@@ -362,7 +367,7 @@ module core (
 
 	always_comb begin
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-		if (fp_reads_fpr(mems_ctrl.fp_op)) begin
+		if (fp_moves_to_gpr(mems_ctrl.fp_op)) begin
 			mems_forward_data = mems_fp_xdata;
 		end else
 `endif
@@ -717,17 +722,19 @@ module core (
 
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	// Access FP state at the in-order MEM acceptance boundary, shared with
-	// CSR effects. A trapped or flushed move must not update this bank.
+	// CSR effects. A trapped or flushed instruction must not update this bank.
 	// FP register contents are unspecified at reset and f0 is writable.
 	UInt64 fp_regfile [0:31];
-	UInt64 mems_fp_raw, mems_fp_fdata;
+	UInt64 mems_fp_raw, mems_fp_write_src, mems_fp_fdata;
 	UIntX mems_fp_xdata;
 	logic mems_fp_write_commit;
-	assign mems_fp_raw = fp_regfile[mems_inst_bits[19:15]];
+	assign mems_fp_raw = fp_regfile[fp_is_store(mems_ctrl.fp_op)
+		? mems_inst_bits[24:20] : mems_inst_bits[19:15]];
 	assign mems_fp_xdata = (mems_ctrl.fp_op == FP_FMV_X_W)
 		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
-	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X)
-		? {32'hffff_ffff, memq_rdata.rs1_data[31:0]} : memq_rdata.rs1_data;
+	assign mems_fp_write_src = fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
+	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
+		? {32'hffff_ffff, mems_fp_write_src[31:0]} : mems_fp_write_src;
 	assign mems_fp_write_commit =
 		wbq_wvalid && wbq_wready && !csru_raise_trap && fp_writes_fpr(mems_ctrl.fp_op);
 	always_ff @(posedge clk) begin
@@ -892,6 +899,12 @@ module core (
 		logic memu_debug_fast_store_valid;
 		ExceptionInfo csru_expt_info;
 		Addr memu_addr;
+		UIntX memu_store_data;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		assign memu_store_data = fp_is_store(mems_ctrl.fp_op) ? mems_fp_raw : memq_rdata.rs2_data;
+`else
+		assign memu_store_data = memq_rdata.rs2_data;
+`endif
 		assign memu_addr = mems_ctrl.is_amo ? memq_rdata.rs1_data : memq_rdata.alu_result;
 		assign csru_expt_info = mems_expt.valid ? mems_expt : memu_expt;
 
@@ -909,7 +922,7 @@ module core (
 			.pmpcfg0(pmpcfg0_value),
 			.pmp_regions(pmp_regions),
 			.addr   (memu_addr),
-			.rs2    (memq_rdata.rs2_data),
+			.rs2    (memu_store_data),
 			.rdata  (memu_rdata),
 			.paddr  (memu_paddr),
 			.stall  (memu_stall),
@@ -1008,7 +1021,7 @@ module core (
 		wbq_wdata.ctrl = memq_rdata.ctrl;
 		wbq_wdata.imm = memq_rdata.imm;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-		wbq_wdata.alu_result = fp_reads_fpr(mems_ctrl.fp_op) ? mems_fp_xdata : memq_rdata.alu_result;
+		wbq_wdata.alu_result = fp_moves_to_gpr(mems_ctrl.fp_op) ? mems_fp_xdata : memq_rdata.alu_result;
 `else
 		wbq_wdata.alu_result = memq_rdata.alu_result;
 `endif
@@ -1056,7 +1069,7 @@ module core (
 				: mems_ctrl.is_amo
 					? amo_commit_wdata
 					: inst_is_store(mems_ctrl)
-						? retire_arch_store_data(mems_ctrl.funct3, memq_rdata.rs2_data)
+						? retire_arch_store_data(mems_ctrl.funct3, memu_store_data)
 						: memu_rdata;
 	end
 

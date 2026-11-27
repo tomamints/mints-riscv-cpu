@@ -57,6 +57,12 @@ module inst_decoder(
 				7'h71: fp_op = FP_FMV_X_D;
 				default: ;
 			endcase
+		end else if (op == OP_LOAD_FP) begin
+			if (f3 == 3'b010) fp_op = FP_FLW;
+			if (f3 == 3'b011) fp_op = FP_FLD;
+		end else if (op == OP_STORE_FP) begin
+			if (f3 == 3'b010) fp_op = FP_FSW;
+			if (f3 == 3'b011) fp_op = FP_FSD;
 		end
 	end
 `endif
@@ -119,7 +125,7 @@ module inst_decoder(
 			end
 
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-			OP_FP: valid_pre = fp_op != FP_NONE;
+			OP_FP, OP_LOAD_FP, OP_STORE_FP: valid_pre = fp_op != FP_NONE;
 `endif
 			OP_SYSTEM: begin
 				valid_pre =  (f3 != 3'b000 && f3 != 3'b100) || // CSR系
@@ -153,6 +159,10 @@ module inst_decoder(
 			OP_OP_IMM,OP_OP_IMM_32 : imm = imm_i;
 			OP_BRANCH              : imm = imm_b;
 			OP_STORE               : imm = imm_s;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+			OP_LOAD_FP             : imm = imm_i;
+			OP_STORE_FP            : imm = imm_s;
+`endif
 			default                : imm = 'x;
 		endcase
 		ctrl.itype    = INST_X;
@@ -232,7 +242,14 @@ module inst_decoder(
 		end
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		OP_FP:begin
-			ctrl.rwb_en = fp_reads_fpr(fp_op);
+			ctrl.rwb_en = fp_moves_to_gpr(fp_op);
+		end
+		OP_LOAD_FP: begin
+			ctrl.itype = INST_I;
+			ctrl.is_load = T;
+		end
+		OP_STORE_FP: begin
+			ctrl.itype = INST_S;
 		end
 `endif
 		OP_SYSTEM:begin

@@ -25,5 +25,10 @@ jobs:
       - name: Run the RV64 directed tests
         run: |
           docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
-            make test-rv64-directed OBJ_DIR=build/rv64-directed/obj \
+            make test-rv64-directed test-rv64-fp-state OBJ_DIR=build/rv64-directed/obj \
             TEST_BUILD_DIR=build/rv64-directed TEST_OUT=build/rv64-directed/results
+      - name: Run opt-in scalar FP tests
+        run: |
+          docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+            make test-rv64-fp-state EXPERIMENTAL_FP_STATE=1 OBJ_DIR=build/rv64-fp/obj \
+            TEST_BUILD_DIR=build/rv64-fp TEST_OUT=build/rv64-fp/results

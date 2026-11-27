@@ -37,7 +37,7 @@ VERILATOR_DEFINES += -DSVCPU_TLB_ENTRIES=$(TLB_ENTRIES)
 endif
 # Carry-chain PMP compares on the critical checkers (same results; board timing).
 PMP_CARRY_COMPARE ?= 0
-# Development-only scalar FP state/moves, not an advertised ISA extension.
+# Development-only scalar FP state, moves and memory ops, not an advertised ISA extension.
 EXPERIMENTAL_FP_STATE ?= 0
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_STATE=1
@@ -313,9 +313,9 @@ test-rv64-directed: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-directed --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-directed -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-# Test either the opt-in state/move slice or that the default build hides it.
+# Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
-RV64_FP_STATE_CASES = fp_csrs fp_moves fp_supervisor fp_scope
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_scope
 else
 RV64_FP_STATE_CASES = fp_disabled
 endif
