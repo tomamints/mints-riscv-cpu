@@ -541,7 +541,7 @@ module inst_fetcher #(
     Addr  fetch_pc;
     Addr  fetch_req_vaddr;
     Addr  fetch_req_paddr;
-    logic fetch_pmp_allow;
+    logic fetch_pmp_allow, fetch_pma_allow, fetch_access_allow;
     logic satp_sv39;
     logic need_translate;
     logic fetch_translation_req_valid;
@@ -655,9 +655,9 @@ module inst_fetcher #(
     assign fetch_lookup_valid =
         fetch_fifo_wready &&
         (
-            (fetch_state == FetchIdle && !need_translate && fetch_pmp_allow) ||
-            (fetch_state == FetchAccess && fetch_pmp_allow) ||
-            (fetch_wait_resp_next_req && fetch_pmp_allow)
+            (fetch_state == FetchIdle && !need_translate && fetch_access_allow) ||
+            (fetch_state == FetchAccess && fetch_access_allow) ||
+            (fetch_wait_resp_next_req && fetch_access_allow)
         );
     assign fetch_next_pc_after_request =
         fetch_prediction_valid
@@ -715,14 +715,23 @@ module inst_fetcher #(
         .mem_rdata(mem_if.rdata)
     );
 
-    // Side-effect-free physical memory can fetch a bus word wider than the
-    // instruction. Check its selected first parcel here and its actual
-    // 2- or 4-byte width at issue. Keep the full-word check for translated
-    // fetches and addresses outside RAM/ROM, including MMIO.
+    // RAM and the boot ROM are the platform's executable physical targets.
+    // In particular, unmapped addresses have no responding bus target. Reject
+    // the selected fetch beat before making a cache request. Use the translated
+    // physical address here, but keep the virtual address in the fault record.
+    function automatic logic fetch_is_executable(input Addr pa);
+        return (pa >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || pa < MMAP_RAM_LIMIT)) ||
+               (pa >= MMAP_ROM_BEGIN && pa <= MMAP_ROM_END);
+    endfunction
+    assign fetch_pma_allow = need_translate ? fetch_is_executable(fetch_req_paddr) :
+                                              fetch_is_executable(fetch_pc);
+    assign fetch_access_allow = fetch_pma_allow && fetch_pmp_allow;
+
+    // For bare side-effect-free memory check the first parcel here, and the
+    // full 2- or 4-byte instruction at issue. Keep the existing translated PMP
+    // check; the PMA decision does not change PMP range/permission semantics.
     logic fetch_check_parcel;
-    assign fetch_check_parcel = !need_translate &&
-        ((fetch_pc >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || fetch_pc < MMAP_RAM_LIMIT)) ||
-         (fetch_pc >= MMAP_ROM_BEGIN && fetch_pc <= MMAP_ROM_END));
+    assign fetch_check_parcel = !need_translate && fetch_pma_allow;
     pmp_checker #(.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)) pmp_fetch_checker (
         .priv_mode(priv_mode),
         .access_start(need_translate ? fetch_req_paddr :
@@ -767,7 +776,7 @@ module inst_fetcher #(
 	    assign icache_req_valid =
 	        !fetch_redirect &&
 	        fetch_fifo_wready &&
-	        fetch_pmp_allow &&
+	        fetch_access_allow &&
         (
             (fetch_state == FetchIdle && !need_translate) ||
             (fetch_state == FetchAccess) ||
@@ -814,7 +823,7 @@ module inst_fetcher #(
 	        fetch_fifo_flush      = fetch_redirect;
 	        fetch_fifo_wvalid     = (fetch_state == FetchWaitResp && fetch_inst_mem_rvalid) ||
 	                                (fetch_state == FetchFault && fetch_fifo_wready) ||
-	                                (fetch_state == FetchIdle && !need_translate && !fetch_redirect && fetch_fifo_wready && !fetch_pmp_allow);
+	                                (fetch_state == FetchIdle && !need_translate && !fetch_redirect && fetch_fifo_wready && !fetch_access_allow);
         fetch_fifo_wdata.addr = (fetch_state == FetchWaitResp && fetch_inst_mem_rvalid) ? fetch_req_vaddr : fetch_pc;
         fetch_fifo_wdata.bits = (fetch_state == FetchWaitResp && fetch_inst_mem_rvalid) ? icache_rsp_data : '0;
         fetch_fifo_wdata.expt = '0;
@@ -826,7 +835,7 @@ module inst_fetcher #(
         if (fetch_state == FetchFault && fetch_fifo_wready) begin
             fetch_fifo_wdata.addr = fetch_req_vaddr;
             fetch_fifo_wdata.expt = fetch_fault_expt;
-	        end else if (fetch_state == FetchIdle && !need_translate && !fetch_redirect && fetch_fifo_wready && !fetch_pmp_allow) begin
+	        end else if (fetch_state == FetchIdle && !need_translate && !fetch_redirect && fetch_fifo_wready && !fetch_access_allow) begin
             fetch_fifo_wdata.expt.valid = 1'b1;
             fetch_fifo_wdata.expt.cause = INSTRUCTION_ACCESS_FAULT;
             fetch_fifo_wdata.expt.value = fetch_pc;
@@ -895,13 +904,13 @@ module inst_fetcher #(
                                 perf_fetch_translation_req_wait_cycle <= perf_fetch_translation_req_wait_cycle + UInt64'(1);
                             end else if (need_translate && fetch_translation_req_ready) begin
                                 perf_fetch_translation_issue_cycle <= perf_fetch_translation_issue_cycle + UInt64'(1);
-                            end else if (!need_translate && fetch_pmp_allow && !fetch_inst_mem_fire) begin
+                            end else if (!need_translate && fetch_access_allow && !fetch_inst_mem_fire) begin
                                 perf_fetch_icache_req_wait_cycle <= perf_fetch_icache_req_wait_cycle + UInt64'(1);
                                 if (!icache_req_ready) begin
                                     perf_fetch_icache_req_not_ready_cycle <= perf_fetch_icache_req_not_ready_cycle + UInt64'(1);
                                 end
-                            end else if (!need_translate && fetch_pmp_allow) begin
-                            end else if (!need_translate && !fetch_pmp_allow) begin
+                            end else if (!need_translate && fetch_access_allow) begin
+                            end else if (!need_translate && !fetch_access_allow) begin
                             end else begin
                                 perf_fetch_no_request_cycle <= perf_fetch_no_request_cycle + UInt64'(1);
                             end
@@ -915,7 +924,7 @@ module inst_fetcher #(
                     end
 
                     FetchAccess: begin
-                        if (fetch_pmp_allow && !fetch_inst_mem_fire) begin
+                        if (fetch_access_allow && !fetch_inst_mem_fire) begin
                             perf_fetch_icache_req_wait_cycle <= perf_fetch_icache_req_wait_cycle + UInt64'(1);
                             if (!icache_req_ready) begin
                                 perf_fetch_icache_req_not_ready_cycle <= perf_fetch_icache_req_not_ready_cycle + UInt64'(1);
@@ -979,9 +988,10 @@ module inst_fetcher #(
                                     end
                                     fetch_state <= FetchTranslate;
                                 end
-                            end else if (!fetch_pmp_allow) begin
+                            end else if (!fetch_access_allow) begin
                                 if (trace_fetch_fault && trace_fetch_fault_match) begin
-                                    $display("[FETCH] pmp fault physical pc=%h", fetch_pc);
+                                    $display("[FETCH] %s fault physical pc=%h",
+                                             fetch_pma_allow ? "pmp" : "pma", fetch_pc);
                                 end
                                 // The physical fault was queued this cycle. Stop
                                 // issuing younger fetches while the core redirects
@@ -1027,9 +1037,10 @@ module inst_fetcher #(
                     end
 
                     FetchAccess: begin
-                        if (!fetch_pmp_allow) begin
+                        if (!fetch_access_allow) begin
                             if (trace_fetch_fault && trace_fetch_fault_match) begin
-                                $display("[FETCH] pmp fault translated va=%h pa=%h", fetch_req_vaddr, fetch_req_paddr);
+                                $display("[FETCH] %s fault translated va=%h pa=%h",
+                                         fetch_pma_allow ? "pmp" : "pma", fetch_req_vaddr, fetch_req_paddr);
                             end
                             fetch_fault_expt.valid <= 1'b1;
                             fetch_fault_expt.cause <= INSTRUCTION_ACCESS_FAULT;
@@ -1109,7 +1120,7 @@ module inst_fetcher #(
             $test$plusargs("TRACE_FETCH_STATE") &&
             fetch_debug_cycle[15:0] == 16'h0000
         ) begin
-            $display("[FETCH-STATE] cycle=%h state=%0d pc=%h req_va=%h req_pa=%h priv=%0d sv39=%b translate=%b hazard=%b recovery=%b fetch_fifo_wrdy=%b fetch_fifo_rv=%b fetch_fifo_rrdy=%b issue_fifo_wrdy=%b issue_fifo_rv=%b issue_fifo_rrdy=%b tr_req_v=%b tr_req_r=%b tr_rsp_v=%b tr_rsp_r=%b ic_req_v=%b ic_req_r=%b ic_rsp_v=%b ic_rsp_r=%b pmp=%b owner=%0d mem_v=%b mem_r=%b mem_rv=%b",
+            $display("[FETCH-STATE] cycle=%h state=%0d pc=%h req_va=%h req_pa=%h priv=%0d sv39=%b translate=%b hazard=%b recovery=%b fetch_fifo_wrdy=%b fetch_fifo_rv=%b fetch_fifo_rrdy=%b issue_fifo_wrdy=%b issue_fifo_rv=%b issue_fifo_rrdy=%b tr_req_v=%b tr_req_r=%b tr_rsp_v=%b tr_rsp_r=%b ic_req_v=%b ic_req_r=%b ic_rsp_v=%b ic_rsp_r=%b pmp=%b owner=%0d mem_v=%b mem_r=%b mem_rv=%b pma=%b",
                 fetch_debug_cycle,
                 fetch_state,
                 fetch_pc,
@@ -1138,7 +1149,8 @@ module inst_fetcher #(
                 fetch_mem_owner,
                 mem_if.valid,
                 mem_if.ready,
-                mem_if.rvalid
+                mem_if.rvalid,
+                fetch_pma_allow
             );
         end
 

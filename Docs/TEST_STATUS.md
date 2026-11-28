@@ -27,7 +27,7 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 13/13 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, and Zicond including an illegal encoding |
+| Directed RV64 regression | 15/15 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch access faults |
 | RV64 ACT4 baseline replay | 297/357 | Same pre-Zicond ELF fixture on Verilator 5.046 with both 32- and 64-byte blocks. 132/132 unprivileged and 165/225 privileged (73/80 PMP). No new failing case. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
@@ -432,6 +432,15 @@ rules were changed. The identical ACT4 ELF now completes in both profiles.
 On the full, unchanged 357-ELF fixture this was the only changed outcome
 from the 296-pass checkpoint. Existing ACT4 failures remain. The fix
 has not been verified on FPGA.
+
+The fetcher also rejects physical instruction targets outside the ROM and
+decoded RAM before issuing a cache request. Previously, a fetch to an
+unmapped target could wait indefinitely for a response. The directed tests
+check trap cause, exception PC, fault address, and recovery in bare mode
+and for a 32-bit instruction crossing a Sv39 page boundary. On the same
+ACT4 fixture, six exception payloads now reach their trap handlers after
+an unmapped instruction fetch, but still stop later at an unmapped data
+load. That data path is not changed by this fix.
 
 ```sh
 CACHE_BLOCK_BYTES=32 bash tools/run-act4.sh --replay <fixture-run-dir>

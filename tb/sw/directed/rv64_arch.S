@@ -231,6 +231,63 @@ pmp_payload:
     nop
     .dword 0, 0
 
+#elif defined(TEST_fetch_pma_bare)
+    li s0, 0x18000002 /* Unmapped physical address. */
+    li s1, 1
+    mv s2, s0
+    la s3, after_unmapped
+    jalr zero, 0(s0)
+after_unmapped:
+    li s0, 0x02000002 /* ACLINT is mapped but not executable. */
+    mv s2, s0
+    la s3, pass
+    jalr zero, 0(s0)
+
+#elif defined(TEST_fetch_pma_sv39)
+    /* Allow S-mode RAM and the page-table walk; the fault is not from PMP. */
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 15
+    csrw pmpcfg0, t0
+
+    la t0, fetch_pt_root
+    la t1, fetch_pt_l1
+    srli t2, t1, 12
+    slli t2, t2, 10
+    ori t2, t2, 1
+    sd t2, 8(t0) /* VA 0x40000000. */
+    li t2, 0x200000cf
+    sd t2, 16(t0) /* Identity map test code and data on trap return. */
+    la t3, fetch_pt_l0
+    srli t2, t3, 12
+    slli t2, t2, 10
+    ori t2, t2, 1
+    sd t2, 0(t1)
+
+    la t2, fetch_payload_page
+    srli t2, t2, 12
+    slli t2, t2, 10
+    ori t2, t2, 0x4b /* V, R, X, A. */
+    sd t2, 0(t3)
+    li t2, 0x0600004b /* Next virtual page maps to PA 0x18000000. */
+    sd t2, 8(t3)
+
+    srli t0, t0, 12
+    li t1, 0x8000000000000000
+    or t0, t0, t1
+    csrw satp, t0
+    sfence.vma
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    li s0, 0x40000ffe /* First parcel is executable RAM. */
+    li s1, 1
+    li s2, 0x40001000 /* Fault address is the second parcel's VA. */
+    la s3, pass
+    csrw mepc, s0
+    mret
+
 #elif defined(TEST_compressed_mtval)
     la s0, compressed_illegal
     li s1, 2
@@ -293,7 +350,7 @@ supervisor_trap:
 
 .balign 4
 trap:
-#if defined(TEST_pmp_lock_access)
+#if defined(TEST_pmp_lock_access) || defined(TEST_fetch_pma_bare) || defined(TEST_fetch_pma_sv39)
     csrr t0, mepc
     bne t0, s0, fail
     csrr t0, mcause
@@ -328,3 +385,15 @@ report:
 .balign 8
 .globl tohost
 tohost: .dword 0
+
+#ifdef TEST_fetch_pma_sv39
+/* Writable in physical RAM in the test image, initially zero-filled. */
+.section .data,"aw"
+.balign 4096
+fetch_pt_root: .zero 4096
+fetch_pt_l1: .zero 4096
+fetch_pt_l0: .zero 4096
+fetch_payload_page:
+    .zero 4094
+    .2byte 0x0013 /* First parcel of a 32-bit NOP. */
+#endif
