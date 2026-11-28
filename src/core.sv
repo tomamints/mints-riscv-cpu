@@ -4,6 +4,7 @@ import corectrl::*;
 module core (
 	input logic clk,
 	input logic rst,
+	input Addr mmap_dbg_addr,
 	core_inst_if.master i_membus,
 	core_data_if.master d_membus,
 	input logic amo_commit_valid,
@@ -1071,6 +1072,7 @@ module core (
 			.translation_flush(translation_flush_fetch_value),
 			.pmpcfg0(pmpcfg0_value),
 			.pmp_regions(pmp_regions),
+			.mmap_dbg_addr(mmap_dbg_addr),
 			.addr   (memu_addr),
 			.rs2    (memu_store_data),
 			.rdata  (memu_rdata),

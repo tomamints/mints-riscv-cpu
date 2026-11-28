@@ -151,6 +151,42 @@ package eei;
 	localparam Addr UART_REG_SCR         = Addr'(64'h07);
 
 
+    typedef enum logic [3:0] {
+        MMAP_UNKNOWN,
+        MMAP_RAM,
+        MMAP_ROM,
+        MMAP_DEBUG,
+        MMAP_ACLINT,
+        MMAP_PLIC,
+        MMAP_DMA,
+        MMAP_UART
+    } MmapDevice;
+
+    function automatic logic mmap_is_ram(input Addr pa);
+        return pa >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || pa < MMAP_RAM_LIMIT);
+    endfunction
+
+    function automatic logic mmap_is_rom(input Addr pa);
+        return MMAP_ROM_BEGIN <= pa && pa <= MMAP_ROM_END;
+    endfunction
+
+    function automatic MmapDevice mmap_decode(input Addr pa, input Addr dbg_addr);
+`ifdef SVCPU_BOARD_SD
+        if (dbg_addr <= pa && pa <= dbg_addr + Addr'(87)) return MMAP_DEBUG;
+`elsif SVCPU_BOARD_VGA
+        if (dbg_addr <= pa && pa <= dbg_addr + Addr'(31)) return MMAP_DEBUG;
+`else
+        if (dbg_addr <= pa && pa <= dbg_addr + Addr'(7)) return MMAP_DEBUG;
+`endif
+        if (mmap_is_rom(pa)) return MMAP_ROM;
+        if (MMAP_ACLINT_BEGIN <= pa && pa <= MMAP_ACLINT_END) return MMAP_ACLINT;
+        if (MMAP_PLIC_BEGIN <= pa && pa <= MMAP_PLIC_END) return MMAP_PLIC;
+        if (MMAP_DMA_BEGIN <= pa && pa <= MMAP_DMA_END) return MMAP_DMA;
+        if (MMAP_UART_BEGIN <= pa && pa <= MMAP_UART_END) return MMAP_UART;
+        if (mmap_is_ram(pa)) return MMAP_RAM;
+        return MMAP_UNKNOWN;
+    endfunction
+
 	// reset vector
 	localparam Addr INITIAL_PC = MMAP_ROM_BEGIN;
 

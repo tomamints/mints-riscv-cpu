@@ -90,7 +90,10 @@ module sv39_ptw (
 	assign leaf_pte = result_leaf_pte;
 	assign leaf_level = result_leaf_level;
 
-	assign mem_valid = state == Req;
+	logic pte_pma_allow;
+	// The platform keeps page tables in ordinary memory, never in MMIO.
+	assign pte_pma_allow = mmap_is_ram(pte_addr) || mmap_is_rom(pte_addr);
+	assign mem_valid = state == Req && pte_pma_allow;
 	assign mem_addr = pte_addr;
 	assign mem_fire = mem_valid && mem_ready;
 	assign perf_state_req = state == Req;
@@ -339,7 +342,12 @@ module sv39_ptw (
 				end
 
 				Req: begin
-					if (mem_fire) begin
+					if (!pte_pma_allow) begin
+						result_fault <= 1'b1;
+						result_fault_detail <= SV39_FAULT_PTE_MEM_ERROR;
+						result_fault_cause <= access_fault_cause(req_access_type);
+						state <= Done;
+					end else if (mem_fire) begin
 `ifndef SYNTHESIS
 						if ($test$plusargs("TRACE_SV39")) begin
 							$display("[SV39] REQ level=%0d va=%h pte_addr=%h base_ppn=%h vpn=%h",

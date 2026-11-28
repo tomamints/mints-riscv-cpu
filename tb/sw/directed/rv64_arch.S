@@ -2,6 +2,18 @@
 .option norvc
 .option norelax
 .section .text.init,"ax"
+/* s4 is the operand address and the expected trap value. */
+.macro expect_data_fault cause, op:vararg
+    la s0, .Lfault\@
+    li s1, \cause
+    mv s2, s4
+    la s3, .Lresume\@
+.Lfault\@:
+    \op
+    j fail
+.Lresume\@:
+.endm
+
 .globl _start
 _start:
     la t0, trap
@@ -243,7 +255,16 @@ after_unmapped:
     la s3, pass
     jalr zero, 0(s0)
 
-#elif defined(TEST_fetch_pma_sv39)
+#elif defined(TEST_data_pma_bare)
+    li s4, 0x18000000
+    expect_data_fault 5, lb t0, 0(s4)
+    expect_data_fault 7, sd zero, 0(s4)
+    expect_data_fault 5, lr.w t0, (s4)
+    expect_data_fault 7, sc.w t0, zero, (s4)
+    expect_data_fault 7, amoadd.w t0, zero, (s4)
+    j pass
+
+#elif defined(TEST_fetch_pma_sv39) || defined(TEST_data_pma_sv39)
     /* Allow S-mode RAM and the page-table walk; the fault is not from PMP. */
     li t0, -1
     csrw pmpaddr0, t0
@@ -269,7 +290,7 @@ after_unmapped:
     slli t2, t2, 10
     ori t2, t2, 0x4b /* V, R, X, A. */
     sd t2, 0(t3)
-    li t2, 0x0600004b /* Next virtual page maps to PA 0x18000000. */
+    li t2, 0x060000cf /* Next virtual page maps to PA 0x18000000, RWX. */
     sd t2, 8(t3)
 
     srli t0, t0, 12
@@ -281,9 +302,48 @@ after_unmapped:
     csrc mstatus, t0
     li t0, 0x800
     csrs mstatus, t0
+#ifdef TEST_fetch_pma_sv39
     li s0, 0x40000ffe /* First parcel is executable RAM. */
     li s1, 1
     li s2, 0x40001000 /* Fault address is the second parcel's VA. */
+    la s3, pass
+    csrw mepc, s0
+    mret
+#else
+    la t0, supervisor_data
+    csrw mepc, t0
+    mret
+supervisor_data:
+    li s4, 0x40001000
+    expect_data_fault 5, ld t0, 0(s4)
+    expect_data_fault 7, sw zero, 0(s4)
+    j pass
+#endif
+
+#elif defined(TEST_ptw_pma)
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 15
+    csrw pmpcfg0, t0
+    li t0, 0x8000000000018000 /* Sv39 root at unmapped PA 0x18000000. */
+    csrw satp, t0
+    sfence.vma
+    li s4, 0x40000000
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x20800 /* MPRV=1, MPP=S. */
+    csrs mstatus, t0
+    expect_data_fault 5, ld t0, 0(s4)
+    li t0, 0x20800
+    csrs mstatus, t0
+    expect_data_fault 7, sd zero, 0(s4)
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    mv s0, s4
+    li s1, 1
+    mv s2, s0
     la s3, pass
     csrw mepc, s0
     mret
@@ -350,13 +410,21 @@ supervisor_trap:
 
 .balign 4
 trap:
-#if defined(TEST_pmp_lock_access) || defined(TEST_fetch_pma_bare) || defined(TEST_fetch_pma_sv39)
+#if defined(TEST_pmp_lock_access) || defined(TEST_fetch_pma_bare) || defined(TEST_fetch_pma_sv39) || \
+    defined(TEST_data_pma_bare) || defined(TEST_data_pma_sv39) || defined(TEST_ptw_pma)
     csrr t0, mepc
     bne t0, s0, fail
     csrr t0, mcause
     bne t0, s1, fail
     csrr t0, mtval
     bne t0, s2, fail
+#ifdef TEST_ptw_pma
+    li t1, 1
+    bne s1, t1, 1f
+    csrw satp, zero  /* Let the final S-mode return fetch in bare mode. */
+    sfence.vma
+1:
+#endif
     csrw mepc, s3
     mret
 #elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval) || defined(TEST_zicond_illegal)
@@ -386,7 +454,7 @@ report:
 .globl tohost
 tohost: .dword 0
 
-#ifdef TEST_fetch_pma_sv39
+#if defined(TEST_fetch_pma_sv39) || defined(TEST_data_pma_sv39)
 /* Writable in physical RAM in the test image, initially zero-filled. */
 .section .data,"aw"
 .balign 4096

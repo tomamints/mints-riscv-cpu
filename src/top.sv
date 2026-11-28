@@ -781,6 +781,7 @@ module core_top #(
     core c (
         .clk      (clk),
         .rst      (rst),
+        .mmap_dbg_addr(MMAP_DBG_ADDR),
         .i_membus (i_membus_core),
         .d_membus (d_membus_core),
         .amo_commit_valid(amo_commit_valid),

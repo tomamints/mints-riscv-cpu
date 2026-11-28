@@ -4,11 +4,49 @@
 RVTEST_RV64U
 RVTEST_CODE_BEGIN
 #ifdef CAPACITY_INVALID
-    # First byte outside the board RAM must never alias to its first byte.
+    # Aligned access just outside RAM must trap. A split store at the last
+    # word must not modify the mapped portion before detecting the fault.
+    la t0, capacity_trap
+    csrw mtvec, t0
+    csrw medeleg, zero
     li t0, 0x84000000
+    li t1, 0x123456789abcdef0
+    sd t1, -8(t0)
+    li t5, 7
+    la t3, outside_store
+    la t4, after_outside_store
+outside_store:
     sd zero, 0(t0)
-    fence
-    RVTEST_FAIL
+    j fail
+after_outside_store:
+    li t5, 5
+    la t3, outside_load
+    la t4, after_outside_load
+outside_load:
+    ld t2, 0(t0)
+    j fail
+after_outside_load:
+    li t5, 7
+    la t3, split_store
+    la t4, after_split_store
+split_store:
+    sd zero, -3(t0)
+    j fail
+after_split_store:
+    ld t2, -8(t0)
+    bne t2, t1, fail
+    RVTEST_PASS
+
+.align 2
+capacity_trap:
+    csrr t2, mcause
+    bne t2, t5, fail
+    csrr t2, mtval
+    bne t2, t0, fail
+    csrr t2, mepc
+    bne t2, t3, fail
+    csrw mepc, t4
+    mret
 #else
     li TESTNUM, 1
     li t0, 0x80fffff8

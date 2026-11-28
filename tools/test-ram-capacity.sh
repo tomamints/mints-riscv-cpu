@@ -25,10 +25,8 @@ done
 python3 tools/run_riscv_tests.py "$CAPACITY_SIM" "$out/valid" --rom "$out/boot/bootrom.hex" \
   -o "$out/pass" -t 30 --sim-arg +SDRAM_PRELOAD_VERIFY > "$out/valid.log" 2>&1
 grep -q "Test Result : 1 / 1" "$out/pass/result.txt"
-if python3 tools/run_riscv_tests.py "$CAPACITY_SIM" "$out/invalid" --rom "$out/boot/bootrom.hex" \
-  -o "$out/reject" -t 30 > "$out/invalid.log" 2>&1; then
-  echo "FAIL: outside-RAM access succeeded"; exit 1
-fi
-grep -q "MMIO_UNKNOWN_ACCESS addr=0000000084000000" "$out/reject/"*.txt
+python3 tools/run_riscv_tests.py "$CAPACITY_SIM" "$out/invalid" --rom "$out/boot/bootrom.hex" \
+  -o "$out/reject" -t 30 --require-pass-marker > "$out/invalid.log" 2>&1
+grep -q "Test Result : 1 / 1" "$out/reject/result.txt"
 echo RAM_CAPACITY_PASS
 '

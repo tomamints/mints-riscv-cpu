@@ -25,20 +25,9 @@ module mmio_controller (
     Membus.master uart_membus
 );
 
-    typedef enum logic [3:0] {
-        UNKNOWN,
-        RAM,
-        ROM,
-        DEBUG,
-        ACLINT,
-        PLIC,
-        DMA,
-        UART
-    } Device;
-
     // outstanding リクエスト保持（1個だけ）
     MembusReg   req_saved;
-    Device      last_device;
+    MmapDevice      last_device;
     logic       req_issued;
 
     // ---------- ユーティリティ ----------
@@ -66,26 +55,6 @@ module mmio_controller (
         reset_membus_master(uart_membus.valid,   uart_membus.addr,   uart_membus.wen,   uart_membus.wdata,   uart_membus.wmask);
     endfunction
 
-    function Device get_device (input Addr addr);
-`ifdef SVCPU_BOARD_SD
-        if (DBG_ADDR <= addr && addr <= DBG_ADDR + 64'd87) return DEBUG;
-`elsif SVCPU_BOARD_VGA
-        if (DBG_ADDR <= addr && addr <= DBG_ADDR + 64'd31) return DEBUG;
-`else
-        if (DBG_ADDR <= addr && addr <= DBG_ADDR + 64'd7) return DEBUG;
-`endif
-        if ((MMAP_ROM_BEGIN    <= addr) && (addr <= MMAP_ROM_END))   return ROM;
-        if ((MMAP_ACLINT_BEGIN <= addr) && (addr <= MMAP_ACLINT_END))return ACLINT;
-        if ((MMAP_PLIC_BEGIN   <= addr) && (addr <= MMAP_PLIC_END))  return PLIC;
-        if ((MMAP_DMA_BEGIN    <= addr) && (addr <= MMAP_DMA_END))   return DMA;
-        if ((MMAP_UART_BEGIN   <= addr) && (addr <= MMAP_UART_END))  return UART;
-        // Legacy profile: unbounded. Board profile: [BEGIN, MMAP_RAM_LIMIT), compared
-        // against the precomputed limit (no arithmetic on addr); anything above is
-        // UNKNOWN (not answered; see the simulation check below).
-        if (addr >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || addr < MMAP_RAM_LIMIT)) return RAM;
-        return UNKNOWN;
-    endfunction
-
     // コアの要求(req_saved)を各デバイスmasterへ割当
     function void assign_device_master (
         input  logic                             valid,
@@ -94,124 +63,124 @@ module mmio_controller (
         input  logic [MEMBUS_DATA_WIDTH-1:0]     wdata,
         input  logic [(MEMBUS_DATA_WIDTH/8)-1:0] wmask
     );
-        unique case (get_device(addr))
-            RAM: begin
+        unique case (mmap_decode(addr, DBG_ADDR))
+            MMAP_RAM: begin
                 ram_membus.valid = valid;
                 ram_membus.wen   = wen;
                 ram_membus.wdata = wdata;
                 ram_membus.wmask = wmask;
                 ram_membus.addr  = addr - MMAP_RAM_BEGIN;
             end
-            ROM: begin
+            MMAP_ROM: begin
                 rom_membus.valid = valid;
                 rom_membus.wen   = wen;
                 rom_membus.wdata = wdata;
                 rom_membus.wmask = wmask;
                 rom_membus.addr  = addr - MMAP_ROM_BEGIN;
             end
-            DEBUG: begin
+            MMAP_DEBUG: begin
                 dbg_membus.valid = valid;
                 dbg_membus.wen   = wen;
                 dbg_membus.wdata = wdata;
                 dbg_membus.wmask = wmask;
                 dbg_membus.addr  = addr - DBG_ADDR;
             end
-            ACLINT: begin
+            MMAP_ACLINT: begin
                 aclint_membus.valid = valid;
                 aclint_membus.wen   = wen;
                 aclint_membus.wdata = wdata;
                 aclint_membus.wmask = wmask;
                 aclint_membus.addr  = addr - MMAP_ACLINT_BEGIN;
             end
-            PLIC: begin
+            MMAP_PLIC: begin
                 plic_membus.valid = valid;
                 plic_membus.wen   = wen;
                 plic_membus.wdata = wdata;
                 plic_membus.wmask = wmask;
                 plic_membus.addr  = addr - MMAP_PLIC_BEGIN;
             end
-            DMA: begin
+            MMAP_DMA: begin
                 dma_membus.valid = valid;
                 dma_membus.wen   = wen;
                 dma_membus.wdata = wdata;
                 dma_membus.wmask = wmask;
                 dma_membus.addr  = addr - MMAP_DMA_BEGIN;
             end
-            UART: begin
+            MMAP_UART: begin
                 uart_membus.valid = valid;
                 uart_membus.wen   = wen;
                 uart_membus.wdata = wdata;
                 uart_membus.wmask = wmask;
                 uart_membus.addr  = addr - MMAP_UART_BEGIN;
             end
-            default: ; // UNKNOWN は捨てる
+            default: ; // MMAP_UNKNOWN は捨てる
         endcase
     endfunction
 
-    function logic get_device_rvalid (input Device device);
+    function logic get_device_rvalid (input MmapDevice device);
         unique case (device)
-            RAM:    return ram_membus.rvalid;
-            ROM:    return rom_membus.rvalid;
-            DEBUG:  return dbg_membus.rvalid;
-            ACLINT: return aclint_membus.rvalid;
-            PLIC:   return plic_membus.rvalid;
-            DMA:    return dma_membus.rvalid;
-            UART:   return uart_membus.rvalid;
+            MMAP_RAM:    return ram_membus.rvalid;
+            MMAP_ROM:    return rom_membus.rvalid;
+            MMAP_DEBUG:  return dbg_membus.rvalid;
+            MMAP_ACLINT: return aclint_membus.rvalid;
+            MMAP_PLIC:   return plic_membus.rvalid;
+            MMAP_DMA:    return dma_membus.rvalid;
+            MMAP_UART:   return uart_membus.rvalid;
             default:return 1'b0;
         endcase
     endfunction
 
-    function logic get_device_ready (input Device device);
+    function logic get_device_ready (input MmapDevice device);
         unique case (device)
-            RAM:    return ram_membus.ready;
-            ROM:    return rom_membus.ready;
-            DEBUG:  return dbg_membus.ready;
-            ACLINT: return aclint_membus.ready;
-            PLIC:   return plic_membus.ready;
-            DMA:    return dma_membus.ready;
-            UART:   return uart_membus.ready;
+            MMAP_RAM:    return ram_membus.ready;
+            MMAP_ROM:    return rom_membus.ready;
+            MMAP_DEBUG:  return dbg_membus.ready;
+            MMAP_ACLINT: return aclint_membus.ready;
+            MMAP_PLIC:   return plic_membus.ready;
+            MMAP_DMA:    return dma_membus.ready;
+            MMAP_UART:   return uart_membus.ready;
             default:return 1'b0;
         endcase
     endfunction
 
     // デバイスの rvalid, rdata を req_core に割当
     function void assign_device_slave (
-        input  Device                        device,
+        input  MmapDevice                        device,
         output logic                         rvalid,
         output logic [MEMBUS_DATA_WIDTH-1:0] rdata
     );
         rvalid = 1'b0;
         rdata  = '0;
         unique case (device)
-            RAM: begin
+            MMAP_RAM: begin
                 rvalid = ram_membus.rvalid;
                 rdata  = ram_membus.rdata;
             end
-            ROM: begin
+            MMAP_ROM: begin
                 rvalid = rom_membus.rvalid;
                 rdata  = rom_membus.rdata;
             end
-            DEBUG: begin
+            MMAP_DEBUG: begin
                 rvalid = dbg_membus.rvalid;
                 rdata  = dbg_membus.rdata;
             end
-            ACLINT: begin
+            MMAP_ACLINT: begin
                 rvalid = aclint_membus.rvalid;
                 rdata  = aclint_membus.rdata;
             end
-            PLIC: begin
+            MMAP_PLIC: begin
                 rvalid = plic_membus.rvalid;
                 rdata  = plic_membus.rdata;
             end
-            DMA: begin
+            MMAP_DMA: begin
                 rvalid = dma_membus.rvalid;
                 rdata  = dma_membus.rdata;
             end
-            UART: begin
+            MMAP_UART: begin
                 rvalid = uart_membus.rvalid;
                 rdata  = uart_membus.rdata;
             end
-            default: ; // UNKNOWN
+            default: ; // MMAP_UNKNOWN
         endcase
     endfunction
 
@@ -255,7 +224,7 @@ module mmio_controller (
     // ============================================================
     always_ff @(posedge clk or negedge rst) begin
         if (!rst) begin
-            last_device <= UNKNOWN;
+            last_device <= MMAP_UNKNOWN;
             req_issued  <= 1'b0;
             reset_membus_master(req_saved.valid, req_saved.addr, req_saved.wen, req_saved.wdata, req_saved.wmask);
         end else begin
@@ -275,7 +244,7 @@ module mmio_controller (
             if (!req_saved.valid && req_core.valid) begin
                 req_saved.valid <= 1'b1;
                 req_issued      <= 1'b0;
-                last_device     <= get_device(req_core.addr);
+                last_device     <= mmap_decode(req_core.addr, DBG_ADDR);
 
                 req_saved.addr  <= req_core.addr;
                 req_saved.wen   <= req_core.wen;
@@ -286,13 +255,11 @@ module mmio_controller (
     end
 
 `ifndef SYNTHESIS
-    // Board profile: an access that decodes to no device is never answered (the
-    // CPU stalls). This simulation-only check reports it instead of hanging
-    // silently; it is NOT an architectural exception and the hardware has no
-    // diagnostic for it yet. Required later: the Membus error path (access fault
-    // to the CPU) and a hardware-visible diagnostic. Legacy behaviour unchanged.
+    // CPU accesses must pass the physical-map check before they reach this
+    // bus. Keep a simulation diagnostic for unexpected requests (e.g. from
+    // another master) until the interconnect has a bus-wide error response.
     always_ff @(posedge clk) begin
-        if (RAM_DECODE_BOUNDED && rst && !req_saved.valid && req_core.valid && get_device(req_core.addr) == UNKNOWN) begin
+        if (RAM_DECODE_BOUNDED && rst && !req_saved.valid && req_core.valid && mmap_decode(req_core.addr, DBG_ADDR) == MMAP_UNKNOWN) begin
             if ($test$plusargs("MMIO_UNKNOWN_NONFATAL"))
                 $display("MMIO_UNKNOWN_ACCESS addr=%h wen=%b", req_core.addr, req_core.wen);
             else

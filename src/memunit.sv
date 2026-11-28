@@ -19,6 +19,7 @@ module memunit (
 	input logic translation_flush,
 	input UIntX pmpcfg0,
 	input PmpRegion [7:0] pmp_regions,
+	input Addr mmap_dbg_addr,
 	input Addr addr,
 	input UIntX rs2,
 	output UIntX rdata,
@@ -122,6 +123,12 @@ module memunit (
 		UIntX data_pmp_size;
 		PmpAccessType data_pmp_access_type;
 		logic data_pmp_allow;
+		logic data_pma_allow;
+		logic data_pma_mapped;
+		logic data_pma_split_fault;
+		logic data_crosses_word;
+		Addr data_next_beat;
+		Addr data_fault_va;
 		UInt64 perf_mem_translation_wait_cycle;
 		UInt64 perf_mem_access_ready_wait_cycle;
 		UInt64 perf_mem_response_wait_cycle;
@@ -286,7 +293,7 @@ module memunit (
 			translation_rsp_valid &&
 			!translation_fault &&
 			!(access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) &&
-			data_pmp_allow;
+			data_pmp_allow && data_pma_allow;
 		assign translated_fast_load_candidate =
 			translated_access_can_issue &&
 			!req_wen &&
@@ -394,6 +401,19 @@ module memunit (
 		assign data_pmp_access_type =
 			((state == TranslateWait) ? req_needs_write_permission : current_needs_write_permission) ?
 				PMP_ACCESS_WRITE : PMP_ACCESS_READ;
+
+
+	// Match the interconnect's routing decode, including the debug window.
+	// Only RAM/ROM accesses can be split. Check the next beat before allowing
+	// any side effects. Legacy RAM remains mapped beyond its cacheable window.
+	assign data_crosses_word = state == TranslateWait ? req_crosses_word :
+		!ctrl.is_amo && ({1'b0, addr[2:0]} + access_size_bytes(ctrl.funct3[1:0]) > 4'd8);
+	assign data_next_beat = {data_pmp_addr[XLEN-1:3], 3'b000} + Addr'(8);
+	assign data_pma_mapped = mmap_decode(data_pmp_addr, mmap_dbg_addr) != MMAP_UNKNOWN;
+	assign data_pma_split_fault = data_pma_mapped && data_crosses_word &&
+		!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat));
+	assign data_pma_allow = data_pma_mapped && !data_pma_split_fault;
+	assign data_fault_va = state == TranslateWait ? req_vaddr : addr;
 
 	pmp_checker #(.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)) data_pmp_checker (
 		.priv_mode(priv_mode),
@@ -754,10 +774,11 @@ module memunit (
 									fault_cause <= ctrl.is_load ? LOAD_ADDRESS_MISALIGNED : STORE_AMO_ADDRESS_MISALIGNED;
 									fault_value <= addr;
 									state <= Fault;
-								end else if (!need_translate && !data_pmp_allow) begin
+								end else if (!need_translate && (!data_pmp_allow || !data_pma_allow)) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= current_needs_write_permission ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
-									fault_value <= addr;
+									fault_value <= data_pmp_allow && data_pma_split_fault ?
+										{data_fault_va[XLEN-1:3], 3'b000} + Addr'(8) : data_fault_va;
 									state <= Fault;
 								end else if (need_translate) begin
 									// Misaligned RAM/ROM accesses within one page are supported.
@@ -789,10 +810,11 @@ module memunit (
 									fault_cause <= req_wen ? STORE_AMO_ADDRESS_MISALIGNED : LOAD_ADDRESS_MISALIGNED;
 									fault_value <= req_vaddr;
 									state <= Fault;
-								end else if (!data_pmp_allow) begin
+								end else if (!data_pmp_allow || !data_pma_allow) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= req_needs_write_permission ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
-									fault_value <= req_vaddr;
+									fault_value <= data_pmp_allow && data_pma_split_fault ?
+										{data_fault_va[XLEN-1:3], 3'b000} + Addr'(8) : data_fault_va;
 									state <= Fault;
 								end else begin
 									req_paddr <= translation_pa;

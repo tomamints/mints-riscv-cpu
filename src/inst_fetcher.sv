@@ -720,8 +720,7 @@ module inst_fetcher #(
     // the selected fetch beat before making a cache request. Use the translated
     // physical address here, but keep the virtual address in the fault record.
     function automatic logic fetch_is_executable(input Addr pa);
-        return (pa >= MMAP_RAM_BEGIN && (!RAM_DECODE_BOUNDED || pa < MMAP_RAM_LIMIT)) ||
-               (pa >= MMAP_ROM_BEGIN && pa <= MMAP_ROM_END);
+        return mmap_is_ram(pa) || mmap_is_rom(pa);
     endfunction
     assign fetch_pma_allow = need_translate ? fetch_is_executable(fetch_req_paddr) :
                                               fetch_is_executable(fetch_pc);

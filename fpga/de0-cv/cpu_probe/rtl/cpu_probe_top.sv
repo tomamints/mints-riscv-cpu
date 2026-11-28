@@ -138,6 +138,7 @@ module cpu_probe_top #(
 
     core c (
         .clk(clk), .rst(rst),
+        .mmap_dbg_addr(Addr'(64'h4000_0000)),
         .i_membus(i_membus_core),
         .d_membus(d_membus_core),
         .amo_commit_valid(amo_commit_valid),

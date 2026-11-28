@@ -27,8 +27,8 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 15/15 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch access faults |
-| RV64 ACT4 baseline replay | 301/357 | Same pre-Zicond ELF fixture on Verilator 5.046 with both 32- and 64-byte blocks. 132/132 unprivileged and 169/225 privileged (77/80 PMP). Four new passes and no regressions against 297/357. |
+| Directed RV64 regression | 18/18 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch, data and page-table access faults |
+| RV64 ACT4 baseline replay | 309/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 177/225 privileged (77/80 PMP). Eight additional passes and no regressions against 301/357. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -438,9 +438,19 @@ decoded RAM before issuing a cache request. Previously, a fetch to an
 unmapped target could wait indefinitely for a response. The directed tests
 check trap cause, exception PC, fault address, and recovery in bare mode
 and for a 32-bit instruction crossing a Sv39 page boundary. On the same
-ACT4 fixture, six exception payloads now reach their trap handlers after
-an unmapped instruction fetch, but still stop later at an unmapped data
-load. That data path is not changed by this fix.
+ACT4 fixture, six exception payloads reached their trap handlers after
+an unmapped instruction fetch, but initially stopped later at an unmapped
+data load.
+
+The data unit now checks the interconnect's physical map before issuing
+loads, stores, and atomics, including the second beat of a split store. An
+unmapped target raises the corresponding load or store/AMO access fault.
+Sv39 page-table walks also reject unmapped or MMIO PTE locations with the
+access-fault cause of the originating instruction. The directed suite
+checks cause, fault address, and trap recovery in bare mode, through a leaf
+PTE, and when the page table itself is inaccessible. The same ACT4 fixture
+improves from 301/357 to 309/357. This does not add an error response for
+arbitrary bus masters or failures inside a mapped peripheral.
 
 ```sh
 CACHE_BLOCK_BYTES=32 bash tools/run-act4.sh --replay <fixture-run-dir>
