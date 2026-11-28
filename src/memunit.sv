@@ -766,10 +766,13 @@ module memunit (
 
 								if (ctrl.is_amo && amo_misaligned(ctrl.funct3, addr)) begin
 									fault_detail <= SV39_FAULT_NONE;
-									fault_cause <= STORE_AMO_ADDRESS_MISALIGNED;
+									fault_cause <= current_needs_write_permission ?
+										STORE_AMO_ADDRESS_MISALIGNED : LOAD_ADDRESS_MISALIGNED;
 									fault_value <= addr;
 									state <= Fault;
-								end else if (!need_translate && access_misaligned(ctrl.funct3, addr) && !is_normal_memory(addr)) begin
+								// For an unmapped scalar target prefer access fault to alignment.
+								end else if (!need_translate && data_pma_allow &&
+										access_misaligned(ctrl.funct3, addr) && !is_normal_memory(addr)) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= ctrl.is_load ? LOAD_ADDRESS_MISALIGNED : STORE_AMO_ADDRESS_MISALIGNED;
 									fault_value <= addr;
@@ -805,7 +808,8 @@ module memunit (
 									fault_cause <= translation_fault_cause;
 									fault_value <= translation_fault_value;
 									state <= Fault;
-								end else if (access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) begin
+								end else if (data_pma_allow &&
+										access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= req_wen ? STORE_AMO_ADDRESS_MISALIGNED : LOAD_ADDRESS_MISALIGNED;
 									fault_value <= req_vaddr;

@@ -28,7 +28,7 @@ all regressions on the latest commit.
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 18/18 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch, data and page-table access faults |
-| RV64 ACT4 baseline replay | 309/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 177/225 privileged (77/80 PMP). Eight additional passes and no regressions against 301/357. |
+| RV64 ACT4 baseline replay | 320/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 188/225 privileged, including 9/9 Exceptions, 51/51 Sv, and 77/80 PMP. 19 additional passes and no regressions against 301/357. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -448,8 +448,15 @@ unmapped target raises the corresponding load or store/AMO access fault.
 Sv39 page-table walks also reject unmapped or MMIO PTE locations with the
 access-fault cause of the originating instruction. The directed suite
 checks cause, fault address, and trap recovery in bare mode, through a leaf
-PTE, and when the page table itself is inaccessible. The same ACT4 fixture
-improves from 301/357 to 309/357. This does not add an error response for
+PTE, and when the page table itself is inaccessible. On the bounded 64 MiB
+SDRAM simulation, both an aligned store past the end and a split store
+crossing the end trap, and the last RAM word retains its previous contents.
+
+A scalar misaligned access to an unmapped target now reports an access fault
+rather than a misalignment fault. Misaligned LR reports the load exception,
+while SC and AMO report the store/AMO exception. Together these changes raise
+the fixed-fixture result from 301/357 to 320/357, including all nine
+Exceptions and all 51 Sv payloads. This does not add an error response for
 arbitrary bus masters or failures inside a mapped peripheral.
 
 ```sh

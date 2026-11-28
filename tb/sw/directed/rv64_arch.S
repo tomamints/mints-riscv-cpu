@@ -262,6 +262,12 @@ after_unmapped:
     expect_data_fault 5, lr.w t0, (s4)
     expect_data_fault 7, sc.w t0, zero, (s4)
     expect_data_fault 7, amoadd.w t0, zero, (s4)
+    addi s4, s4, 1
+    expect_data_fault 5, lh t0, 0(s4)
+    expect_data_fault 7, sh zero, 0(s4)
+    li s4, 0x80000001
+    expect_data_fault 4, lr.w t0, (s4)
+    expect_data_fault 6, sc.w t0, zero, (s4)
     j pass
 
 #elif defined(TEST_fetch_pma_sv39) || defined(TEST_data_pma_sv39)
@@ -317,6 +323,9 @@ supervisor_data:
     li s4, 0x40001000
     expect_data_fault 5, ld t0, 0(s4)
     expect_data_fault 7, sw zero, 0(s4)
+    addi s4, s4, 1
+    expect_data_fault 5, lh t0, 0(s4)
+    expect_data_fault 7, sh zero, 0(s4)
     j pass
 #endif
 

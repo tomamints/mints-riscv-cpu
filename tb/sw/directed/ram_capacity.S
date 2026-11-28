@@ -1,11 +1,17 @@
 #include "riscv_test.h"
 #include "test_macros.h"
 
+#ifdef CAPACITY_INVALID
+RVTEST_RV64M
+#else
 RVTEST_RV64U
+#endif
 RVTEST_CODE_BEGIN
 #ifdef CAPACITY_INVALID
     # Aligned access just outside RAM must trap. A split store at the last
     # word must not modify the mapped portion before detecting the fault.
+    li TESTNUM, 1
+    csrr s0, mtvec
     la t0, capacity_trap
     csrw mtvec, t0
     csrw medeleg, zero
@@ -35,6 +41,7 @@ split_store:
 after_split_store:
     ld t2, -8(t0)
     bne t2, t1, fail
+    csrw mtvec, s0
     RVTEST_PASS
 
 .align 2
@@ -89,6 +96,9 @@ capacity_trap:
     RVTEST_PASS
 #endif
 fail:
+#ifdef CAPACITY_INVALID
+    csrw mtvec, s0
+#endif
     RVTEST_FAIL
 RVTEST_CODE_END
 .data
