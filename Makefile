@@ -42,6 +42,13 @@ EXPERIMENTAL_FP_STATE ?= 0
 EXPERIMENTAL_FP_ARITH ?= 0
 EXPERIMENTAL_RV64GC ?= 0
 EXPERIMENTAL_BITMANIP ?= 0
+EXPERIMENTAL_ZFHMIN ?= 0
+ifeq ($(EXPERIMENTAL_ZFHMIN),1)
+override EXPERIMENTAL_RV64GC = 1
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_ZFHMIN=1
+else ifneq ($(EXPERIMENTAL_ZFHMIN),0)
+$(error EXPERIMENTAL_ZFHMIN must be 0 or 1)
+endif
 ifeq ($(EXPERIMENTAL_RV64GC),1)
 override EXPERIMENTAL_FP_ARITH = 1
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_RV64GC=1
@@ -364,6 +371,17 @@ test-rv64-bitmanip: $(SIM) bootrom-build
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf.bin > $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf.bin.hex
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-bitmanip --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-bitmanip -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-zfhmin
+test-rv64-zfhmin: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rv64-zfhmin
+	$(RISCV_GCC) -march=rv64imafdc_zicsr_zfhmin -mabi=lp64d -nostdlib -mno-relax \
+		-DEXPECT_ZFHMIN=$(EXPERIMENTAL_ZFHMIN) -T tb/sw/directed/rv64_arch.ld \
+		tb/sw/directed/rv64_zfhmin.S -o $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf.bin > $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-zfhmin --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-zfhmin -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)

@@ -2,6 +2,9 @@
 module fp_convert (
 	input  logic [63:0] fp_src, int_src,
 	input  logic to_int, from_int, single_precision, int_unsigned, int_long,
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+	input  logic from_half, to_half,
+`endif
 	input  logic [2:0] rm,
 	output logic [63:0] result,
 	output logic [4:0] flags
@@ -56,9 +59,52 @@ module fp_convert (
 
 	recFNToFN #(8, 24) ieee_s (.in(from_int ? s_from_int : narrowed), .out(s_result));
 	recFNToFN #(11, 53) ieee_d (.in(from_int ? d_from_int : widened), .out(d_result));
-	assign result = to_int ? int_result :
-		single_precision ? {32'hffff_ffff, s_result} : d_result;
-	assign flags = to_int ? {int_invalid, 3'b000, !int_invalid && int_flags[0]} :
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+	logic [15:0] h_input, h_result;
+	logic [31:0] s_from_h;
+	logic [63:0] d_from_h;
+	logic [16:0] h_rec, h_from_s, h_from_d;
+	logic [32:0] s_from_h_rec;
+	logic [64:0] d_from_h_rec;
+	logic [4:0] h_from_s_flags, h_from_d_flags, s_from_h_flags, d_from_h_flags;
+
+	// Invalid boxing is treated as a canonical quiet NaN for arithmetic
+	// conversions, not for raw loads, stores, and moves.
+	assign h_input = (&fp_src[63:16]) ? fp_src[15:0] : 16'h7e00;
+	fNToRecFN #(5, 11) rec_h (.in(h_input), .out(h_rec));
+	recFNToRecFN #(5, 11, 8, 24) h_to_s (
+		.control(1'b1), .in(h_rec), .roundingMode(rm),
+		.out(s_from_h_rec), .exceptionFlags(s_from_h_flags)
+	);
+	recFNToRecFN #(5, 11, 11, 53) h_to_d (
+		.control(1'b1), .in(h_rec), .roundingMode(rm),
+		.out(d_from_h_rec), .exceptionFlags(d_from_h_flags)
+	);
+	recFNToRecFN #(8, 24, 5, 11) s_to_h (
+		.control(1'b1), .in(s_rec), .roundingMode(rm),
+		.out(h_from_s), .exceptionFlags(h_from_s_flags)
+	);
+	// Converting D to H through S would round twice.
+	recFNToRecFN #(11, 53, 5, 11) d_to_h (
+		.control(1'b1), .in(d_rec), .roundingMode(rm),
+		.out(h_from_d), .exceptionFlags(h_from_d_flags)
+	);
+	recFNToFN #(5, 11) ieee_h (.in(single_precision ? h_from_s : h_from_d), .out(h_result));
+	recFNToFN #(8, 24) ieee_s_from_h (.in(s_from_h_rec), .out(s_from_h));
+	recFNToFN #(11, 53) ieee_d_from_h (.in(d_from_h_rec), .out(d_from_h));
+`endif
+	assign result =
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		to_half ? {48'hffff_ffff_ffff, h_result} :
+		from_half ? (single_precision ? {32'hffff_ffff, s_from_h} : d_from_h) :
+`endif
+		to_int ? int_result : single_precision ? {32'hffff_ffff, s_result} : d_result;
+	assign flags =
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		to_half ? (single_precision ? h_from_s_flags : h_from_d_flags) :
+		from_half ? (single_precision ? s_from_h_flags : d_from_h_flags) :
+`endif
+		to_int ? {int_invalid, 3'b000, !int_invalid && int_flags[0]} :
 		from_int ? (single_precision ? s_from_flags : d_from_flags) :
 		(single_precision ? narrow_flags : widen_flags);
 endmodule

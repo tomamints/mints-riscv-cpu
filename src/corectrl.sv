@@ -41,6 +41,10 @@ package corectrl;
 		, FP_FCVT_TO_INT_S, FP_FCVT_TO_INT_D, FP_FCVT_FROM_INT_S, FP_FCVT_FROM_INT_D
 		, FP_FCVT_S_D, FP_FCVT_D_S
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		, FP_FLH, FP_FSH, FP_FMV_H_X, FP_FMV_X_H
+		, FP_FCVT_S_H, FP_FCVT_D_H, FP_FCVT_H_S, FP_FCVT_H_D
+`endif
 	} FpOp;
 
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
@@ -74,8 +78,22 @@ package corectrl;
 		return op inside {FP_FCVT_FROM_INT_S, FP_FCVT_FROM_INT_D};
 	endfunction
 
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+	function automatic logic fp_cvt_from_half(input FpOp op);
+		return op inside {FP_FCVT_S_H, FP_FCVT_D_H};
+	endfunction
+
+	function automatic logic fp_cvt_to_half(input FpOp op);
+		return op inside {FP_FCVT_H_S, FP_FCVT_H_D};
+	endfunction
+`endif
+
 	function automatic logic fp_is_convert(input FpOp op);
-		return fp_is_to_int(op) || fp_is_from_int(op) || (op inside {FP_FCVT_S_D, FP_FCVT_D_S});
+		return fp_is_to_int(op) || fp_is_from_int(op) || (op inside {FP_FCVT_S_D, FP_FCVT_D_S})
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			|| fp_cvt_from_half(op) || fp_cvt_to_half(op)
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_uses_rm(input FpOp op);
@@ -87,7 +105,11 @@ package corectrl;
 		return op inside {FP_FADD_S, FP_FSUB_S, FP_FMUL_S, FP_FMADD_S,
 			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S, FP_FSGNJ_S,
 			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S, FP_FDIV_S, FP_FSQRT_S,
-			FP_FCVT_TO_INT_S, FP_FCVT_FROM_INT_S, FP_FCVT_S_D};
+			FP_FCVT_TO_INT_S, FP_FCVT_FROM_INT_S, FP_FCVT_S_D
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			, FP_FCVT_S_H, FP_FCVT_H_S
+`endif
+			};
 	endfunction
 
 	function automatic logic fp_is_sign(input FpOp op);
@@ -121,15 +143,26 @@ package corectrl;
 `endif
 
 	function automatic logic fp_is_load(input FpOp op);
-		return op == FP_FLW || op == FP_FLD;
+		return op == FP_FLW || op == FP_FLD
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			|| op == FP_FLH
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_is_store(input FpOp op);
-		return op == FP_FSW || op == FP_FSD;
+		return op == FP_FSW || op == FP_FSD
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			|| op == FP_FSH
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_writes_fpr(input FpOp op);
 		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op)
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			|| op == FP_FMV_H_X
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 			|| (fp_uses_rm(op) && !fp_is_to_int(op)) || fp_is_sign(op) || fp_is_minmax(op)
 `endif
@@ -137,7 +170,11 @@ package corectrl;
 	endfunction
 
 	function automatic logic fp_moves_to_gpr(input FpOp op);
-		return op == FP_FMV_X_W || op == FP_FMV_X_D;
+		return op == FP_FMV_X_W || op == FP_FMV_X_D
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			|| op == FP_FMV_X_H
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_writes_gpr(input FpOp op);

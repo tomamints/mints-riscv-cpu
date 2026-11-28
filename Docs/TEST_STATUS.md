@@ -266,6 +266,39 @@ checked 4,096 register values and 128 `fcsr` snapshots after handoffs. A
 full simulated kernel boot can take more than ten minutes. This is a
 single-hart Linux and ABI test, not an FPGA or full F/D conformance claim.
 
+### Experimental Zfhmin
+
+The Zfhmin simulator can load and store binary16 values and convert them
+directly to and from binary32 or binary64. Ordinary computation still uses
+F/D. This does not enable full Zfh, including native half-precision addition.
+
+```sh
+ACT4_PROFILE=rv64zfhmin bash tools/run-act4.sh
+```
+
+After running the ACT4 wrapper, the directed tests can be reproduced in the
+`mints-linux-verilator:5.046` environment with separate simulator outputs.
+
+```sh
+make EXPERIMENTAL_RV64GC=1 OBJ_DIR=build/rv64gc-obj test-rv64-zfhmin
+make EXPERIMENTAL_ZFHMIN=1 OBJ_DIR=build/rv64zfhmin-obj test-rv64-zfhmin
+```
+
+The RV64GC-only run verifies that `flh` raises an illegal-instruction
+exception. With Zfhmin enabled, the same application payload that failed on
+RV64GC reads two half values, adds them in single precision, and writes
+binary16 `0x4380` (3.75) without changing the other bytes. The directed test
+also checks raw NaN payload transfer, NaN boxing, rounding and exception
+flags, and a direct binary64-to-binary16 conversion that would give a
+different result if rounded through binary32.
+
+The 14 selected ACT4 cases all passed in Verilator 5.046, and the directed
+test also passed in Spike. With Zfhmin and B/Zcb enabled together, the same
+204 F/D/Zcd ACT4 payloads all still passed, as did the FP and B/Zcb directed
+tests. Full Zfh remains disabled and still traps on `fadd.h`. The default
+CPU and DE0-CV profile are unchanged. Linux feature
+discovery and FPGA synthesis for Zfhmin were not tested.
+
 ## Experimental bit manipulation and Zcb
 
 `EXPERIMENTAL_BITMANIP=1` adds RV64 B (Zba, Zbb and Zbs) and Zcb in

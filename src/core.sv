@@ -766,6 +766,9 @@ module core (
 		fp_is_to_int(mems_ctrl.fp_op) ? mems_fp_cvt_result :
 		(fp_is_cmp(mems_ctrl.fp_op) || fp_is_class(mems_ctrl.fp_op)) ? UIntX'(mems_fp_int_result) :
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		(mems_ctrl.fp_op == FP_FMV_X_H) ? {{48{mems_fp_raw[15]}}, mems_fp_raw[15:0]} :
+`endif
 		(mems_ctrl.fp_op == FP_FMV_X_W)
 		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
@@ -805,6 +808,9 @@ module core (
 		.to_int(fp_is_to_int(mems_ctrl.fp_op)), .from_int(fp_is_from_int(mems_ctrl.fp_op)),
 		.single_precision(fp_is_single(mems_ctrl.fp_op)),
 		.int_unsigned(mems_inst_bits[20]), .int_long(mems_inst_bits[21]),
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		.from_half(fp_cvt_from_half(mems_ctrl.fp_op)), .to_half(fp_cvt_to_half(mems_ctrl.fp_op)),
+`endif
 		.rm(mems_fp_rm), .result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
 	);
 	fp_arith fpu (
@@ -834,7 +840,12 @@ module core (
 		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
-	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
+	assign mems_fp_fdata =
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+		(mems_ctrl.fp_op == FP_FMV_H_X || mems_ctrl.fp_op == FP_FLH)
+		? {48'hffff_ffff_ffff, mems_fp_write_src[15:0]} :
+`endif
+		(mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
 		? {32'hffff_ffff, mems_fp_write_src[31:0]} : mems_fp_write_src;
 	assign mems_fp_accept = wbq_wvalid && wbq_wready && !csru_raise_trap;
 	assign mems_fp_write_commit = mems_fp_accept && fp_writes_fpr(mems_ctrl.fp_op);

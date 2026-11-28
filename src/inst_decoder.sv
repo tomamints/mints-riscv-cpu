@@ -127,13 +127,33 @@ module inst_decoder(
 				7'h0d: fp_op = FP_FDIV_D;
 				7'h10, 7'h11: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FSGNJ_D : FP_FSGNJ_S;
 				7'h14, 7'h15: if (f3 <= 3'd1) fp_op = f7[0] ? FP_FMINMAX_D : FP_FMINMAX_S;
-				7'h20: if (bits[24:20] == 5'd1) fp_op = FP_FCVT_S_D;
-				7'h21: if (bits[24:20] == 5'd0) fp_op = FP_FCVT_D_S;
+				7'h20: begin
+					if (bits[24:20] == 5'd1) fp_op = FP_FCVT_S_D;
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+					if (bits[24:20] == 5'd2) fp_op = FP_FCVT_S_H;
+`endif
+				end
+				7'h21: begin
+					if (bits[24:20] == 5'd0) fp_op = FP_FCVT_D_S;
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+					if (bits[24:20] == 5'd2) fp_op = FP_FCVT_D_H;
+`endif
+				end
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+				7'h22: begin
+					if (bits[24:20] == 5'd0) fp_op = FP_FCVT_H_S;
+					if (bits[24:20] == 5'd1) fp_op = FP_FCVT_H_D;
+				end
+`endif
 				7'h2c, 7'h2d: if (bits[24:20] == 5'd0) fp_op = f7[0] ? FP_FSQRT_D : FP_FSQRT_S;
 				7'h50, 7'h51: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FCMP_D : FP_FCMP_S;
 				// rs2 holds a type selector (W, WU, L, or LU), not a register number.
 				7'h60, 7'h61: if (bits[24:22] == 3'd0) fp_op = f7[0] ? FP_FCVT_TO_INT_D : FP_FCVT_TO_INT_S;
 				7'h68, 7'h69: if (bits[24:22] == 3'd0) fp_op = f7[0] ? FP_FCVT_FROM_INT_D : FP_FCVT_FROM_INT_S;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+				7'h7a: if (bits[24:20] == 5'd0 && f3 == 3'd0) fp_op = FP_FMV_H_X;
+				7'h72: if (bits[24:20] == 5'd0 && f3 == 3'd0) fp_op = FP_FMV_X_H;
 `endif
 				7'h78, 7'h79, 7'h70, 7'h71: begin
 					if (bits[24:20] == 5'd0 && f3 == 3'b000) begin
@@ -164,9 +184,15 @@ module inst_decoder(
 			endcase
 `endif
 		end else if (op == OP_LOAD_FP) begin
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			if (f3 == 3'b001) fp_op = FP_FLH;
+`endif
 			if (f3 == 3'b010) fp_op = FP_FLW;
 			if (f3 == 3'b011) fp_op = FP_FLD;
 		end else if (op == OP_STORE_FP) begin
+`ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+			if (f3 == 3'b001) fp_op = FP_FSH;
+`endif
 			if (f3 == 3'b010) fp_op = FP_FSW;
 			if (f3 == 3'b011) fp_op = FP_FSD;
 		end

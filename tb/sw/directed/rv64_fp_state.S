@@ -343,7 +343,7 @@ bad_dynamic_rm:
 after_bad_dynamic_rm:
     expect_illegal unsupported_arith, after_unsupported_arith
 unsupported_arith:
-    .word 0x402081d3          /* Half-precision source is not implemented. */
+    .word 0x400081d3          /* Reserved FCVT.S encoding: rs2=0. */
     j fail
 after_unsupported_arith:
     check_status mstatus, 2, 0
