@@ -295,6 +295,23 @@ module core_top #(
     logic [7:0] uart_tx_char;
     logic plic_meip;
     logic plic_seip;
+`ifdef SVCPU_ACT4_EXT_IRQ
+    // Sail-compatible Simple Interrupt Generator for ACT4 only. Its command
+    // register occupies an unused offset in the simulation PLIC aperture.
+    // Sample each accepted 32-bit write, not merely a speculative store.
+    localparam Addr ACT4_SIG_OFFSET = Addr'(64'h0100_0004);
+    logic act4_meip, act4_seip;
+    always_ff @(posedge clk or negedge rst) begin
+        if (!rst) begin
+            act4_meip <= 1'b0;
+            act4_seip <= 1'b0;
+        end else if (plic_membus.valid && plic_membus.ready && plic_membus.wen &&
+                     plic_membus.addr == ACT4_SIG_OFFSET && (&plic_membus.wmask[7:4])) begin
+            if (plic_membus.wdata[43]) act4_meip <= plic_membus.wdata[63];
+            if (plic_membus.wdata[41]) act4_seip <= plic_membus.wdata[63];
+        end
+    end
+`endif
     logic [PLIC_NUM_SOURCES:0] plic_source_irq;
 
     logic memarb_last_i;
@@ -854,8 +871,13 @@ module core_top #(
         .dcache_flush_busy(dcache_flush_busy),
         .dmem_quiescent(dmem_quiescent),
         .fence_drain(fence_drain),
+`ifdef SVCPU_ACT4_EXT_IRQ
+        .external_meip(plic_meip || act4_meip),
+        .external_seip(plic_seip || act4_seip),
+`else
         .external_meip(plic_meip),
         .external_seip(plic_seip),
+`endif
         .aclint   (aclint_core_bus)
     );
 

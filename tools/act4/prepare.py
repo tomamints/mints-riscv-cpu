@@ -13,6 +13,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
+    parser.add_argument("--external-irq", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
     fp_enabled = args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
@@ -26,6 +27,10 @@ def main():
     here = Path(__file__).parent
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
         shutil.copyfile(here / name, output / name)
+    irq_base = 0x0D000000
+    if args.external_irq:
+        macros = output / "rvmodel_macros.h"
+        macros.write_text(f"#define MINTS_ACT4_SIG_ADDR {irq_base + 4:#010x}\n" + macros.read_text())
     if fp_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -102,6 +107,8 @@ def main():
             region["size"]["value"] = "0x08000000"
 
     config["platform"].update(impid=1, wfi_is_nop=True, wfi_available_to_user_mode=True)
+    if args.external_irq:
+        config["platform"]["simple_interrupt_generator"].update(supported=True, base=irq_base)
     extensions = config["extensions"]
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = fp_enabled

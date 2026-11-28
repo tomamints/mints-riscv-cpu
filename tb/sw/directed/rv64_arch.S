@@ -59,6 +59,74 @@ hpm_read:
     csrr t0, 0xc03
     j fail
 
+#elif defined(TEST_mip_seip)
+    /* The S view can observe but cannot write the external-pending bit. */
+    csrw mie, zero
+    csrw mip, zero
+    li s4, 0x200
+    csrs mideleg, s4
+    csrs sip, s4
+    csrr t0, mip
+    and t0, t0, s4
+    bnez t0, fail
+    csrrs t0, mip, s4
+    and t0, t0, s4
+    bnez t0, fail
+    csrr t0, sip
+    and t0, t0, s4
+    beqz t0, fail
+    csrrc t0, mip, s4
+    and t0, t0, s4
+    beqz t0, fail
+
+    /* Assert the real UART THRE interrupt through PLIC context S. */
+    li t0, 0x0c000028
+    li t1, 1
+    sw t1, 0(t0)
+    li s5, 0x0c002080
+    li s6, 0x400
+    sw s6, 0(s5)
+    li t0, 0x10000000
+    li t1, 2
+    sb t1, 1(t0)
+    li t2, 256
+seip_wait:
+    csrr t0, mip
+    and t0, t0, s4
+    bnez t0, seip_external
+    addi t2, t2, -1
+    bnez t2, seip_wait
+    j fail
+seip_external:
+    /* Read must include the external line for each CSR form. */
+    csrrw t0, mip, zero
+    and t0, t0, s4
+    beqz t0, fail
+    csrsi mip, 2
+    csrrci t0, mip, 2
+    and t0, t0, s4
+    beqz t0, fail
+    /* Mask the external line. The unrelated CSR set/clear must not stick. */
+    sw zero, 0(s5)
+    fence iorw, iorw
+    csrr t0, mip
+    and t0, t0, s4
+    bnez t0, fail
+
+    /* A deliberate software pending bit survives masking the physical line. */
+    sw s6, 0(s5)
+    fence iorw, iorw
+    csrw mip, s4
+    sw zero, 0(s5)
+    fence iorw, iorw
+    csrrc t0, mip, s4
+    and t0, t0, s4
+    beqz t0, fail
+    csrr t0, mip
+    and t0, t0, s4
+    bnez t0, fail
+    j pass
+
 #elif defined(TEST_minstret)
     li t0, 123
     csrw minstret, t0

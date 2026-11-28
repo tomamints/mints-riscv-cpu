@@ -43,6 +43,10 @@ VERILATOR_DEFINES += -DSVCPU_TLB_ENTRIES=$(TLB_ENTRIES)
 endif
 # Carry-chain PMP compares on the critical checkers (same results; board timing).
 PMP_CARRY_COMPARE ?= 0
+ACT4_EXT_IRQ ?= 0
+ifeq ($(ACT4_EXT_IRQ),1)
+VERILATOR_DEFINES += -DSVCPU_ACT4_EXT_IRQ=1
+endif
 # Development-only FP builds. Only the RV64GC simulator advertises FP in misa.
 EXPERIMENTAL_FP_STATE ?= 0
 EXPERIMENTAL_FP_ARITH ?= 0
@@ -373,7 +377,7 @@ test-rv32si: test-suite
 .PHONY: test-rv64-directed
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
-	set -e; for name in mconfigptr hpm_s hpm_u minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
+	set -e; for name in mconfigptr hpm_s hpm_u mip_seip minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
 		data_pma_bare data_pma_sv39 ptw_pma; do \
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \

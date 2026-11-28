@@ -27,8 +27,9 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 18/18 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch, data and page-table access faults |
-| RV64 ACT4 baseline replay | 320/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 188/225 privileged, including 9/9 Exceptions, 51/51 Sv, and 77/80 PMP. 19 additional passes and no regressions against 301/357. |
+| Directed RV64 regression | 19/19 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, physical fetch/data/page-table access faults, and SEIP CSR behavior |
+| RV64 ACT4 baseline replay | 340/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 208/225 privileged, including 9/9 Exceptions, 51/51 Sv and 77/80 PMP. 39 additional passes and no regressions against 301/357. |
+| ACT4 external interrupt fixture | 31/35 | Separately generated interrupt payloads. With the same ELFs, 12/35 without stimulus, 21/35 with stimulus before the SEIP CSR fix, and 31/35 after. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -542,8 +543,9 @@ physical M10K count, or determine post-route timing.
 The runner uses upstream riscv-arch-test commit
 `98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924` and Sail 0.16 to generate
 self-checking ELFs for the RV64IMAC simulator. The configuration covers M/S/U
-mode and Sv39. The harness can stimulate software and timer interrupts.
-External interrupt injection is outside the harness scope.
+mode and Sv39. The baseline harness can stimulate software and timer
+interrupts. External interrupt stimulus is available in a separate opt-in
+simulator fixture and is not part of the FPGA configuration.
 [riscv-arch-test](https://github.com/riscv/riscv-arch-test)
 
 The tested unprivileged suite passes all 132 cases, including
@@ -567,6 +569,22 @@ The NA4 change was tested in Verilator, not on physical hardware.
 ```sh
 bash tools/run-act4.sh
 ```
+
+To generate the separate external-interrupt fixture with Sail:
+
+```sh
+ACT4_EXT_IRQ=1 ACT4_SUITES=InterruptsS,InterruptsSm bash tools/run-act4.sh
+```
+
+Replay reads the stimulus option from the original fixture. The simulator
+uses accepted MMIO writes to assert or clear machine and supervisor
+external interrupt inputs, without replacing PLIC interrupt outputs.
+The SEIP regression uses the ordinary UART-to-PLIC path. It checks that
+`mip.SEIP` combines the external line with the software pending bit on
+reads, that CSR read-modify-write updates only the software bit, and that
+`sip.SEIP` remains read-only. The 35-payload fixture passes 13/13
+InterruptsS and 18/22 InterruptsSm. The four remaining cases cover
+interrupt delegation priority and triggering when executing in S or U mode.
 
 Set `ACT4_SUITES=Exceptions` to select just the exception suite. The generated
 configuration, ELF hashes, and individual results are kept under

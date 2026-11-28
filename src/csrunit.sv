@@ -68,7 +68,7 @@ module csrunit (
 	localparam UIntX MEPC_WMASK   = 64'hffff_ffff_ffff_fffe;
 	localparam UIntX MCAUSE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MTVAL_WMASK  = 64'hffff_ffff_ffff_ffff;
-	localparam UIntX MIP_WMASK  = UIntX'(64'h0000_0000_0000_0022);
+	localparam UIntX MIP_WMASK  = UIntX'(64'h0000_0000_0000_0222);
 	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa);
 	localparam UIntX MCYCLE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MINSTRET_WMASK = 64'hffff_ffff_ffff_ffff;
@@ -278,7 +278,7 @@ module csrunit (
 	assign sstatus_sum = mstatus[18];
 	assign sstatus_mxr = mstatus[19];
 
-	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_0a88))) | {
+	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_0888))) | {
 		{(XLEN - 12){1'b0}},
 		external_meip, // MEIP
 		1'b0, // 0
@@ -609,6 +609,15 @@ module csrunit (
 			default: wdata = 'x;
 		endcase
 
+		// mip.SEIP reads software pending OR the external input, but changing
+		// the CSR must never latch the external input into software pending.
+		if (csr_addr == MIP) begin
+			case (ctrl.funct3[1:0])
+				2'b10: wdata[9] = mip_reg[9] | wsource[9];
+				2'b11: wdata[9] = mip_reg[9] & ~wsource[9];
+				default: ; // Full write uses the source bit.
+			endcase
+		end
 		// apply write mask
 		wdata = (wdata & wmask) | (rdata & ~wmask);
 		minstret_next = UInt64'(wdata);

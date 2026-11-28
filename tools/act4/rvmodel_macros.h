@@ -27,4 +27,13 @@
 #define RVMODEL_CLR_MSW_INT(r1, r2) \
   li r2, 0x02000000; sw zero, 0(r2)
 
+#ifdef MINTS_ACT4_SIG_ADDR
+#define MINTS_EXT_IRQ(r1, r2, mask) \
+  li r1, mask; li r2, MINTS_ACT4_SIG_ADDR; sw r1, 0(r2)
+#define RVMODEL_SET_MEXT_INT(r1, r2) MINTS_EXT_IRQ(r1, r2, 0x80000800)
+#define RVMODEL_CLR_MEXT_INT(r1, r2) MINTS_EXT_IRQ(r1, r2, 0x00000800)
+#define RVMODEL_SET_SEXT_INT(r1, r2) MINTS_EXT_IRQ(r1, r2, 0x80000200)
+#define RVMODEL_CLR_SEXT_INT(r1, r2) MINTS_EXT_IRQ(r1, r2, 0x00000200)
+#endif
+
 #endif

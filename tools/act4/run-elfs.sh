@@ -26,7 +26,7 @@ if [[ -z ${ACT4_SIM:-} ]]; then
     esac
     make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" \
         EXPERIMENTAL_BITMANIP="$bitmanip" EXPERIMENTAL_ZFHMIN="$zfhmin" EXPERIMENTAL_ZFA="$zfa" \
-        EXPERIMENTAL_MOP="$mop" > "$out/rtl-build.log" 2>&1
+        EXPERIMENTAL_MOP="$mop" ACT4_EXT_IRQ="${ACT4_EXT_IRQ:-0}" > "$out/rtl-build.log" 2>&1
 fi
 make bootrom-build TEST_BUILD_DIR="$out/boot"
 python3 tools/run_riscv_tests.py "${ACT4_SIM:-$out/obj/sim}" "$elfs" -r \
