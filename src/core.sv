@@ -317,7 +317,7 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	assign exs_rs1_addr = (fp_moves_to_gpr(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		|| fp_uses_rm(exs_ctrl.fp_op)
+		|| fp_uses_fpu(exs_ctrl.fp_op)
 `endif
 		) ? 5'd0 : exs_inst_bits[19:15];
 `else
@@ -327,7 +327,7 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		|| fp_uses_rm(exs_ctrl.fp_op)
+		|| fp_uses_fpu(exs_ctrl.fp_op)
 `endif
 		)
 		? 5'd0 : exs_inst_bits[24:20];
@@ -388,7 +388,7 @@ module core (
 
 	always_comb begin
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-		if (fp_moves_to_gpr(mems_ctrl.fp_op)) begin
+		if (fp_writes_gpr(mems_ctrl.fp_op)) begin
 			mems_forward_data = mems_fp_xdata;
 		end else
 `endif
@@ -751,17 +751,24 @@ module core (
 	UInt64 fp_regfile [0:31];
 	UInt64 mems_fp_raw, mems_fp_write_src, mems_fp_fdata;
 	UIntX mems_fp_xdata;
-	logic mems_fp_write_commit;
+	logic mems_fp_accept, mems_fp_write_commit;
 	assign mems_fp_raw = fp_regfile[fp_is_store(mems_ctrl.fp_op)
 		? mems_inst_bits[24:20] : mems_inst_bits[19:15]];
-	assign mems_fp_xdata = (mems_ctrl.fp_op == FP_FMV_X_W)
+	assign mems_fp_xdata =
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		(fp_is_cmp(mems_ctrl.fp_op) || fp_is_class(mems_ctrl.fp_op)) ? UIntX'(mems_fp_int_result) :
+`endif
+		(mems_ctrl.fp_op == FP_FMV_X_W)
 		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 	// Read operands at the same in-order boundary that writes them. Older FP
 	// results are already visible here even for back-to-back dependent ops.
 	UInt64 mems_fp_arith;
+	logic [9:0] mems_fp_int_result;
 	logic [2:0] mems_fp_rm;
-	logic [4:0] mems_fp_flags;
+	logic [4:0] mems_fp_flags, mems_fp_fflags_set;
+	assign mems_fp_fflags_set =
+		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op)) ? mems_fp_flags : '0;
 	fp_arith fpu (
 		.a(mems_fp_raw),
 		.b(fp_regfile[mems_inst_bits[24:20]]),
@@ -771,20 +778,26 @@ module core (
 		.multiply(fp_is_multiply(mems_ctrl.fp_op)),
 		.fused(fp_is_fused(mems_ctrl.fp_op)),
 		.fma_signs(fp_fma_signs(mems_ctrl.fp_op)),
+		.sign_inject(fp_is_sign(mems_ctrl.fp_op)),
+		.minmax(fp_is_minmax(mems_ctrl.fp_op)),
+		.compare(fp_is_cmp(mems_ctrl.fp_op)),
+		.classify(fp_is_class(mems_ctrl.fp_op)),
+		.subop(mems_ctrl.funct3),
 		.rm(mems_fp_rm),
 		.result(mems_fp_arith),
+		.int_result(mems_fp_int_result),
 		.flags(mems_fp_flags)
 	);
 `endif
 	assign mems_fp_write_src =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		fp_uses_rm(mems_ctrl.fp_op) ? mems_fp_arith :
+		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
 	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
 		? {32'hffff_ffff, mems_fp_write_src[31:0]} : mems_fp_write_src;
-	assign mems_fp_write_commit =
-		wbq_wvalid && wbq_wready && !csru_raise_trap && fp_writes_fpr(mems_ctrl.fp_op);
+	assign mems_fp_accept = wbq_wvalid && wbq_wready && !csru_raise_trap;
+	assign mems_fp_write_commit = mems_fp_accept && fp_writes_fpr(mems_ctrl.fp_op);
 	always_ff @(posedge clk) begin
 		if (rst && mems_fp_write_commit)
 			fp_regfile[mems_rd_addr] <= mems_fp_fdata;
@@ -1015,7 +1028,7 @@ module core (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 		.fp_rm(mems_fp_rm),
-		.fp_flags(mems_fp_flags),
+		.fp_fflags_set(mems_fp_fflags_set),
 `endif
 			.can_intr (mems_is_new),
 			.rdata    (csru_rdata),
@@ -1074,7 +1087,7 @@ module core (
 		wbq_wdata.ctrl = memq_rdata.ctrl;
 		wbq_wdata.imm = memq_rdata.imm;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-		wbq_wdata.alu_result = fp_moves_to_gpr(mems_ctrl.fp_op) ? mems_fp_xdata : memq_rdata.alu_result;
+		wbq_wdata.alu_result = fp_writes_gpr(mems_ctrl.fp_op) ? mems_fp_xdata : memq_rdata.alu_result;
 `else
 		wbq_wdata.alu_result = memq_rdata.alu_result;
 `endif

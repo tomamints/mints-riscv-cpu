@@ -24,6 +24,8 @@ package corectrl;
 		, FP_FMUL_S, FP_FMUL_D
 		, FP_FMADD_S, FP_FMADD_D, FP_FMSUB_S, FP_FMSUB_D
 		, FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D
+		, FP_FSGNJ_S, FP_FSGNJ_D, FP_FMINMAX_S, FP_FMINMAX_D
+		, FP_FCMP_S, FP_FCMP_D, FP_FCLASS_S, FP_FCLASS_D
 `endif
 	} FpOp;
 
@@ -49,7 +51,29 @@ package corectrl;
 
 	function automatic logic fp_is_single(input FpOp op);
 		return op inside {FP_FADD_S, FP_FSUB_S, FP_FMUL_S, FP_FMADD_S,
-			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S};
+			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S, FP_FSGNJ_S,
+			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S};
+	endfunction
+
+	function automatic logic fp_is_sign(input FpOp op);
+		return op inside {FP_FSGNJ_S, FP_FSGNJ_D};
+	endfunction
+
+	function automatic logic fp_is_minmax(input FpOp op);
+		return op inside {FP_FMINMAX_S, FP_FMINMAX_D};
+	endfunction
+
+	function automatic logic fp_is_cmp(input FpOp op);
+		return op inside {FP_FCMP_S, FP_FCMP_D};
+	endfunction
+
+	function automatic logic fp_is_class(input FpOp op);
+		return op inside {FP_FCLASS_S, FP_FCLASS_D};
+	endfunction
+
+	function automatic logic fp_uses_fpu(input FpOp op);
+		return fp_uses_rm(op) || fp_is_sign(op) || fp_is_minmax(op) ||
+			fp_is_cmp(op) || fp_is_class(op);
 	endfunction
 
 	function automatic logic [1:0] fp_fma_signs(input FpOp op);
@@ -72,13 +96,21 @@ package corectrl;
 	function automatic logic fp_writes_fpr(input FpOp op);
 		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-			|| fp_uses_rm(op)
+			|| fp_uses_rm(op) || fp_is_sign(op) || fp_is_minmax(op)
 `endif
 			;
 	endfunction
 
 	function automatic logic fp_moves_to_gpr(input FpOp op);
 		return op == FP_FMV_X_W || op == FP_FMV_X_D;
+	endfunction
+
+	function automatic logic fp_writes_gpr(input FpOp op);
+		return fp_moves_to_gpr(op)
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+			|| fp_is_cmp(op) || fp_is_class(op)
+`endif
+			;
 	endfunction
 `endif
 

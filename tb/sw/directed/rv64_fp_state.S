@@ -403,6 +403,56 @@ after_unsupported_arith:
     bne t0, t1, fail
     j pass
 
+#elif defined(TEST_fp_nonround)
+    li t0, 0x2000
+    csrs mstatus, t0
+    li t0, 0x7f800001
+    fmv.w.x f1, t0            /* sNaN */
+    li t0, 0x3f800000
+    fmv.w.x f2, t0            /* 1.0 */
+    csrwi fflags, 0
+    csrwi frm, 6              /* Non-rounding operations ignore frm. */
+    li t0, 0x2000
+    csrc mstatus, t0
+    fclass.s t0, f1
+    li t1, 256
+    bne t0, t1, fail
+    csrr t0, fflags
+    bnez t0, fail
+    check_status mstatus, 2, 0
+
+    /* Discarding the GPR result must not discard the invalid flag. */
+    feq.s zero, f1, f2
+    csrr t0, fflags
+    li t1, 16
+    bne t0, t1, fail
+    check_status mstatus, 3, 1
+
+    li t0, 0x7fc00042
+    fmv.w.x f1, t0            /* qNaN */
+    csrwi fflags, 0
+    feq.s t0, f1, f2
+    bnez t0, fail
+    csrr t0, fflags
+    bnez t0, fail
+    flt.s t0, f1, f2
+    bnez t0, fail
+    csrr t0, fflags
+    bne t0, t1, fail
+
+    /* A trapped comparison cannot overwrite its GPR destination. */
+    li t0, 0x6000
+    csrc mstatus, t0
+    li s0, 42
+    expect_illegal off_compare, after_off_compare
+off_compare:
+    feq.s s0, f2, f2
+    j fail
+after_off_compare:
+    li t0, 42
+    bne s0, t0, fail
+    j pass
+
 #elif defined(TEST_fp_compressed)
     li t2, 0x2000
     csrs mstatus, t2

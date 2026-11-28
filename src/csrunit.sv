@@ -23,7 +23,7 @@ module csrunit (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 	output logic [2:0] fp_rm,
-	input  logic [4:0] fp_flags,
+	input  logic [4:0] fp_fflags_set,
 `endif
 	output UIntX rdata,
 	output PrivMode mode,
@@ -830,8 +830,11 @@ module csrunit (
 						mstatus[14:13] <= 2'b11;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-					if (fp_fpr_write_commit && fp_uses_rm(ctrl.fp_op))
-						fcsr[4:0] <= fcsr[4:0] | fp_flags;
+					// FP compare writes a GPR but can still modify FP state.
+					if (|(fp_fflags_set & ~fcsr[4:0])) begin
+						fcsr[4:0] <= fcsr[4:0] | fp_fflags_set;
+						mstatus[14:13] <= 2'b11;
+					end
 `endif
 					if (csr_write_en) begin
 `ifndef SYNTHESIS

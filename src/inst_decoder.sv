@@ -58,6 +58,9 @@ module inst_decoder(
 				7'h05: fp_op = FP_FSUB_D;
 				7'h08: fp_op = FP_FMUL_S;
 				7'h09: fp_op = FP_FMUL_D;
+				7'h10, 7'h11: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FSGNJ_D : FP_FSGNJ_S;
+				7'h14, 7'h15: if (f3 <= 3'd1) fp_op = f7[0] ? FP_FMINMAX_D : FP_FMINMAX_S;
+				7'h50, 7'h51: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FCMP_D : FP_FCMP_S;
 `endif
 				7'h78, 7'h79, 7'h70, 7'h71: begin
 					if (bits[24:20] == 5'd0 && f3 == 3'b000) begin
@@ -68,6 +71,10 @@ module inst_decoder(
 							default: fp_op = FP_FMV_X_D;
 						endcase
 					end
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+					else if (f7[6:1] == 6'h38 && bits[24:20] == 5'd0 && f3 == 3'b001)
+						fp_op = f7[0] ? FP_FCLASS_D : FP_FCLASS_S;
+`endif
 				end
 				default: ;
 			endcase
@@ -271,7 +278,7 @@ module inst_decoder(
 		end
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		OP_FP:begin
-			ctrl.rwb_en = fp_moves_to_gpr(fp_op);
+			ctrl.rwb_en = fp_writes_gpr(fp_op);
 		end
 		OP_LOAD_FP: begin
 			ctrl.itype = INST_I;
