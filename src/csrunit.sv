@@ -20,6 +20,10 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	input  logic fp_fpr_write_commit,
 `endif
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+	output logic [2:0] fp_rm,
+	input  logic [4:0] fp_flags,
+`endif
 	output UIntX rdata,
 	output PrivMode mode,
 	output logic raise_trap,
@@ -165,11 +169,18 @@ module csrunit (
 	localparam logic [11:0] FRM_ADDR = 12'h002;
 	localparam logic [11:0] FCSR_ADDR = 12'h003;
 	logic [7:0] fcsr;
-	logic expt_fp_off;
-	assign expt_fp_off = (mstatus[14:13] == 2'b00) &&
+	wire expt_fp_off = (mstatus[14:13] == 2'b00) &&
 		((ctrl.is_csr && csr_is_fp(csr_addr)) || ctrl.fp_op != FP_NONE);
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+	assign fp_rm = (ctrl.funct3 == 3'b111) ? fcsr[7:5] : ctrl.funct3;
+	// Reserved static/dynamic encodings trap without modifying FP state.
+	wire expt_fp_rm = fp_is_addsub(ctrl.fp_op) && (fp_rm > 3'd4);
+`endif
 `else
 	wire expt_fp_off = 1'b0;
+`endif
+`ifndef SVCPU_EXPERIMENTAL_FP_ARITH
+	wire expt_fp_rm = 1'b0;
 `endif
 
 	// expt_write_readonly_csr: 書き込み系で、書き込み禁止CSRにアクセスしたとき
@@ -375,12 +386,12 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr || expt_fp_off) begin
+		end else if (expt_unimplemented_csr || expt_fp_off || expt_fp_rm) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -811,6 +822,10 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 					if (fp_fpr_write_commit || (csr_write_en && csr_is_fp(csr_addr)))
 						mstatus[14:13] <= 2'b11;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+					if (fp_fpr_write_commit && fp_is_addsub(ctrl.fp_op))
+						fcsr[4:0] <= fcsr[4:0] | fp_flags;
 `endif
 					if (csr_write_en) begin
 `ifndef SYNTHESIS

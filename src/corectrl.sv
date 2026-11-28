@@ -19,7 +19,16 @@ package corectrl;
 	typedef enum logic [3:0] {
 		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D,
 		FP_FLW, FP_FLD, FP_FSW, FP_FSD
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		, FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D
+`endif
 	} FpOp;
+
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+	function automatic logic fp_is_addsub(input FpOp op);
+		return op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D};
+	endfunction
+`endif
 
 	function automatic logic fp_is_load(input FpOp op);
 		return op == FP_FLW || op == FP_FLD;
@@ -30,7 +39,11 @@ package corectrl;
 	endfunction
 
 	function automatic logic fp_writes_fpr(input FpOp op);
-		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op);
+		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op)
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+			|| fp_is_addsub(op)
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_moves_to_gpr(input FpOp op);

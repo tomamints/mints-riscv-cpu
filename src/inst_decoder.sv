@@ -49,12 +49,24 @@ module inst_decoder(
 	FpOp fp_op;
 	always_comb begin
 		fp_op = FP_NONE;
-		if (op == OP_FP && bits[24:20] == 5'd0 && f3 == 3'b000) begin
+		if (op == OP_FP) begin
 			unique case (f7)
-				7'h78: fp_op = FP_FMV_W_X;
-				7'h79: fp_op = FP_FMV_D_X;
-				7'h70: fp_op = FP_FMV_X_W;
-				7'h71: fp_op = FP_FMV_X_D;
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+				7'h00: fp_op = FP_FADD_S;
+				7'h01: fp_op = FP_FADD_D;
+				7'h04: fp_op = FP_FSUB_S;
+				7'h05: fp_op = FP_FSUB_D;
+`endif
+				7'h78, 7'h79, 7'h70, 7'h71: begin
+					if (bits[24:20] == 5'd0 && f3 == 3'b000) begin
+						unique case (f7)
+							7'h78: fp_op = FP_FMV_W_X;
+							7'h79: fp_op = FP_FMV_D_X;
+							7'h70: fp_op = FP_FMV_X_W;
+							default: fp_op = FP_FMV_X_D;
+						endcase
+					end
+				end
 				default: ;
 			endcase
 		end else if (op == OP_LOAD_FP) begin

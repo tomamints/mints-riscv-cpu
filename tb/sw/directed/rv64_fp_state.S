@@ -278,6 +278,83 @@ unsupported_arithmetic:
     fadd.s f0, f0, f0
     j fail
 
+#elif defined(TEST_fp_arith_control)
+    expect_illegal arith_off, after_arith_off
+arith_off:
+    fadd.s f3, f1, f2, rne
+    j fail
+after_arith_off:
+    check_status mstatus, 0, 0
+    csrr t0, misa
+    andi t0, t0, 0x28          /* F/D must not be advertised. */
+    bnez t0, fail
+    li t0, 0x2000
+    csrs mstatus, t0
+    li t0, 0x3f800000
+    fmv.w.x f1, t0            /* 1.0 */
+    li t0, 0x33800000
+    fmv.w.x f2, t0            /* 2^-24, half a ULP at 1.0 */
+    csrwi fflags, 0
+    li t0, 0x2000
+    csrc mstatus, t0          /* Dirty -> Clean. */
+    check_status mstatus, 2, 0
+    fadd.s f3, f1, f2, rmm
+    check_status mstatus, 3, 1
+    fmv.x.d t0, f3
+    li t1, 0xffffffff3f800001
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 1                  /* NX */
+    bne t0, t1, fail
+    li t0, 0x7f800001
+    fmv.w.x f2, t0            /* sNaN */
+    fsub.s f3, f1, f2, rne
+    fmv.x.d t0, f3
+    li t1, 0xffffffff7fc00000
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 17                 /* NV plus the earlier NX */
+    bne t0, t1, fail
+
+    /* Trapped operations must not update the destination, flags or FS. */
+    fmv.d.x f3, zero
+    csrwi fflags, 8
+    csrwi frm, 6
+    li t0, 0x2000
+    csrc mstatus, t0
+    expect_illegal bad_static_rm, after_bad_static_rm
+bad_static_rm:
+    .word 0x0020d1d3          /* fadd.s f3, f1, f2 with rm=5 */
+    j fail
+after_bad_static_rm:
+    expect_illegal bad_dynamic_rm, after_bad_dynamic_rm
+bad_dynamic_rm:
+    fadd.s f3, f1, f2, dyn
+    j fail
+after_bad_dynamic_rm:
+    expect_illegal unsupported_arith, after_unsupported_arith
+unsupported_arith:
+    fmul.s f3, f1, f2, rne
+    j fail
+after_unsupported_arith:
+    check_status mstatus, 2, 0
+    fmv.x.d t0, f3
+    bnez t0, fail
+    csrr t0, fflags
+    li t1, 8
+    bne t0, t1, fail
+
+    /* Exercise LSU -> FPU -> LSU with no intervening instructions. */
+    la t0, arith_inputs
+    fld f1, 0(t0)
+    fld f2, 8(t0)
+    fadd.d f1, f1, f2, rne
+    fsd f1, 16(t0)
+    ld t1, 16(t0)
+    li t2, 0x4008000000000000  /* 1.0 + 2.0 = 3.0 */
+    bne t1, t2, fail
+    j pass
+
 #elif defined(TEST_fp_disabled)
     li t0, 0x6000
     csrs mstatus, t0
@@ -339,6 +416,10 @@ report:
 #if defined(TEST_fp_memory) || defined(TEST_fp_load_fault)
 .balign 16
 scratch: .dword 0, 0
+#endif
+#if defined(TEST_fp_arith_control)
+.balign 8
+arith_inputs: .dword 0x3ff0000000000000, 0x4000000000000000, 0
 #endif
 
 .section .tohost,"aw"

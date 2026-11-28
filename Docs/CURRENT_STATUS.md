@@ -54,7 +54,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | RV64I, little-endian; M, A, C | Present | Existing RV64 ACT4 and riscv-tests, including exceptions and atomics; track outstanding failures by case |
 | Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
-| F, D | Partial, experimental | Opt-in scalar state, bit moves and loads/stores pass directed tests. FP arithmetic, flags, compressed FP memory ops and Linux LP64D execution are not established. Neither extension is advertised |
+| F, D | Partial, experimental | Opt-in scalar state, bit moves, loads/stores and single/double add/sub. Add/sub results and flags match Spike in the [directed and seeded checks](TEST_STATUS.md#experimental-scalar-fp). Full F/D, compressed FP memory ops and Linux LP64D are not established. Neither extension is advertised |
 | B; Zcb | Missing | Add and test the required bit-manipulation and additional compressed instruction sets |
 | V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
 | Zfhmin, Zfa | Missing | Depend on scalar FP state. Test format conversion, NaN handling and rounding/flags |
@@ -156,9 +156,10 @@ The CPU implements an RV64IMAC Linux boot path with M/S/U privilege modes,
 Sv39 address translation, eight PMP entries, ACLINT, a PLIC-compatible controller
 and an NS16550-compatible UART. Userspace is statically linked for RV64IMAC/LP64.
 
-No F/D floating point, vector extension, SMP/cache coherence, complete RVA23
-certification, persistent root filesystem or graphical board console is claimed.
-Experimental write-back cache support is outside the validated board profile.
+No F/D extension support, vector extension, SMP/cache coherence, complete
+RVA23 certification, persistent root filesystem or graphical board console
+is claimed. The opt-in scalar FP slice and experimental write-back cache
+support are outside the validated board profile.
 
 The 100 Hz board profile works with `riscv_clocksource`. Tested 250 Hz
 configurations still lost responsiveness; long-duration stability remains

@@ -24,7 +24,7 @@ is not evidence of complete profile compliance.
 
 | Area | Notes |
 |---|---|
-| F/D floating point | not implemented |
+| F/D floating point | partial, simulation-only [scalar FP slice](TEST_STATUS.md#experimental-scalar-fp); neither extension is advertised |
 | vector extension | not implemented |
 | full RVA23 profile | not claimed |
 | SMP/cache coherence | not implemented |

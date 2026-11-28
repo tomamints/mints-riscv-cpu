@@ -31,6 +31,12 @@ The local Whisper checkout keeps its own license and third-party notice files:
 If the Whisper source tree or binaries built from Whisper are redistributed
 with this project, keep those files with the redistributed material.
 
+Berkeley HardFloat Release 1
+  Project: https://www.jhauser.us/arithmetic/HardFloat.html
+  Used as: optional arithmetic dependency, downloaded separately
+  Copyright (c) 2019, The Regents of the University of California
+  License text: COPYING.txt in the upstream release archive
+
 veryl-riscv-book
   Project: https://github.com/nananapo/veryl-riscv-book
   Used as: starting point for parts of the MiNTs-CPU RTL, rewritten in SystemVerilog

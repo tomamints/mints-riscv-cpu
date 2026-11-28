@@ -39,6 +39,12 @@ endif
 PMP_CARRY_COMPARE ?= 0
 # Development-only scalar FP state, moves and memory ops, not an advertised ISA extension.
 EXPERIMENTAL_FP_STATE ?= 0
+EXPERIMENTAL_FP_ARITH ?= 0
+ifeq ($(EXPERIMENTAL_FP_ARITH),1)
+override EXPERIMENTAL_FP_STATE = 1
+else ifneq ($(EXPERIMENTAL_FP_ARITH),0)
+$(error EXPERIMENTAL_FP_ARITH must be 0 or 1)
+endif
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_STATE=1
 endif
@@ -120,6 +126,18 @@ VERILATOR_DEFINES += -DSVCPU_PHYSICAL_UART -CFLAGS -DENABLE_PHYSICAL_UART $(UART
 RTL_SRCS += $(UART_PHYSICAL_SRCS)
 else ifneq ($(PHYSICAL_UART),0)
 $(error PHYSICAL_UART must be 0 or 1)
+endif
+
+# Verilator-only experimental FP arithmetic, independent of the default SoC.
+ifeq ($(EXPERIMENTAL_FP_ARITH),1)
+HARDFLOAT_SRC = build/external/HardFloat-1/source
+HARDFLOAT_V = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_primitives.v HardFloat_rawFN.v \
+	isSigNaNRecFN.v fNToRecFN.v recFNToFN.v addRecFN.v)
+HARDFLOAT_HEADERS = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_consts.vi HardFloat_localFuncs.vi RISCV/HardFloat_specialize.vi)
+FP_ARITH_RTL = rtl/fpu/fp_addsub.sv rtl/fpu/hardfloat.verilator.vlt
+RTL_SRCS += $(HARDFLOAT_V) $(HARDFLOAT_HEADERS) $(FP_ARITH_RTL)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_ARITH=1 -I$(HARDFLOAT_SRC) \
+	-I$(HARDFLOAT_SRC)/RISCV rtl/fpu/hardfloat.verilator.vlt $(HARDFLOAT_V) rtl/fpu/fp_addsub.sv
 endif
 
 # 実行バイナリ名
@@ -245,6 +263,12 @@ LINUX_IMAGE_OFFSET ?= 0x200000
 run: $(SIM)
 	$(SIM) $(ROM) $(RAM) $(CYCLES)
 
+ifeq ($(EXPERIMENTAL_FP_ARITH),1)
+$(HARDFLOAT_V) $(HARDFLOAT_HEADERS):
+	@echo "Missing $@. Run: bash tools/setup-hardfloat.sh" >&2
+	@exit 1
+endif
+
 # The sim.cfg guards (order-only) run before any use of an existing simulator.
 $(SIM): $(RTL_SRCS) $(TB) $(FILELIST) | check-sim-cfg
 	$(MAKE) build
@@ -315,7 +339,11 @@ test-rv64-directed: $(SIM) bootrom-build
 
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
+ifeq ($(EXPERIMENTAL_FP_ARITH),1)
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_arith_control
+else
 RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_scope
+endif
 else
 RV64_FP_STATE_CASES = fp_disabled
 endif

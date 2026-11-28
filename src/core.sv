@@ -302,13 +302,21 @@ module core (
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	assign exs_rs1_addr = fp_moves_to_gpr(exs_ctrl.fp_op) ? 5'd0 : exs_inst_bits[19:15];
+	assign exs_rs1_addr = (fp_moves_to_gpr(exs_ctrl.fp_op)
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		|| fp_is_addsub(exs_ctrl.fp_op)
+`endif
+		) ? 5'd0 : exs_inst_bits[19:15];
 `else
 	assign exs_rs1_addr = exs_inst_bits[19:15];
 `endif
 	logic [4:0] exs_rs2_addr;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op))
+	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op)
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		|| fp_is_addsub(exs_ctrl.fp_op)
+`endif
+		)
 		? 5'd0 : exs_inst_bits[24:20];
 `else
 	assign exs_rs2_addr = exs_inst_bits[24:20];
@@ -732,7 +740,27 @@ module core (
 		? mems_inst_bits[24:20] : mems_inst_bits[19:15]];
 	assign mems_fp_xdata = (mems_ctrl.fp_op == FP_FMV_X_W)
 		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
-	assign mems_fp_write_src = fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+	// Read both FPRs at the same in-order boundary that writes them. Older FP
+	// results are already visible here even for back-to-back dependent ops.
+	UInt64 mems_fp_sum;
+	logic [2:0] mems_fp_rm;
+	logic [4:0] mems_fp_flags;
+	fp_addsub fpu_addsub (
+		.a(mems_fp_raw),
+		.b(fp_regfile[mems_inst_bits[24:20]]),
+		.single_precision(mems_ctrl.fp_op inside {FP_FADD_S, FP_FSUB_S}),
+		.subtract(mems_ctrl.fp_op inside {FP_FSUB_S, FP_FSUB_D}),
+		.rm(mems_fp_rm),
+		.result(mems_fp_sum),
+		.flags(mems_fp_flags)
+	);
+`endif
+	assign mems_fp_write_src =
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		fp_is_addsub(mems_ctrl.fp_op) ? mems_fp_sum :
+`endif
+		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
 	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
 		? {32'hffff_ffff, mems_fp_write_src[31:0]} : mems_fp_write_src;
 	assign mems_fp_write_commit =
@@ -963,6 +991,10 @@ module core (
 		.rs1_data (memq_rdata.rs1_data),
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		.fp_fpr_write_commit(mems_fp_write_commit),
+`endif
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		.fp_rm(mems_fp_rm),
+		.fp_flags(mems_fp_flags),
 `endif
 			.can_intr (mems_is_new),
 			.rdata    (csru_rdata),
