@@ -24,12 +24,13 @@ all regressions on the latest commit.
 | Quartus implementation | Pass | 17,252 / 18,480 ALMs. At 20 MHz, all four corners pass setup/hold/recovery/removal with worst setup +3.898 ns and worst hold +0.107 ns. |
 | JTAG image transfer | Pass | SD-enabled image's 608,569 words written and read back before CPU release |
 | 64-bit timer probe | Pass on board | High bits, low-word rollover, monotonic reads and timer-compare expiry/clear |
-| Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` in the legacy simulator profile |
+| Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` with the physical access-fault and SEIP changes, using the legacy 32-byte-block simulator without test interrupt stimulus |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 19/19 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, physical fetch/data/page-table access faults, and SEIP CSR behavior |
 | RV64 ACT4 baseline replay | 340/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 208/225 privileged, including 9/9 Exceptions, 51/51 Sv and 77/80 PMP. 39 additional passes and no regressions against 301/357. |
 | ACT4 external interrupt fixture | 31/35 | Separately generated interrupt payloads. With the same ELFs, 12/35 without stimulus, 21/35 with stimulus before the SEIP CSR fix, and 31/35 after. |
+| ACT4 full regeneration with external interrupt stimulus | 342/359 | Verilator 5.046, 32-byte blocks. Includes both Zicond cases and the same 17 failing case names as the pre-Zicond replay. Other requirements may not be covered by this test configuration. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
