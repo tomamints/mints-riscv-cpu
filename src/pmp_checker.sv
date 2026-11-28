@@ -1,7 +1,7 @@
 import eei::*;
 
 // PMP permission check for one access against the 8 decoded entries.
-// The shared decoder uses inclusive NAPOT and exclusive TOR upper bounds.
+// The shared decoder uses inclusive NA4/NAPOT and exclusive TOR upper bounds.
 // Keeping NAPOT inclusive removes its wide incrementer. This module
 // only compares the access [access_start, access_end) with them, using a
 // 65-bit access_end computed once:

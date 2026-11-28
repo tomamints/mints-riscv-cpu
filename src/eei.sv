@@ -28,7 +28,7 @@ package eei;
 
 	// One PMP entry decoded to lower/upper byte bounds by
 	// pmp_region_decode (once per core, shared by every pmp_checker).
-	// NAPOT uses an inclusive upper bound, TOR an exclusive one. `all` marks a
+	// NA4 and NAPOT use inclusive upper bounds, TOR an exclusive one. `all` marks a
 	// NAPOT entry covering the whole address space; !valid = OFF or empty TOR.
 	typedef struct packed {
 		logic        valid;

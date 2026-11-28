@@ -28,7 +28,7 @@ all regressions on the latest commit.
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 15/15 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, and physical fetch access faults |
-| RV64 ACT4 baseline replay | 297/357 | Same pre-Zicond ELF fixture on Verilator 5.046 with both 32- and 64-byte blocks. 132/132 unprivileged and 165/225 privileged (73/80 PMP). No new failing case. |
+| RV64 ACT4 baseline replay | 301/357 | Same pre-Zicond ELF fixture on Verilator 5.046 with both 32- and 64-byte blocks. 132/132 unprivileged and 169/225 privileged (77/80 PMP). Four new passes and no regressions against 297/357. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -534,10 +534,18 @@ The tested unprivileged suite passes all 132 cases, including
 ignore writes through their address CSRs and `pmpcfg2`. This does not add
 protection regions. Locked entries prevent configuration and address writes
 until reset, including the preceding address for a locked TOR entry. Their
-permissions also apply in M-mode. The PMP suite passes 72 of 80 tests, so
-this result does not establish full PMP conformance. The remaining tests
-include NA4, which the region decoder does not implement, and fetch
-boundary cases.
+permissions also apply in M-mode. The region decoder implements NA4 for
+naturally aligned four-byte regions. Previously the config field accepted
+NA4, but the range decoder treated it as inactive. Four previously failing
+NA4 payloads now pass and the PMP suite improves from 73/80 to 77/80.
+The remaining three PMP failures exercise misaligned instruction fetches
+at region boundaries (NA4, NAPOT and TOR). This does not establish full
+PMP conformance.
+
+`bash tools/test-pmp-prefix.sh` checks both comparator implementations
+(146,132 vectors each), including NA4 priority, lower-privilege permissions,
+machine-mode locking, and partial matches at either end of the region.
+The NA4 change was tested in Verilator, not on physical hardware.
 
 ```sh
 bash tools/run-act4.sh

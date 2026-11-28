@@ -7,7 +7,7 @@ module tb_pmp_prefix #(
     PmpAccessType kind;
     logic[63:0] start,size,cfg,pa[8];
     logic actual,expected;
-    // Shared bounds use exclusive TOR / inclusive NAPOT upper endpoints.
+    // Shared bounds use exclusive TOR / inclusive NA4 and NAPOT upper endpoints.
     PmpRegion [7:0] regions;
     pmp_region_decode decode(.pmpcfg0(cfg),.pmpaddr0(pa[0]),.pmpaddr1(pa[1]),.pmpaddr2(pa[2]),
         .pmpaddr3(pa[3]),.pmpaddr4(pa[4]),.pmpaddr5(pa[5]),.pmpaddr6(pa[6]),.pmpaddr7(pa[7]),
@@ -47,6 +47,14 @@ module tb_pmp_prefix #(
         if(actual!==(mode == M ? machine_expected() : expected))$fatal(1,"PMP mismatch start=%h size=%h cfg=%h mode=%0d kind=%0d",start,size,cfg,mode,kind);
         checks++;
     endtask
+    task automatic check_na4(input logic allow);
+        #1;
+        if (actual !== allow)
+            $fatal(1,"NA4 mismatch start=%h size=%h cfg=%h mode=%0d kind=%0d expected=%b",
+                start,size,cfg,mode,kind,allow);
+        checks++;
+    endtask
+
     // Sizes 15/16/17 straddle the narrow/full-width decrement boundary.
     initial begin
         mode=S;kind=PMP_ACCESS_READ;cfg=0;start=0;size=0;
@@ -125,8 +133,48 @@ module tb_pmp_prefix #(
         for(int n=0;n<100000;n++)begin
             mode=PrivMode'(random64()%4);kind=PmpAccessType'(random64()%4);
             cfg=random64();start=random64();size=random64();
-            for(int j=0;j<8;j++)pa[j]=random64();
+            for(int j=0;j<8;j++)begin
+                pa[j]=random64();
+                // The historical implementation interpreted NA4 as OFF.
+                if (cfg[j*8+3 +: 2] == 2'b10) cfg[j*8+3 +: 2]=2'b00;
+            end
             check();
+        end
+
+        // Independent NA4 expectations calculated from byte offsets, including
+        // the top of the supported PA space and a lower-priority fallback.
+        for (int j=0;j<8;j++) for (int region=0;region<2;region++) begin
+            logic [63:0] base;
+            base = region == 0 ? 64'h1000 : (PMPADDR_WMASK << 2);
+            for (int locked=0;locked<2;locked++) begin
+                for (int z=0;z<8;z++) pa[z]=0;
+                pa[j]=base >> 2;
+                cfg=(64'h11 | (locked != 0 ? 64'h80 : 64'h0)) << (8*j); // R only.
+                if (j<7) begin
+                    cfg |= 64'h1f << (8*(j+1)); // Lower-priority RWX fallback.
+                    pa[j+1]=PMPADDR_WMASK;
+                end
+                for (int m=0;m<4;m++) if (m!=2) begin
+                    mode=PrivMode'(m);
+                    for (int k=0;k<3;k++) begin
+                        kind=PmpAccessType'(k);
+                        for (int offset=-1;offset<=4;offset++) begin
+                            start=base+64'(offset);
+                            for (int n=0;n<5;n++) begin
+                                int width;
+                                logic allowed;
+                                width=n==0 ? 0 : (1 << (n-1));
+                                size=64'(width);
+                                if (width==0) allowed=(mode==M); // No bytes match an entry.
+                                else if (offset>=4 || offset+width<=0) allowed=(mode==M || j<7);
+                                else if (offset<0 || offset+width>4) allowed=1'b0;
+                                else allowed=(mode==M && locked==0) || kind==PMP_ACCESS_READ;
+                                check_na4(allowed);
+                            end
+                        end
+                    end
+                end
+            end
         end
         $display("PMP_PREFIX_PASS checks=%0d carry_compare=%0d",checks,CARRY_COMPARE);$finish;
     end

@@ -5,7 +5,8 @@ import eei::*;
 // The ranges depend only on the PMP CSRs, so sharing them is exact.
 //   TOR:   [pmpaddr[i-1] << 2, pmpaddr[i] << 2), valid only if non-empty
 //   NAPOT: k trailing ones encode 2**(k+3) bytes; all = whole address space
-//   OFF / NA4 (unsupported, as before): not valid
+//   NA4:   [pmpaddr[i] << 2, (pmpaddr[i] << 2) + 4)
+//   OFF:   not valid
 module pmp_region_decode (
     input  UIntX pmpcfg0,
     input  UIntX pmpaddr0,
@@ -18,12 +19,12 @@ module pmp_region_decode (
     input  UIntX pmpaddr7,
     output PmpRegion [7:0] regions
 );
-    // NAPOT size-1 by prefix AND (no priority encoder / variable shift).
-    function automatic Addr napot_mask(input Addr pmpaddr);
+    // Natural alignment mask, with NAPOT size-1 by prefix AND.
+    function automatic Addr natural_mask(input Addr pmpaddr, input logic napot);
         Addr mask;
         logic low_bits_one;
-        mask = Addr'(7);
-        low_bits_one = 1'b1;
+        mask = Addr'({napot, 2'b11});
+        low_bits_one = napot;
         for (int bit_index = 3; bit_index < XLEN; bit_index++) begin
             low_bits_one = low_bits_one && pmpaddr[bit_index-3];
             mask[bit_index] = low_bits_one;
@@ -43,19 +44,21 @@ module pmp_region_decode (
         addr[7] = pmpaddr7;
         for (int i = 0; i < 8; i++) begin
             Addr mask;
+            logic napot;
             regions[i] = '0;
-            mask = napot_mask(addr[i]);
+            napot = pmpcfg0[i*8 + 3];
+            mask = natural_mask(addr[i], napot);
             unique case (pmpcfg0[i*8 + 3 +: 2])
                 2'b01: begin    // TOR
                     regions[i].start = (i == 0) ? Addr'(0) : (addr[i - 1] << 2);
                     regions[i].upper = addr[i] << 2;
                     regions[i].valid = regions[i].start < regions[i].upper;
                 end
-                2'b11: begin    // NAPOT
+                2'b10, 2'b11: begin    // NA4 and NAPOT
                     regions[i].valid = 1'b1;
-                    regions[i].all = ((addr[i] & PMPADDR_WMASK) == PMPADDR_WMASK) || (&mask);
+                    regions[i].all = napot && (((addr[i] & PMPADDR_WMASK) == PMPADDR_WMASK) || (&mask));
                     regions[i].start = (addr[i] << 2) & ~mask;
-                    // Inclusive NAPOT upper bound avoids a shared XLEN-bit
+                    // Inclusive natural-alignment upper bound avoids a shared XLEN-bit
                     // incrementer for every entry; checker adjusts its threshold.
                     regions[i].upper = (addr[i] << 2) | mask;
                     regions[i].upper_inclusive = 1'b1;
