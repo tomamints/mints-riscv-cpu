@@ -343,7 +343,12 @@ payload then shows that `fround.s` produces the FP value 1.0 without setting
 NX, whereas `froundnx.s` produces 1.0 and sets NX. The directed checks also
 cover quiet NaN comparison, NaN propagation in min/max, and modular
 double-to-word conversion instead of saturation. Full Zfh, Q, and their
-corresponding Zfa forms are not enabled.
+corresponding Zfa forms are not enabled. For the C function
+`float constant(void) { return 0.625f; }`, GCC 13.2 did not select
+`fli.s` at `-O2`. GCC 16.1 and Clang 18.1.3 did with the Zfa target.
+The GCC 16.1 binaries also ran in Verilator and returned the same value.
+The retired function body including return shrank from three to two
+instructions, and its one data read was eliminated.
 
 With `EXPERIMENTAL_MOP=1`, `mop.r.*` and `mop.rr.*` write zero instead
 of trapping. Previously the compressed encoding `c.mop.1` was expanded
@@ -397,7 +402,9 @@ make CACHE_BLOCK_BYTES=64 OBJ_DIR=build/cache64-obj test-rv64-directed
 
 Both cache RAM styles passed the unit tests at both sizes. The I-cache
 tests verify that all words hit after a fill and that the next aligned
-block needs its own fill. The D-cache tests check the requested word first,
+block needs its own fill. They also offer a new fetch while an accepted,
+cancelled backing read is pending, and verify that the late response is
+not delivered as the new response. The D-cache tests check the requested word first,
 wraparound at the block boundary, hits on the other seven words in the
 64-byte configuration, and a 20,000-operation checked workload in each
 write-through RAM style. Both styles produced identical architectural
@@ -465,6 +472,45 @@ traffic and must not be read as cycles during which the CPU could not
 retire. These measurements do not determine FPGA resource use, clock
 frequency, or power.
 
+To compare a range of fixed byte capacities at more latencies, use the
+sweep. The defaults cover 1, 2, 4, 8, and 16 KiB for each cache, both
+block sizes, and 0, 12, 24, and 48 added response cycles. The selected
+points are recorded in `cache-plan.tsv`. The result remains a comparison
+of the legacy simulator with a controlled added delay, not an SDRAM timing
+model. The recorded sweep covered 120 workload/configuration points
+with two identical repetitions per point. At +24 cycles, the 64-byte
+`vvadd` run took 10.9% fewer cycles at 1 KiB and 11.6% fewer at 2–16 KiB
+than the 32-byte run at the same capacity. The direction and magnitude
+are workload- and latency-dependent.
+
+```sh
+BENCHMARK_MODE=cache-sweep bash tools/run-rv64-benchmarks.sh
+# Optional: estimate the same demand-load stream at other associativities.
+python3 tools/estimate-cache-ways.py build/benchmarks/run.ABC123
+```
+
+The associativity estimate replays cacheable retired loads from the
+4-KiB/32-byte run, warms the tag model before the benchmark start, and
+compares 1-, 2-, and 4-way LRU. It ignores speculation, refill overlap
+and cycle timing. It does not estimate RTL CPI or FPGA cost.
+
+For synthesis estimates on equal-capacity DE0-CV builds, keep the
+previously programmed profile untouched and use dedicated output
+directories.
+
+```sh
+STAGE=map SOC_BUILD_DIR=build/fpga/cache-geometry-b32-l32 \
+  SOC_CACHE_BLOCK_BYTES=32 SOC_CACHE_LINES=32 bash tools/build-de0cv-soc.sh
+STAGE=map SOC_BUILD_DIR=build/fpga/cache-geometry-b64-l16 \
+  SOC_CACHE_BLOCK_BYTES=64 SOC_CACHE_LINES=16 bash tools/build-de0cv-soc.sh
+```
+
+Both 1-KiB-per-cache builds passed Quartus 20.1 Analysis & Synthesis.
+The estimate was 16,485 ALMs for 32-byte blocks and 16,808 for 64-byte
+blocks, with 230,052 total block-memory bits in both. These are
+pre-Fitter estimates. The runs did not program a board, establish the
+physical M10K count, or determine post-route timing.
+
 ## RV64 ACT4, Sail and Spike
 
 The runner uses upstream riscv-arch-test commit
@@ -500,6 +546,11 @@ above bit 31, back-to-back forwarding, and rejection of an OP-32 encoding.
 The pre-Zicond fixture is reported separately so that changes in the
 generated test set do not appear as changes in RTL pass rate. No FPGA
 rebuild or physical Zicond test is recorded for this revision.
+
+Use `python3 tools/act4/compare.py triage <run-dir>` to separate a
+self-check failure from a test that left no output or whose log was
+missing. These labels identify where to start looking and do not imply
+architectural root causes.
 
 To test a new RTL revision against the exact same ACT4 payloads, replay the
 existing run and compare its results with the new run:

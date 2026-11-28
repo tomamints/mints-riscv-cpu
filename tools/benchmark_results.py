@@ -91,18 +91,52 @@ def cache_sample(trace, symbols, *, block, lines):
     return measure
 
 
+def cache_plan(capacities, delays):
+    def parse(values, limit):
+        fields = values.split(",")
+        if any(not field.isdecimal() or len(field) > 4 for field in fields):
+            raise ValueError("Cache plan values must be comma-separated decimal integers")
+        numbers = list(map(int, fields))
+        if len(numbers) != len(set(numbers)) or any(n > limit for n in numbers):
+            raise ValueError("Duplicate or out-of-range cache plan value")
+        return sorted(numbers)
+
+    sizes = parse(capacities, 64)
+    if any(size < 1 or size & (size - 1) for size in sizes):
+        raise ValueError("Cache capacities in KiB must be positive powers of two")
+    delay_cycles = parse(delays, 128)
+    return [(block, size * 1024 // block, delay_cycles)
+            for size in sizes for block in (32, 64)]
+
+
+def cache_block_matrix(run):
+    plan = run / "cache-plan.tsv"
+    if not plan.exists():  # Existing cache-block fixture.
+        return [(32, 128, [0, 12]), (64, 128, [0, 12]), (64, 64, [0, 12])]
+    matrix = []
+    for row in plan.read_text().splitlines():
+        block, lines, delays = row.split()
+        matrix.append((int(block), int(lines), [int(d) for d in delays.split(",")]))
+    if not matrix or len({(b, l) for b, l, _ in matrix}) != len(matrix):
+        raise ValueError(f"Empty or duplicate cache plan in {run}")
+    return matrix
+
+
 def summarize_cache_blocks(run):
     result = {"cases": {}, "cpi_window": "bench_start to bench_end",
               "cache_counter_window": "reset to test completion", "repetitions": 2}
     if {p.stem for p in run.glob("*.elf")} != {"median", "multiply", "vvadd"}:
         raise ValueError(f"Missing or unexpected benchmarks in {run}")
+    matrix = cache_block_matrix(run)
+    result["geometry"] = [{"block_bytes": b, "lines": l, "capacity_bytes": b * l,
+                           "extra_response_cycles": delays} for b, l, delays in matrix]
     print("workload geometry added_delay instructions cycles CPI I_hit% D_load_hit% I_wait D_fill_rsp_wait")
     for name in ("median", "multiply", "vvadd"):
         elf = run / f"{name}.elf"
         result["cases"][name] = {"elf_sha256": sha256(elf.read_bytes()).hexdigest(), "runs": {}}
         instructions = set()
-        for delay in (0, 12):
-            for block, lines in ((32, 128), (64, 128), (64, 64)):
+        for block, lines, delays in matrix:
+            for delay in delays:
                 profile = f"b{block}-l{lines}"
                 traces = [run / profile / f"{name}.d{delay}.{i}.trace" for i in (1, 2)]
                 first, second = [cache_sample(p, elf.with_suffix(".symbols"), block=block, lines=lines)
@@ -147,6 +181,9 @@ if __name__ == "__main__":
     summary.add_argument("run", type=Path)
     cache = commands.add_parser("cache-block")
     cache.add_argument("run", type=Path)
+    plan = commands.add_parser("cache-plan")
+    plan.add_argument("capacities_kib")
+    plan.add_argument("extra_response_cycles")
     diff = commands.add_parser("compare")
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
@@ -156,6 +193,9 @@ if __name__ == "__main__":
             summarize(args.run)
         elif args.action == "cache-block":
             summarize_cache_blocks(args.run)
+        elif args.action == "cache-plan":
+            for block, lines, delays in cache_plan(args.capacities_kib, args.extra_response_cycles):
+                print(block, lines, ",".join(map(str, delays)), sep="\t")
         else:
             compare(args.baseline, args.candidate)
     except (OSError, ValueError, KeyError) as error:

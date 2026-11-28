@@ -5,8 +5,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 if [[ $# -gt 1 ]]; then echo "Usage: $0 [path-to-riscv-tests-checkout]" >&2; exit 2; fi
 mode=${BENCHMARK_MODE:-profiles}
 case "$mode" in
-    profiles|cache-block) ;;
-    *) echo "BENCHMARK_MODE must be profiles or cache-block" >&2; exit 2 ;;
+    profiles|cache-block|cache-sweep) ;;
+    *) echo "BENCHMARK_MODE must be profiles, cache-block, or cache-sweep" >&2; exit 2 ;;
 esac
 source=${1:-"$repo/local/riscv-tests"}
 if [[ $# -eq 0 && ! -d $source/.git ]]; then
@@ -22,6 +22,12 @@ image=${VERILATOR_IMAGE:-mints-linux-verilator:5.046}
 mkdir -p build/benchmarks
 out=$(mktemp -d "$repo/build/benchmarks/run.XXXXXX")
 echo "Benchmark output $out"
+if [[ $mode == cache-sweep ]]; then
+    python3 tools/benchmark_results.py cache-plan "${BENCHMARK_CAPACITIES_KIB:-1,2,4,8,16}" \
+        "${BENCHMARK_DELAYS:-0,12,24,48}" > "$out/cache-plan.tsv"
+elif [[ $mode == cache-block ]]; then
+    printf "32\t128\t0,12\n64\t128\t0,12\n64\t64\t0,12\n" > "$out/cache-plan.tsv"
+fi
 mkdir -p "$out/upstream/env"
 git -C "$source" archive "$revision" benchmarks LICENSE | tar -x -C "$out/upstream"
 git -C "$source/env" archive "$env_revision" encoding.h | tar -x -C "$out/upstream/env"
@@ -45,16 +51,15 @@ docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" -e BENCHMAR
         python3 tools/bin2hex.py 8 "$OUT/$name.bin" > "$OUT/$name.hex"
     done
     make bootrom-build TEST_BUILD_DIR="$OUT" > "$OUT/bootrom.log" 2>&1
-    if [[ $BENCHMARK_MODE == cache-block ]]; then
-        for geometry in 32:128 64:128 64:64; do
-            block=${geometry%:*}
-            lines=${geometry#*:}
+    if [[ $BENCHMARK_MODE != profiles ]]; then
+        while read -r block lines delay_list; do
             obj=$OUT/b${block}-l${lines}
             mkdir -p "$obj"
             make -j"$JOBS" build OBJ_DIR="$obj" PLATFORM_PROFILE=legacy RAM_BACKEND=sim \
                 CACHE_BLOCK_BYTES="$block" ICACHE_LINE_COUNT="$lines" DCACHE_LINE_COUNT="$lines" \
                 RAM_LATENCY_SHIM=1 > "$obj/build.log" 2>&1
-            for delay in 0 12; do
+            IFS=, read -ra delays <<< "$delay_list"
+            for delay in "${delays[@]}"; do
                 for name in median multiply vvadd; do
                     address=$(awk "\$3 == \"tohost\" { print \$1 }" "$OUT/$name.symbols")
                     test -n "$address"
@@ -67,7 +72,7 @@ docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" -e BENCHMAR
                     done
                 done
             done
-        done
+        done < "$OUT/cache-plan.tsv"
         exit
     fi
     for profile in large board-sized; do
@@ -95,7 +100,7 @@ docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" -e BENCHMAR
         done
     done
 '
-if [[ $mode == cache-block ]]; then
+if [[ $mode != profiles ]]; then
     python3 tools/benchmark_results.py cache-block "$out"
 else
     python3 tools/benchmark_results.py summarize "$out"

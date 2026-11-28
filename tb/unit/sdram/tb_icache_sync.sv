@@ -15,7 +15,7 @@ module tb_icache_sync #(parameter int STYLE = 1, parameter int LINE_BYTES = 32);
         return (a & ~64'h7) ^ 64'h13579bdf2468ace0;
     endfunction
     bit pending=0;
-    int delay_left=0, ticks=0, beats=0;
+    int delay_left=0, extra_delay=0, ticks=0, beats=0;
     logic [63:0] saved;
     assign mready=rst && !pending && !mrv && ticks%7!=0;
     always @(posedge clk) begin
@@ -27,7 +27,7 @@ module tb_icache_sync #(parameter int STYLE = 1, parameter int LINE_BYTES = 32);
         end
         if(mv && mready) begin
             if(pending) $fatal(1,"overlapping backing requests");
-            saved=ma;pending=1;delay_left=ticks%6;beats++;
+            saved=ma;pending=1;delay_left=ticks%6+extra_delay;beats++;
         end
     end
     task automatic request(input logic[63:0] a);
@@ -69,6 +69,33 @@ module tb_icache_sync #(parameter int STYLE = 1, parameter int LINE_BYTES = 32);
         @(negedge clk);invalidate=0;
         repeat(3) begin @(negedge clk);if(rv)$fatal(1,"invalidated hit responded");end
         begin int n; n=beats;fetch(64'h80000108);drain();if(beats!=n+WORDS_PER_LINE)$fatal(1,"invalidate did not force refill");end
+        // Redirect after the old backing request was accepted but before
+        // its response. A late response may drain, but must not appear on
+        // the CPU port or be mistaken for a response to the target fetch.
+        extra_delay=12;
+        request(64'h80002000);
+        wait(pending);
+        @(negedge clk);
+        if(!pending || mrv || rv) $fatal(1,"expected an accepted, still-pending read");
+        cancel=1;
+        @(negedge clk);cancel=0;extra_delay=0;
+        fork
+            begin
+                while(!mrv) begin
+                    if(rv) $fatal(1,"cancelled request responded before backing read");
+                    @(negedge clk);
+                end
+                @(negedge clk);
+                if(rv && rd!==word_at(64'h80003000))
+                    $fatal(1,"late cancelled read reached the CPU");
+            end
+            // Offer the target while the old response is still pending.
+            begin
+                fetch(64'h80003000);
+            end
+        join
+        drain();
+        $display("ICACHE_REDIRECT_PENDING_PASS style=%0d line_bytes=%0d",STYLE,LINE_BYTES);
         // Index conflicts, word offsets and critical-word-first fill order.
         for(int n=0;n<200;n++) begin
             fetch(64'h80000000+64'(((n*13)%257)*8));

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from compare import ELFS, compare, report, stage
+from compare import ELFS, compare, report, stage, triage
 
 
 class TestCompare(unittest.TestCase):
@@ -70,6 +70,17 @@ class TestCompare(unittest.TestCase):
             report(self.new)
         self.assertIn("ACT4 rv64gc: 0/1 pass", output.getvalue())
         self.assertIn("FAIL case.elf", output.getvalue())
+
+    def test_triage_distinguishes_no_output_from_self_check(self):
+        self.result(self.new, "FAIL")
+        log = self.new / "results/_repo_generated_mints-rv64_elfs_case.elf.bin.hex.txt"
+        for content, status in (("", "no-output=1"), ("test failed!\n%Error", "self-check-failed=1")):
+            with self.subTest(status=status):
+                log.write_text(content)
+                output = StringIO()
+                with redirect_stdout(output):
+                    triage(self.new)
+                self.assertIn(status, output.getvalue())
 
     def test_replay_detects_modified_elf(self):
         (self.old / ELFS / "case.elf").write_bytes(b"Changed")

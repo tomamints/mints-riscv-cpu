@@ -175,7 +175,7 @@ module icache #(
 		(fill_line_addr + (Addr'(fill_next_word) << 3));
 
 	initial begin
-		if (!(LINE_BYTES inside {32, 64})) $fatal(1, "ICACHE LINE_BYTES must be 32 or 64");
+		if (LINE_BYTES != 32 && LINE_BYTES != 64) $fatal(1, "ICACHE LINE_BYTES must be 32 or 64");
 		if (LINE_COUNT < 2 || (LINE_COUNT & (LINE_COUNT - 1)) != 0 || DATA_RAM_STYLE > 1) begin
 			$fatal(1, "ICACHE LINE_COUNT must be a power of two and at least 2");
 		end

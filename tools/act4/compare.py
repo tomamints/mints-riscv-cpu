@@ -1,7 +1,7 @@
 """Stage an immutable ACT4 fixture or compare two runs on identical inputs."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -140,15 +140,53 @@ def report(run):
                 print(f"  FAIL {name}")
 
 
+def triage(run):
+    """Group failed cases by observed log outcome, without inferring a cause."""
+    check_generation(run)
+    results = test_results(run, manifest(run))
+    log_files = defaultdict(list)
+    marker = "_" + ELFS.as_posix().replace("/", "_") + "_"
+    for log in (run / "results").glob("*.bin.hex.txt"):
+        _, found, name = log.name.rpartition(marker)
+        if found:
+            log_files[name].append(log)
+    groups = defaultdict(Counter)
+    totals = Counter()
+    for name, passed in results.items():
+        if passed:
+            continue
+        logs = log_files[name.replace("/", "_") + ".bin.hex.txt"]
+        if len(logs) > 1:
+            raise ValueError(f"Ambiguous log files for {name}")
+        detail = logs[0].read_text(errors="replace") if logs else ""
+        if not logs:
+            outcome = "missing-log"
+        elif not detail.strip():
+            outcome = "no-output"
+        elif "test failed!" in detail.splitlines():
+            outcome = "self-check-failed"
+        elif "%Error" in detail or "%Fatal" in detail:
+            outcome = "simulation-error"
+        else:
+            outcome = "other-output"
+        groups[Path(name).parent][outcome] += 1
+        totals[outcome] += 1
+    print(f"ACT4 {run_profile(run)}: {sum(results.values())}/{len(results)} pass")
+    for suite, counts in sorted(groups.items()):
+        print(f"{suite}: " + ", ".join(f"{name}={count}" for name, count in sorted(counts.items())))
+    print("Total failed: " + (", ".join(f"{name}={count}" for name, count in sorted(totals.items())) or "0"))
+    print("Log outcomes are observations, not architectural causes.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("stage", "compare", "report"))
+    parser.add_argument("action", choices=("stage", "compare", "report", "triage"))
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
     args = parser.parse_args()
-    if args.action == "report":
+    if args.action in ("report", "triage"):
         if args.candidate is not None:
-            parser.error("report takes one run directory")
+            parser.error(f"{args.action} takes one run directory")
     elif args.candidate is None:
         parser.error(f"{args.action} takes two run directories")
     try:
@@ -157,6 +195,9 @@ def main():
             return 0
         if args.action == "report":
             report(args.baseline)
+            return 0
+        if args.action == "triage":
+            triage(args.baseline)
             return 0
         return compare(args.baseline, args.candidate)
     except (OSError, ValueError, IndexError) as error:

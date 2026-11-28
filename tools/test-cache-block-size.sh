@@ -18,6 +18,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo "${DOCKER_IMAGE:-mints-linux-ver
                 src/eei.sv fpga/de0-cv/mem_probe/rtl/ram_1r1w_be64.sv rtl/cache/icache.sv \
                 tb/unit/sdram/tb_icache_sync.sv > "$out/i_$tag.build.log" 2>&1
             "$out/i_$tag/sim" > "$out/i_$tag.log" 2>&1
+            grep "^ICACHE_REDIRECT_PENDING_PASS" "$out/i_$tag.log"
             grep "^ICACHE_SYNC_PASS" "$out/i_$tag.log"
             verilator --binary -j 4 --timing --assert -Wno-fatal --top-module tb_dcache \
                 -GSTYLE="$style" -GLINE_BYTES="$bytes" --Mdir "$out/d_$tag" -o sim \

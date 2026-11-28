@@ -702,7 +702,7 @@ module dcache #(
 	end
 
 	initial begin
-		if (!(LINE_BYTES inside {32, 64})) $fatal(1, "DCACHE LINE_BYTES must be 32 or 64");
+		if (LINE_BYTES != 32 && LINE_BYTES != 64) $fatal(1, "DCACHE LINE_BYTES must be 32 or 64");
 		if (LINE_COUNT < 2 || (LINE_COUNT & (LINE_COUNT - 1)) != 0) begin
 			$fatal(1, "DCACHE LINE_COUNT must be a power of two and at least 2");
 		end

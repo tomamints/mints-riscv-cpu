@@ -8,6 +8,7 @@
 #   STAGE=map  : Analysis & Synthesis only
 #   STAGE=fit  : + Fitter + timing (default)
 #   STAGE=asm  : + Assembler (SOF for SRAM programming)
+#   SOC_CACHE_BLOCK_BYTES=32 (default) or 64: cache-block geometry.
 #   FITTER_ROUTABILITY=ALWAYS (default): aggressive routing optimizations;
 #     AUTOMATICALLY restores the baseline Fitter settings for comparison.
 set -euo pipefail
@@ -20,6 +21,11 @@ routability=${FITTER_ROUTABILITY:-ALWAYS}
 case "$routability" in
   AUTOMATICALLY|ALWAYS) ;;
   *) echo 'FITTER_ROUTABILITY must be AUTOMATICALLY or ALWAYS' >&2; exit 2 ;;
+esac
+cache_block_bytes=${SOC_CACHE_BLOCK_BYTES:-32}
+case "$cache_block_bytes" in
+  32|64) ;;
+  *) echo 'SOC_CACHE_BLOCK_BYTES must be 32 or 64' >&2; exit 2 ;;
 esac
 cache_lines=${SOC_CACHE_LINES:-32}
 [[ $cache_lines =~ ^[0-9]+$ ]] && (( cache_lines >= 2 && (cache_lines & (cache_lines - 1)) == 0 )) || {
@@ -37,10 +43,18 @@ fi
 mkdir -p "$out/rtl" "$out/quartus"
 printf 'FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION=%s\n' "$routability" > "$out/fitter-options.txt"
 
+# Alternate build directories isolate both the ROM generation and Quartus.
+# Preserve the usual artifact location and container name for the default run.
+rom_dir=build/platform/de0cv64
+container=de0cv-soc-build
+if [[ $out != build/fpga/de0cv-soc ]]; then
+  rom_dir=$out/boot
+  container+=-$(printf '%s' "$out" | shasum -a 256 | cut -c1-12)
+fi
 # Boot ROM for the 64 MiB profile (a0 = hart 0, a1 = DTB, jump to RAM base).
 docker run --rm --init -v "$PWD:/repo" -w /repo "${DOCKER_IMAGE:-mints-linux-verilator:5.046}" \
-  make -s linux-bootrom-build PLATFORM_PROFILE=de0cv64 > "$out/bootrom-build.log" 2>&1
-cp build/platform/de0cv64/bootrom_linux.hex "$out/quartus/bootrom_linux.hex"
+  make -s linux-bootrom-build PLATFORM_PROFILE=de0cv64 PLATFORM_BUILD_DIR="$rom_dir" > "$out/bootrom-build.log" 2>&1
+cp "$rom_dir/bootrom_linux.hex" "$out/quartus/bootrom_linux.hex"
 cp fpga/de0-cv/vga/font8x8.hex "$out/quartus/font8x8.hex"
 
 files=$( { sed '/^#/d;/^$/d' core.f; cat <<'EOF'
@@ -76,6 +90,7 @@ profile=(
   "SVCPU_TLB_ENTRIES=${TLB_ENTRIES:-2}"
   "SVCPU_PMP_CARRY_COMPARE=${PMP_CARRY_COMPARE:-1}"
 )
+[[ $cache_block_bytes == 32 ]] || profile+=("SVCPU_CACHE_BLOCK_BYTES=64")
 [[ $debug == 0 ]] || profile+=("SVCPU_FPGA_DEBUG=1")
 printf '%s\n' "${profile[@]}" "PERF=${PERF:-0}" > "$out/profile.txt"
 sdram_qsf=fpga/de0-cv/sdram/quartus/de0_cv_sdram_test.qsf
@@ -160,7 +175,7 @@ steps+=" && if grep -n 'Warning (10229)' map.log; then echo 'FAIL: truncated HDL
 [[ $stage != map ]] && steps+=" && $q/quartus_fit de0cv_soc > fit.log 2>&1 && $q/quartus_sta de0cv_soc > sta.log 2>&1"
 [[ $stage == asm ]] && steps+=" && $q/quartus_asm de0cv_soc > asm.log 2>&1"
 rc=0
-docker run --rm --init --name de0cv-soc-build --platform linux/amd64 \
+docker run --rm --init --name "$container" --platform linux/amd64 \
   -v "${QUARTUS_VOLUME:-mints-quartus-20.1}:/opt/intelFPGA_lite" -v "$PWD/$out:/work" -w /work/quartus \
   -e LD_PRELOAD=/lib/x86_64-linux-gnu/libudev.so.1 "${QUARTUS_IMAGE:-mints-quartus:20.1}" \
   bash -c "$steps" || rc=$?

@@ -1,10 +1,11 @@
 """Tests for validating and extracting the cache benchmark counter records."""
 
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 
-from benchmark_results import cache_sample
+from benchmark_results import cache_plan, cache_sample
 
 
 TRACE = """[RETIRE] cycle=10 order=4 pc=80000000
@@ -18,6 +19,28 @@ test success!
 [PERF-DCACHE-MEMWAIT] fill_req=3 fill_rsp=12
 [PERF-MEMARB-STALL] d_high_wait=2
 """
+
+
+class CachePlanTests(unittest.TestCase):
+    def test_plan_keeps_byte_capacity_constant(self):
+        self.assertEqual(cache_plan("2,1", "12,0"), [
+            (32, 32, [0, 12]), (64, 16, [0, 12]),
+            (32, 64, [0, 12]), (64, 32, [0, 12]),
+        ])
+
+    def test_invalid_points_rejected(self):
+        for sizes, delays in (("1,3", "0"), ("1,1", "0"), ("16", "129"), ("2", "1,")):
+            with self.subTest(sizes=sizes, delays=delays), self.assertRaises(ValueError):
+                cache_plan(sizes, delays)
+
+
+class CacheWayModelTests(unittest.TestCase):
+    def test_extra_way_avoids_a_conflict_in_a_single_set(self):
+        module = runpy.run_path(str(Path(__file__).with_name("estimate-cache-ways.py")))
+        model = module["resident_load"]
+        stream = [(0, False), (128, False), (0, True), (128, True)]
+        self.assertEqual(model(stream, 128, 32, 1)["hits"], 0)
+        self.assertEqual(model(stream, 128, 32, 2)["hits"], 2)
 
 
 class CacheSampleTests(unittest.TestCase):
