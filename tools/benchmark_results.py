@@ -56,6 +56,70 @@ def summarize(run):
                   f" {data['instructions']:8} instructions CPI {data['cpi']:.3f}")
 
 
+def cache_sample(trace, symbols, *, block, lines):
+    measure = sample(trace, symbols)
+    expected = {"PERF-ICACHE", "PERF-DCACHE", "PERF-DCACHE-MIX",
+                "PERF-ICACHE-STALL", "PERF-DCACHE-MEMWAIT", "PERF-MEMARB-STALL"}
+    counters = {tag: {} for tag in expected}
+    with trace.open() as rows:
+        for row in rows:
+            if not (match := re.match(r"\[([A-Z-]+)\] (.*)", row)) or match[1] not in expected:
+                continue
+            for key, value in re.findall(r"(\w+)=(\d+)", match[2]):
+                record = counters[match[1]]
+                if key in record:
+                    raise ValueError(f"Duplicate {match[1]} counter {key} in {trace}")
+                record[key] = int(value)
+    i, d = (counters[tag] for tag in ("PERF-ICACHE", "PERF-DCACHE"))
+    for data in (i, d):
+        if (data["line_bytes"], data["lines"]) != (block, lines):
+            raise ValueError(f"Unexpected cache geometry in {trace}")
+    mix = counters["PERF-DCACHE-MIX"]
+    wait = counters["PERF-DCACHE-MEMWAIT"]
+    arb = counters["PERF-MEMARB-STALL"]
+    measure.update(
+        icache_hit_rate=(i["hit"] + i["fill_hit"]) / i["cacheable"] if i["cacheable"] else 0.0,
+        dcache_load_hit_rate=mix["load_hit"] / (mix["load_hit"] + mix["load_miss"])
+        if mix["load_hit"] + mix["load_miss"] else 0.0,
+        icache_mem_requests=i["mem_req"],
+        dcache_mem_requests=d["mem_req"],
+        icache_demand_wait=counters["PERF-ICACHE-STALL"]["demand_miss"],
+        dcache_fill_request_wait=wait["fill_req"],
+        dcache_fill_response_wait=wait["fill_rsp"],
+        data_high_arb_wait=arb["d_high_wait"],
+    )
+    return measure
+
+
+def summarize_cache_blocks(run):
+    result = {"cases": {}, "cpi_window": "bench_start to bench_end",
+              "cache_counter_window": "reset to test completion", "repetitions": 2}
+    if {p.stem for p in run.glob("*.elf")} != {"median", "multiply", "vvadd"}:
+        raise ValueError(f"Missing or unexpected benchmarks in {run}")
+    print("workload geometry added_delay instructions cycles CPI I_hit% D_load_hit% I_wait D_fill_rsp_wait")
+    for name in ("median", "multiply", "vvadd"):
+        elf = run / f"{name}.elf"
+        result["cases"][name] = {"elf_sha256": sha256(elf.read_bytes()).hexdigest(), "runs": {}}
+        instructions = set()
+        for delay in (0, 12):
+            for block, lines in ((32, 128), (64, 128), (64, 64)):
+                profile = f"b{block}-l{lines}"
+                traces = [run / profile / f"{name}.d{delay}.{i}.trace" for i in (1, 2)]
+                first, second = [cache_sample(p, elf.with_suffix(".symbols"), block=block, lines=lines)
+                                 for p in traces]
+                if first != second:
+                    raise ValueError(f"Non-reproducible measurements: {name}, {profile}, delay {delay}")
+                instructions.add(first["instructions"])
+                result["cases"][name]["runs"][f"{profile}-d{delay}"] = first
+                print(f"{name:8} {profile:9} {delay:2} {first['instructions']:6} {first['cycles']:7}"
+                      f" {first['cpi']:6.3f} {first['icache_hit_rate'] * 100:7.2f}"
+                      f" {first['dcache_load_hit_rate'] * 100:7.2f} {first['icache_demand_wait']:6}"
+                      f" {first['dcache_fill_response_wait']:7}")
+        if len(instructions) != 1:
+            raise ValueError(f"Retired benchmark instruction count changed: {name}")
+    (run / "cache-block.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+
+
 def compare(baseline, candidate):
     for name in ("benchmark-revisions", "simulator-image", "compiler-flags", "bootrom.hex",
                  "large/sim.cfg", "board-sized/sim.cfg"):
@@ -81,6 +145,8 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="action", required=True)
     summary = commands.add_parser("summarize")
     summary.add_argument("run", type=Path)
+    cache = commands.add_parser("cache-block")
+    cache.add_argument("run", type=Path)
     diff = commands.add_parser("compare")
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
@@ -88,6 +154,8 @@ if __name__ == "__main__":
     try:
         if args.action == "summarize":
             summarize(args.run)
+        elif args.action == "cache-block":
+            summarize_cache_blocks(args.run)
         else:
             compare(args.baseline, args.candidate)
     except (OSError, ValueError, KeyError) as error:

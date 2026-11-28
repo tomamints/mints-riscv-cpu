@@ -614,7 +614,8 @@ module inst_fetcher #(
         FetchTranslate,
         FetchAccess,
         FetchWaitResp,
-        FetchFault
+        FetchFault,
+        FetchFaultHold
     } FetchState;
 
     FetchState fetch_state;
@@ -881,7 +882,7 @@ module inst_fetcher #(
                         FetchTranslate: perf_fetch_recovery_translate_cycle <= perf_fetch_recovery_translate_cycle + UInt64'(1);
                         FetchAccess:   perf_fetch_recovery_access_cycle <= perf_fetch_recovery_access_cycle + UInt64'(1);
                         FetchWaitResp: perf_fetch_recovery_wait_resp_cycle <= perf_fetch_recovery_wait_resp_cycle + UInt64'(1);
-                        FetchFault:    perf_fetch_recovery_fault_cycle <= perf_fetch_recovery_fault_cycle + UInt64'(1);
+                        FetchFault, FetchFaultHold: perf_fetch_recovery_fault_cycle <= perf_fetch_recovery_fault_cycle + UInt64'(1);
                         default: begin
                         end
                     endcase
@@ -982,7 +983,11 @@ module inst_fetcher #(
                                 if (trace_fetch_fault && trace_fetch_fault_match) begin
                                     $display("[FETCH] pmp fault physical pc=%h", fetch_pc);
                                 end
-                                fetch_pc <= fetch_pc + 2;
+                                // The physical fault was queued this cycle. Stop
+                                // issuing younger fetches while the core redirects
+                                // or discards it. An uncached request in this window
+                                // can leave the I-cache waiting during trap recovery.
+                                fetch_state <= FetchFaultHold;
                             end else if (fetch_inst_mem_fire) begin
                                 if (trace_fetch_event) begin
                                     $display("[FETCH] request physical pc=%h", fetch_pc);
@@ -1070,8 +1075,12 @@ module inst_fetcher #(
                     FetchFault: begin
                         if (fetch_fifo_wready) begin
                             fetch_fault_expt <= '0;
-                            fetch_state <= FetchIdle;
+                            fetch_state <= FetchFaultHold;
                         end
+                    end
+
+                    // Only a redirect can resume fetch after a queued fault.
+                    FetchFaultHold: begin
                     end
 
                     default: fetch_state <= FetchIdle;

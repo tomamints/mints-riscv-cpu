@@ -3,6 +3,11 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 if [[ $# -gt 1 ]]; then echo "Usage: $0 [path-to-riscv-tests-checkout]" >&2; exit 2; fi
+mode=${BENCHMARK_MODE:-profiles}
+case "$mode" in
+    profiles|cache-block) ;;
+    *) echo "BENCHMARK_MODE must be profiles or cache-block" >&2; exit 2 ;;
+esac
 source=${1:-"$repo/local/riscv-tests"}
 if [[ $# -eq 0 && ! -d $source/.git ]]; then
     bash "$repo/tools/setup-riscv-tests.sh"
@@ -24,7 +29,7 @@ printf '%s\n' "$revision" "$env_revision" > "$out/benchmark-revisions"
 git rev-parse HEAD > "$out/mints-revision"
 git status --short --untracked-files=normal > "$out/mints-status"
 docker image inspect "$image" --format '{{.Id}}' > "$out/simulator-image"
-docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" \
+docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" -e BENCHMARK_MODE="$mode" \
     -v "$repo:/repo" -w /repo "$image" bash -ec '
     riscv64-unknown-elf-gcc --version > "$OUT/compiler"
     flags=(-O2 -march=rv64imac_zicsr -mabi=lp64 -mcmodel=medany -mno-relax
@@ -40,6 +45,31 @@ docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" \
         python3 tools/bin2hex.py 8 "$OUT/$name.bin" > "$OUT/$name.hex"
     done
     make bootrom-build TEST_BUILD_DIR="$OUT" > "$OUT/bootrom.log" 2>&1
+    if [[ $BENCHMARK_MODE == cache-block ]]; then
+        for geometry in 32:128 64:128 64:64; do
+            block=${geometry%:*}
+            lines=${geometry#*:}
+            obj=$OUT/b${block}-l${lines}
+            mkdir -p "$obj"
+            make -j"$JOBS" build OBJ_DIR="$obj" PLATFORM_PROFILE=legacy RAM_BACKEND=sim \
+                CACHE_BLOCK_BYTES="$block" ICACHE_LINE_COUNT="$lines" DCACHE_LINE_COUNT="$lines" \
+                RAM_LATENCY_SHIM=1 > "$obj/build.log" 2>&1
+            for delay in 0 12; do
+                for name in median multiply vvadd; do
+                    address=$(awk "\$3 == \"tohost\" { print \$1 }" "$OUT/$name.symbols")
+                    test -n "$address"
+                    for i in 1 2; do
+                        DBG_ADDR=0x$address timeout 60 "$obj/sim" "$OUT/bootrom.hex" "$OUT/$name.hex" \
+                            2000000 +TRACE_RETIRE +PERF_SUMMARY +RAM_SHIM_SEED=1 \
+                            +RAM_SHIM_RSP_MIN="$delay" +RAM_SHIM_RSP_MAX="$delay" \
+                            +RAM_SHIM_READY_MAX=0 +RAM_SHIM_REFRESH_PERIOD=0 \
+                            > "$obj/$name.d$delay.$i.trace" 2>&1
+                    done
+                done
+            done
+        done
+        exit
+    fi
     for profile in large board-sized; do
         obj=$OUT/$profile
         mkdir -p "$obj"
@@ -65,4 +95,8 @@ docker run --rm --init -e OUT="${out#"$repo"/}" -e JOBS="${JOBS:-4}" \
         done
     done
 '
-python3 tools/benchmark_results.py summarize "$out"
+if [[ $mode == cache-block ]]; then
+    python3 tools/benchmark_results.py cache-block "$out"
+else
+    python3 tools/benchmark_results.py summarize "$out"
+fi

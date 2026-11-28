@@ -12,6 +12,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop"), default="rv64imac")
+    parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     args = parser.parse_args()
     source, output = args.source, args.output
     fp_enabled = args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
@@ -57,7 +58,8 @@ def main():
         config_path.write_text(config_path.read_text()
             .replace("RV64IMAC with Zicond", "RV64IMAC with MOPs, hints and Zicond")
             .replace("implemented_extensions:\n", "implemented_extensions:\n" + extra)
-            .replace("  MISA_CSR_IMPLEMENTED: true", "  MISA_CSR_IMPLEMENTED: true\n  CACHE_BLOCK_SIZE: 32"))
+            .replace("  MISA_CSR_IMPLEMENTED: true",
+                     f"  MISA_CSR_IMPLEMENTED: true\n  CACHE_BLOCK_SIZE: {args.cache_block_bytes}"))
     if b_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -106,8 +108,8 @@ def main():
     extensions["Zfhmin"]["supported"] = zfhmin_enabled
     extensions["Zfa"]["supported"] = zfa_enabled
     if mop_enabled:
-        # The CMO configuration for prefetch describes the actual 32-byte blocks.
-        config["memory"]["cache_block_size_exp"] = 5
+        # Keep the CMO reference geometry matched when generating fixtures.
+        config["memory"]["cache_block_size_exp"] = args.cache_block_bytes.bit_length() - 1
         for name in mop_suites:
             extensions[name]["supported"] = True
     if b_enabled:

@@ -27,6 +27,14 @@ if [[ -n $replay ]]; then
     fi
     profile=$fixture_profile
 fi
+cache_block_bytes=${CACHE_BLOCK_BYTES:-32}
+if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
+    cache_block_bytes=$(cat "$replay/cache-block-bytes")
+fi
+case "$cache_block_bytes" in
+    32|64) ;;
+    *) echo "CACHE_BLOCK_BYTES must be 32 or 64" >&2; exit 2 ;;
+esac
 case "$profile" in
     rv64imac) default_suites=all ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
@@ -50,6 +58,7 @@ out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
 echo "ACT4 output $out"
 printf '%s\n' "$profile" > "$out/profile"
+printf '%s\n' "$cache_block_bytes" > "$out/cache-block-bytes"
 git rev-parse HEAD > "$out/mints-revision"
 git status --short --untracked-files=normal > "$out/mints-status"
 docker image inspect "$simulator" --format '{{.Id}}' > "$out/simulator-image"
@@ -72,7 +81,8 @@ fi
 
 generation_status=0
 if [[ -z $replay ]]; then
-    python3 tools/act4/prepare.py "$out/source" "$out/config" --profile "$profile"
+    python3 tools/act4/prepare.py "$out/source" "$out/config" --profile "$profile" \
+        --cache-block-bytes "$cache_block_bytes"
     if [[ -n ${ACT4_IMAGE:-} ]]; then
         generator=$ACT4_IMAGE
     else
@@ -100,7 +110,7 @@ printf '%s\n' "$generation_status" > "$out/generation-exit"
 printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
 docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
-    -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
+    -e CACHE_BLOCK_BYTES="$cache_block_bytes" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
 if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile != rv64imac ]]; then

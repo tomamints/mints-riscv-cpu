@@ -28,7 +28,7 @@ all regressions on the latest commit.
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 13/13 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, and Zicond including an illegal encoding |
-| RV64 ACT4 baseline replay | 296/357 | Same pre-Zicond ELF fixture on Verilator 5.046, no new failing cases. 132/132 unprivileged and 164/225 privileged (72/80 PMP). |
+| RV64 ACT4 baseline replay | 297/357 | Same pre-Zicond ELF fixture on Verilator 5.046 with both 32- and 64-byte blocks. 132/132 unprivileged and 165/225 privileged (73/80 PMP). No new failing case. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -378,8 +378,10 @@ make EXPERIMENTAL_ZFA=1 EXPERIMENTAL_MOP=1 OBJ_DIR=build/rv64-scalar-obj test-rv
 make OBJ_DIR=build/rv64-baseline-obj test-rv64-scalar-extensions
 ```
 
-The default-configuration replay retained the same 296 passing tests on
-the 357-ELF ACT4 fixture without new failures. No FPGA run is recorded.
+At the scalar-extension checkpoint, the default configuration retained
+the same 296 passing tests on the 357-ELF ACT4 fixture. See the
+[fetch-fault recovery regression](#fetch-fault-recovery) for the subsequent
+improvement. No FPGA run is recorded.
 
 ## Configurable cache block size
 
@@ -400,13 +402,68 @@ wraparound at the block boundary, hits on the other seven words in the
 64-byte configuration, and a 20,000-operation checked workload in each
 write-through RAM style. Both styles produced identical architectural
 D-cache traces for each size. All 13 RV64 directed cases also passed with
-64-byte blocks. On the identical 357-ELF RV64IMAC fixture, the 64-byte-only
-build passed 297/357 without new failures. The one changed result,
-`PMP_Sm_cfg_A_tor_zero-00`, reproduced in individual runs with both block
-sizes. Its cause is not established and no PMP fix is claimed. The
-combined experimental build with 64-byte blocks also retained 204/204 on
-the F/D/Zcd fixture. This establishes tested cache geometry, not
-performance or support for the separate Zicbom and Zicboz instructions.
+64-byte blocks. The combined experimental build with 64-byte blocks also
+retained 204/204 on the F/D/Zcd fixture. This establishes tested cache
+geometry, not support for the separate Zicbom and Zicboz instructions.
+
+### Fetch-fault recovery
+
+The upstream `PMP_Sm_cfg_A_tor_zero-00` ELF initially stalled with 32-byte
+blocks but completed with 64-byte blocks. Both configurations detected
+the instruction access fault, and the architectural retire traces matched
+through the branch that led to it. The 32-byte trace showed a younger
+fetch entering the I-cache before the core redirected to the handler.
+The pending uncached request did not receive a response, preventing
+the I-cache from accepting the handler fetch. The 64-byte timing kept
+that request from being accepted in this run. Block size did not change
+the PMP permission decision.
+
+After queuing an instruction fetch fault, the fetcher now waits for the
+core's redirect instead of issuing more requests. The fault still reaches
+the existing exception machinery. No PMP permission or cache-line access
+rules were changed. The identical ACT4 ELF now completes in both profiles.
+On the full, unchanged 357-ELF fixture this was the only changed outcome
+from the 296-pass checkpoint. Existing ACT4 failures remain. The fix
+has not been verified on FPGA.
+
+```sh
+CACHE_BLOCK_BYTES=32 bash tools/run-act4.sh --replay <fixture-run-dir>
+CACHE_BLOCK_BYTES=64 bash tools/run-act4.sh --replay <fixture-run-dir>
+```
+
+### Cache block benchmark
+
+```sh
+BENCHMARK_MODE=cache-block bash tools/run-rv64-benchmarks.sh
+```
+
+The runner builds each pinned riscv-tests workload once and executes the
+same ELF and boot ROM at 32 B × 128 lines, 64 B × 64 lines, and
+64 B × 128 lines. This separates changing block size at the same 4 KiB
+capacity per cache from keeping line count fixed and doubling capacity.
+All other simulator knobs are held fixed. The RAM shim runs with either
+0 or 12 extra response cycles and no randomized ready gaps or refresh
+stalls. Two repetitions must agree exactly, and all six configurations
+must retire the same number of instructions within each workload's
+benchmark interval.
+
+| Workload | 32 → 64 B CPI, 0 added cycles | 32 → 64 B CPI, 12 added cycles |
+| --- | ---: | ---: |
+| median | 1.902 → 1.953 | 2.575 → 2.571 |
+| multiply | 1.215 → 1.215 | 1.264 → 1.259 |
+| vvadd | 2.226 → 2.242 | 4.786 → 4.358 |
+
+These results hold capacity constant at 4 KiB per cache. The two 64-byte
+geometries also produced identical measurements on these three workloads.
+CPI is measured between the retired markers. Hit rates, backing requests,
+and wait counters in `cache-block.json` cover the whole test, including
+preparation. For example, with 12 added cycles, `vvadd` took 8.9% fewer
+benchmark cycles while the D-cache load hit rate over the whole program
+rose from 43.76% to 46.84% and D-cache fill response waiting increased
+from 43,357 to 81,787 cycles. The fill counter includes background
+traffic and must not be read as cycles during which the CPU could not
+retire. These measurements do not determine FPGA resource use, clock
+frequency, or power.
 
 ## RV64 ACT4, Sail and Spike
 
