@@ -334,6 +334,80 @@ B/Zcb ELFs reproduced all results. On the same 357-ELF default ACT4 fixture,
 simulation results and do not establish runtime speed, FPGA timing, or full
 RVA23 conformance.
 
+## Additional scalar instructions and hints
+
+The RV64 F/D build previously trapped on the Zfa immediate-load instruction.
+With `EXPERIMENTAL_ZFA=1`, `fli.s` loads 0.625 into an FP register without
+a memory read or an integer-register staging instruction. The same test
+payload then shows that `fround.s` produces the FP value 1.0 without setting
+NX, whereas `froundnx.s` produces 1.0 and sets NX. The directed checks also
+cover quiet NaN comparison, NaN propagation in min/max, and modular
+double-to-word conversion instead of saturation. Full Zfh, Q, and their
+corresponding Zfa forms are not enabled.
+
+With `EXPERIMENTAL_MOP=1`, `mop.r.*` and `mop.rr.*` write zero instead
+of trapping. Previously the compressed encoding `c.mop.1` was expanded
+as a zero-immediate LUI and could overwrite `ra`. The same payload now
+verifies that `c.mop.1` leaves `ra` intact and neighboring reserved
+encodings still trap. Without the option, C.MOP encodings also trap.
+
+The locality and prefetch HINTs already executed without software-visible
+side effects. The `pause` encoding already retired as a FENCE hint.
+Verification of these existing encodings does not show cache-prefetch,
+locality-policy, or energy improvements.
+
+```sh
+ACT4_PROFILE=rv64zfa bash tools/run-act4.sh
+ACT4_PROFILE=rv64mop bash tools/run-act4.sh
+```
+
+| ACT4 suite | Passed / selected |
+| --- | ---: |
+| Zfa | 26/26 |
+| Zimop | 40/40 |
+| Zcmop | 8/8 |
+| Zihintntl | 8/8 |
+| Zihintpause | 1/1 |
+| Zicbop | 3/3 |
+
+After preparing HardFloat with the Zfa ACT4 wrapper, run the directed tests
+inside the Verilator image to check enabled and disabled behavior.
+
+```sh
+make EXPERIMENTAL_ZFA=1 EXPERIMENTAL_MOP=1 OBJ_DIR=build/rv64-scalar-obj test-rv64-scalar-extensions
+make OBJ_DIR=build/rv64-baseline-obj test-rv64-scalar-extensions
+```
+
+The default-configuration replay retained the same 296 passing tests on
+the 357-ELF ACT4 fixture without new failures. No FPGA run is recorded.
+
+## Configurable cache block size
+
+`CACHE_BLOCK_BYTES=64` changes both caches to naturally aligned 64-byte
+blocks in Verilator. The default simulator and DE0-CV profile still use
+32-byte blocks. With unchanged line counts the cache capacity doubles,
+and a complete cold fill fetches eight 64-bit beats instead of four.
+
+```sh
+bash tools/test-cache-block-size.sh
+make CACHE_BLOCK_BYTES=64 OBJ_DIR=build/cache64-obj test-rv64-directed
+```
+
+Both cache RAM styles passed the unit tests at both sizes. The I-cache
+tests verify that all words hit after a fill and that the next aligned
+block needs its own fill. The D-cache tests check the requested word first,
+wraparound at the block boundary, hits on the other seven words in the
+64-byte configuration, and a 20,000-operation checked workload in each
+write-through RAM style. Both styles produced identical architectural
+D-cache traces for each size. All 13 RV64 directed cases also passed with
+64-byte blocks. On the identical 357-ELF RV64IMAC fixture, the 64-byte-only
+build passed 297/357 without new failures. The one changed result,
+`PMP_Sm_cfg_A_tor_zero-00`, reproduced in individual runs with both block
+sizes. Its cause is not established and no PMP fix is claimed. The
+combined experimental build with 64-byte blocks also retained 204/204 on
+the F/D/Zcd fixture. This establishes tested cache geometry, not
+performance or support for the separate Zicbom and Zicboz instructions.
+
 ## RV64 ACT4, Sail and Spike
 
 The runner uses upstream riscv-arch-test commit

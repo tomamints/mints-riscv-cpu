@@ -5,6 +5,9 @@ module fp_convert (
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 	input  logic from_half, to_half,
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+	input logic modular_word,
+`endif
 	input  logic [2:0] rm,
 	output logic [63:0] result,
 	output logic [4:0] flags
@@ -93,7 +96,26 @@ module fp_convert (
 	recFNToFN #(8, 24) ieee_s_from_h (.in(s_from_h_rec), .out(s_from_h));
 	recFNToFN #(11, 53) ieee_d_from_h (.in(d_from_h_rec), .out(d_from_h));
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+	logic [31:0] mod_magnitude, mod_result;
+	int d_exponent;
+
+	// Return the low word of the unbounded RTZ integer. Exponents below
+	// zero truncate to zero; at 84 and above all occupied bits are above bit 31.
+	assign d_exponent = int'(fp_src[62:52]) - 1023;
+	always_comb begin
+		mod_magnitude = '0;
+		if (d_exponent >= 0 && d_exponent < 52)
+			mod_magnitude = 32'({1'b1, fp_src[51:0]} >> 6'(52 - d_exponent));
+		else if (d_exponent >= 52 && d_exponent < 84)
+			mod_magnitude = fp_src[31:0] << 5'(d_exponent - 52);
+	end
+	assign mod_result = fp_src[63] ? -mod_magnitude : mod_magnitude;
+`endif
 	assign result =
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+		modular_word ? {{32{mod_result[31]}}, mod_result} :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 		to_half ? {48'hffff_ffff_ffff, h_result} :
 		from_half ? (single_precision ? {32'hffff_ffff, s_from_h} : d_from_h) :

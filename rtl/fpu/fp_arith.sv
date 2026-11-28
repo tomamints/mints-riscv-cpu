@@ -76,7 +76,11 @@ module fp_arith_lane #(
 	recFNToFN #(EW, SW) ieee_result (.in(selected), .out(rounded));
 
 	compareRecFN #(EW, SW) cmp (
-		.a(ra), .b(rb), .signaling(compare && subop != 3'd2),
+		.a(ra), .b(rb), .signaling(compare && subop != 3'd2
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			&& !subop[2]
+`endif
+		),
 		.lt(less), .eq(equal), .gt(greater), .unordered(), .exceptionFlags(cmp_flags)
 	);
 	fp_bit_ops #(EW, SW) bit_ops (
@@ -125,7 +129,11 @@ module fp_bit_ops #(
 	assign signed_bits = {out_sign, a[W-2:0]};
 
 	always_comb begin
-		if (nan_a && nan_b)
+		if ((nan_a && nan_b)
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			|| (subop[1] && (nan_a || nan_b))
+`endif
+		)
 			extreme = QNAN;
 		else if (nan_a)
 			extreme = b;
@@ -150,6 +158,6 @@ module fp_bit_ops #(
 			class_mask[sign_a ? 1 : 6] = 1'b1;
 	end
 
-	assign cmp_result = (subop == 3'd2) ? equal : (subop == 3'd1) ? less : less || equal;
+	assign cmp_result = (subop[1:0] == 2'd2) ? equal : subop[0] ? less : less || equal;
 	assign int_result = classify ? class_mask : {9'd0, cmp_result};
 endmodule

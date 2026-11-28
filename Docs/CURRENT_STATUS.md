@@ -58,14 +58,15 @@ for which a related facility exists but the profile guarantee is unproven.
 | B (Zba, Zbb, Zbs); Zcb | Experimental | The opt-in simulator passes [52/52 ACT4 cases](TEST_STATUS.md#experimental-bit-manipulation-and-zcb). This does not change the default RV64IMAC build and has not been tested on FPGA |
 | V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
 | Zfhmin | Experimental | Binary16 loads, stores, moves and conversions to and from binary32 and binary64 pass [14/14 ACT4 cases](TEST_STATUS.md#experimental-zfhmin). Native half-precision arithmetic is not included |
-| Zfa | Missing | Additional floating-point instructions |
-| Zimop, Zcmop, Zawrs | Missing | CPU decode and, for Zawrs, reservation/interrupt interaction tests |
-| Zihintpause, Zihintntl | Review | Audit the hint encodings and architectural behavior even when the hints do not change performance |
+| Zfa | Experimental | RV64 F/D immediate constants, rounding, NaN-propagating min/max, quiet comparisons and modular conversion pass [26/26 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |
+| Zimop, Zcmop | Experimental | 40 zero-writing MOPs and 8 compressed MOPs pass [48/48 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |
+| Zawrs | Missing | Reservation validity, privilege and interrupt timing must be verified |
+| Zihintpause, Zihintntl | Present as hints | Existing encodings preserve architectural behavior and pass the selected ACT4 cases. No locality-policy or power-saving effect is claimed |
 | Zihpm | Review | The HPM CSR ranges exist, with no active programmable HPM counters. Audit required user access and counter semantics against the profile |
 | Ziccif, Ziccrse, Ziccamoa, Zicclsm, Za64rs | Review | Validate instruction-fetch atomicity, LR/SC progress and reservation granularity, required atomics and misaligned memory behavior under the declared PMAs |
-| Zic64b | Missing | Both caches currently use 32-byte lines. Validate 64-byte cache blocks, boundaries and data consistency in a new configuration |
+| Zic64b | Experimental | The opt-in simulator uses naturally aligned 64-byte blocks in both caches. The default remains 32 bytes. [Cache block tests](TEST_STATUS.md#configurable-cache-block-size) cover the geometry and refill behavior |
 | Zicbom, Zicboz | Missing | Add architectural cache-management and zeroing operations, permissions and ordering; test under concurrent memory activity |
-| Zicbop | Review | Check the prefetch encodings, compatibility with existing decode and allowed no-op behavior |
+| Zicbop | Present as ignored hints | The three prefetch encodings pass ACT4 and do not initiate memory accesses in this implementation |
 | Zkt | Review | Establish data-independent latency for instructions covered by the extension. Functional test passes do not show that guarantee |
 | Supm, Ssnpm | Missing | Add pointer masking and check privilege selection and interaction with translation |
 | Svbare, Sv39, Sstvecd | Present | Existing mode-switch, page-table and trap-vector tests; retain Linux boot as a regression |

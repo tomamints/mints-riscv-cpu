@@ -5,10 +5,11 @@ module dcache #(
 	parameter int unsigned STORE_BUFFER_DEPTH = 4,
 	parameter bit WRITE_BACK = 1'b0,
 	// 0: data array as before (combinational reads, fast_load enabled).
-	// 1: data in 4 synchronous byte-enable RAM banks (ram_1r1w_be64, one per word
+	// 1: data in synchronous byte-enable RAM banks (ram_1r1w_be64, one per word
 	//    of a line); fast_load disabled (fast_load_valid=0, fast_load_data=0),
 	//    so loads take the normal request path. Requires WRITE_BACK=0.
-	parameter int unsigned DATA_RAM_STYLE = 0
+	parameter int unsigned DATA_RAM_STYLE = 0,
+	parameter int unsigned LINE_BYTES = eei::CACHE_BLOCK_BYTES
 ) (
 	input logic clk,
 	input logic rst,
@@ -31,8 +32,7 @@ module dcache #(
 );
 
 	localparam int unsigned INDEX_WIDTH = LINE_COUNT <= 1 ? 1 : $clog2(LINE_COUNT);
-	localparam int unsigned LINE_BYTES = 32;
-	localparam int unsigned LINE_OFFSET_WIDTH = 5;
+	localparam int unsigned LINE_OFFSET_WIDTH = $clog2(LINE_BYTES);
 	localparam int unsigned WORDS_PER_LINE = LINE_BYTES / 8;
 	localparam int unsigned WORD_OFFSET_WIDTH = $clog2(WORDS_PER_LINE);
 	localparam int unsigned FILL_COUNT_WIDTH = $clog2(WORDS_PER_LINE + 1);
@@ -702,6 +702,7 @@ module dcache #(
 	end
 
 	initial begin
+		if (!(LINE_BYTES inside {32, 64})) $fatal(1, "DCACHE LINE_BYTES must be 32 or 64");
 		if (LINE_COUNT < 2 || (LINE_COUNT & (LINE_COUNT - 1)) != 0) begin
 			$fatal(1, "DCACHE LINE_COUNT must be a power of two and at least 2");
 		end

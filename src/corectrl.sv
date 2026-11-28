@@ -45,6 +45,9 @@ package corectrl;
 		, FP_FLH, FP_FSH, FP_FMV_H_X, FP_FMV_X_H
 		, FP_FCVT_S_H, FP_FCVT_D_H, FP_FCVT_H_S, FP_FCVT_H_D
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+		, FP_FLI_S, FP_FLI_D, FP_FROUND_S, FP_FROUND_D, FP_FCVTMOD_W_D
+`endif
 	} FpOp;
 
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
@@ -71,7 +74,11 @@ package corectrl;
 	endfunction
 
 	function automatic logic fp_is_to_int(input FpOp op);
-		return op inside {FP_FCVT_TO_INT_S, FP_FCVT_TO_INT_D};
+		return (op inside {FP_FCVT_TO_INT_S, FP_FCVT_TO_INT_D})
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			|| op == FP_FCVTMOD_W_D
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_is_from_int(input FpOp op);
@@ -96,9 +103,23 @@ package corectrl;
 			;
 	endfunction
 
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+	function automatic logic fp_is_round(input FpOp op);
+		return op inside {FP_FROUND_S, FP_FROUND_D};
+	endfunction
+
+	function automatic logic fp_is_imm(input FpOp op);
+		return op inside {FP_FLI_S, FP_FLI_D};
+	endfunction
+`endif
+
 	function automatic logic fp_uses_rm(input FpOp op);
 		return (op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D}) ||
-			fp_is_multiply(op) || fp_is_fused(op) || fp_is_iterative(op) || fp_is_convert(op);
+			fp_is_multiply(op) || fp_is_fused(op) || fp_is_iterative(op) || fp_is_convert(op)
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			|| fp_is_round(op)
+`endif
+			;
 	endfunction
 
 	function automatic logic fp_is_single(input FpOp op);
@@ -108,6 +129,9 @@ package corectrl;
 			FP_FCVT_TO_INT_S, FP_FCVT_FROM_INT_S, FP_FCVT_S_D
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 			, FP_FCVT_S_H, FP_FCVT_H_S
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			, FP_FLI_S, FP_FROUND_S
 `endif
 			};
 	endfunction
@@ -130,7 +154,11 @@ package corectrl;
 
 	function automatic logic fp_uses_fpu(input FpOp op);
 		return fp_uses_rm(op) || fp_is_sign(op) || fp_is_minmax(op) ||
-			fp_is_cmp(op) || fp_is_class(op);
+			fp_is_cmp(op) || fp_is_class(op)
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			|| fp_is_imm(op)
+`endif
+			;
 	endfunction
 
 	function automatic logic [1:0] fp_fma_signs(input FpOp op);
@@ -165,6 +193,9 @@ package corectrl;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 			|| (fp_uses_rm(op) && !fp_is_to_int(op)) || fp_is_sign(op) || fp_is_minmax(op)
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+			|| fp_is_imm(op)
+`endif
 `endif
 			;
 	endfunction

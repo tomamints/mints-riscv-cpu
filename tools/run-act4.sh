@@ -30,6 +30,11 @@ fi
 case "$profile" in
     rv64imac) default_suites=all ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
+    rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
+    rv64zfa)
+        default_suites=Zfa
+        bash tools/setup-hardfloat.sh
+        ;;
     rv64zfhmin)
         default_suites=Zfhmin
         bash tools/setup-hardfloat.sh
@@ -38,7 +43,7 @@ case "$profile" in
         default_suites=F,D,Zcd
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, or rv64zfhmin" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, rv64zfhmin, rv64zfa, or rv64mop" >&2; exit 2 ;;
 esac
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")

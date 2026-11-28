@@ -2,7 +2,8 @@ import eei::*;
 
 module icache #(
 	parameter int unsigned LINE_COUNT = 128,
-	parameter int unsigned DATA_RAM_STYLE = 0
+	parameter int unsigned DATA_RAM_STYLE = 0,
+	parameter int unsigned LINE_BYTES = eei::CACHE_BLOCK_BYTES
 ) (
 	input logic clk,
 	input logic rst,
@@ -25,8 +26,7 @@ module icache #(
 );
 
 	localparam int unsigned INDEX_WIDTH = LINE_COUNT <= 1 ? 1 : $clog2(LINE_COUNT);
-	localparam int unsigned LINE_BYTES = 32;
-	localparam int unsigned LINE_OFFSET_WIDTH = 5;
+	localparam int unsigned LINE_OFFSET_WIDTH = $clog2(LINE_BYTES);
 	localparam int unsigned WORDS_PER_LINE = LINE_BYTES / 8;
 	localparam int unsigned WORD_OFFSET_WIDTH = $clog2(WORDS_PER_LINE);
 	localparam int unsigned FILL_COUNT_WIDTH = $clog2(WORDS_PER_LINE + 1);
@@ -175,6 +175,7 @@ module icache #(
 		(fill_line_addr + (Addr'(fill_next_word) << 3));
 
 	initial begin
+		if (!(LINE_BYTES inside {32, 64})) $fatal(1, "ICACHE LINE_BYTES must be 32 or 64");
 		if (LINE_COUNT < 2 || (LINE_COUNT & (LINE_COUNT - 1)) != 0 || DATA_RAM_STYLE > 1) begin
 			$fatal(1, "ICACHE LINE_COUNT must be a power of two and at least 2");
 		end

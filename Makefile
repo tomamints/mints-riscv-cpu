@@ -14,6 +14,7 @@ RISCV_GCC ?= $(RISCV_PREFIX)gcc
 RISCV_OBJCOPY ?= $(RISCV_PREFIX)objcopy
 RISCV_CFLAGS ?= -march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles
 DTC ?= dtc
+CACHE_BLOCK_BYTES ?= 32
 DCACHE_LINE_COUNT ?= 128
 DCACHE_STORE_BUFFER_DEPTH ?= 4
 DCACHE_WRITE_BACK ?= 0
@@ -29,6 +30,11 @@ VERILATOR_DEFINES = -DSVCPU_DCACHE_LINE_COUNT=$(DCACHE_LINE_COUNT) -DSVCPU_DCACH
 VERILATOR_DEFINES += -DSVCPU_ICACHE_LINE_COUNT=$(ICACHE_LINE_COUNT) -DSVCPU_ICACHE_DATA_RAM_STYLE=$(ICACHE_DATA_RAM_STYLE)
 VERILATOR_DEFINES += -DSVCPU_BP_PHT_ENTRIES=$(BP_PHT_ENTRIES) -DSVCPU_BP_BTB_ENTRIES=$(BP_BTB_ENTRIES) -DSVCPU_BP_RAS_ENTRIES=$(BP_RAS_ENTRIES)
 VERILATOR_DEFINES += -DSVCPU_BP_ENABLE=$(BP_ENABLE)
+ifeq ($(CACHE_BLOCK_BYTES),64)
+VERILATOR_DEFINES += -DSVCPU_CACHE_BLOCK_BYTES=64
+else ifneq ($(CACHE_BLOCK_BYTES),32)
+$(error CACHE_BLOCK_BYTES must be 32 or 64)
+endif
 # TLB entries per translation unit (performance only). The define is added only
 # for a non-default size so the default build record is unchanged.
 TLB_ENTRIES ?= 8
@@ -42,7 +48,20 @@ EXPERIMENTAL_FP_STATE ?= 0
 EXPERIMENTAL_FP_ARITH ?= 0
 EXPERIMENTAL_RV64GC ?= 0
 EXPERIMENTAL_BITMANIP ?= 0
+EXPERIMENTAL_MOP ?= 0
+ifeq ($(EXPERIMENTAL_MOP),1)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_MOP=1
+else ifneq ($(EXPERIMENTAL_MOP),0)
+$(error EXPERIMENTAL_MOP must be 0 or 1)
+endif
 EXPERIMENTAL_ZFHMIN ?= 0
+EXPERIMENTAL_ZFA ?= 0
+ifeq ($(EXPERIMENTAL_ZFA),1)
+override EXPERIMENTAL_RV64GC = 1
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_ZFA=1
+else ifneq ($(EXPERIMENTAL_ZFA),0)
+$(error EXPERIMENTAL_ZFA must be 0 or 1)
+endif
 ifeq ($(EXPERIMENTAL_ZFHMIN),1)
 override EXPERIMENTAL_RV64GC = 1
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_ZFHMIN=1
@@ -158,6 +177,9 @@ HARDFLOAT_V = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_primitives.v HardFloat_raw
 	build/external/HardFloat-1-verilator/divSqrtRecFN_small.v
 HARDFLOAT_HEADERS = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_consts.vi HardFloat_localFuncs.vi RISCV/HardFloat_specialize.vi)
 FP_ARITH_RTL = rtl/fpu/fp_arith.sv rtl/fpu/fp_divsqrt.sv rtl/fpu/fp_convert.sv
+ifeq ($(EXPERIMENTAL_ZFA),1)
+FP_ARITH_RTL += rtl/fpu/fp_zfa_round.sv
+endif
 FP_ARITH_LINT = rtl/fpu/hardfloat.verilator.vlt
 RTL_SRCS += $(HARDFLOAT_V) $(HARDFLOAT_HEADERS) $(FP_ARITH_RTL) $(FP_ARITH_LINT)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_ARITH=1 -I$(HARDFLOAT_SRC) \
@@ -382,6 +404,20 @@ test-rv64-zfhmin: $(SIM) bootrom-build
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf.bin > $(TEST_BUILD_DIR)/rv64-zfhmin/zfhmin.elf.bin.hex
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-zfhmin --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-zfhmin -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-scalar-extensions
+test-rv64-scalar-extensions: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rv64-scalar-extensions
+	set -e; for name in zfa mop hints; do \
+		elf=$(TEST_BUILD_DIR)/rv64-scalar-extensions/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imafdc_zicsr_zfa_zihintpause_zihintntl_zicbop -mabi=lp64d -nostdlib -mno-relax \
+			-DEXPECT_ZFA=$(EXPERIMENTAL_ZFA) -DEXPECT_MOP=$(EXPERIMENTAL_MOP) \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_scalar_extensions.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-scalar-extensions --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-scalar-extensions -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)

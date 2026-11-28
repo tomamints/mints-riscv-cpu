@@ -1,5 +1,11 @@
 package eei;
 
+`ifdef SVCPU_CACHE_BLOCK_BYTES
+	localparam int unsigned CACHE_BLOCK_BYTES = `SVCPU_CACHE_BLOCK_BYTES;
+`else
+	localparam int unsigned CACHE_BLOCK_BYTES = 32;
+`endif
+
 	//定数定義
 	localparam int unsigned XLEN = 64; //レジスタのながさ
 	localparam int unsigned ILEN = 32; //命令の最大幅（今回は32、圧縮は16?）

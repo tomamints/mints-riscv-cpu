@@ -1,11 +1,12 @@
 `timescale 1ns/1ps
-module tb_icache_sync #(parameter int STYLE = 1);
+module tb_icache_sync #(parameter int STYLE = 1, parameter int LINE_BYTES = 32);
     import eei::*;
+    localparam int WORDS_PER_LINE = LINE_BYTES / 8;
     logic clk=0; always #5 clk=~clk;
     logic rst=0, cancel=0, invalidate=0, qv=0, qr, rv, rr=0;
     logic [63:0] qa=0, rd, ma, md=0;
     logic mv,mready,mrv=0;
-    icache #(.LINE_COUNT(32),.DATA_RAM_STYLE(STYLE)) dut(
+    icache #(.LINE_COUNT(32),.DATA_RAM_STYLE(STYLE),.LINE_BYTES(LINE_BYTES)) dut(
         .clk(clk),.rst(rst),.cancel(cancel),.invalidate(invalidate),
         .req_valid(qv),.req_ready(qr),.req_addr(qa),
         .rsp_valid(rv),.rsp_ready(rr),.rsp_data(rd),
@@ -50,10 +51,14 @@ module tb_icache_sync #(parameter int STYLE = 1);
     endtask
     initial begin
         repeat(3) @(negedge clk);rst=1;
-        fetch(64'h80000118);drain();
+        fetch(64'h80000100 + 64'(LINE_BYTES-8));drain();
+        if(beats!=WORDS_PER_LINE) $fatal(1,"unexpected cold fill length %0d",beats);
         // Every word of the completed line, including synchronous hit reads.
-        for(int w=0;w<4;w++) fetch(64'h80000100+64'(w*8));
+        for(int w=0;w<WORDS_PER_LINE;w++) fetch(64'h80000100+64'(w*8));
         drain();
+        if(beats!=WORDS_PER_LINE) $fatal(1,"filled line did not hit");
+        fetch(64'h80000100 + 64'(LINE_BYTES));drain();
+        if(beats!=2*WORDS_PER_LINE) $fatal(1,"adjacent block must fill separately");
         // Cancel an accepted hit before the synchronous read is returned.
         request(64'h80000108);cancel=1;
         @(negedge clk);cancel=0;
@@ -63,14 +68,14 @@ module tb_icache_sync #(parameter int STYLE = 1);
         request(64'h80000108);invalidate=1;
         @(negedge clk);invalidate=0;
         repeat(3) begin @(negedge clk);if(rv)$fatal(1,"invalidated hit responded");end
-        begin int n; n=beats;fetch(64'h80000108);drain();if(beats!=n+4)$fatal(1,"invalidate did not force refill");end
+        begin int n; n=beats;fetch(64'h80000108);drain();if(beats!=n+WORDS_PER_LINE)$fatal(1,"invalidate did not force refill");end
         // Index conflicts, word offsets and critical-word-first fill order.
         for(int n=0;n<200;n++) begin
             fetch(64'h80000000+64'(((n*13)%257)*8));
             if(n%9==0)begin @(negedge clk);invalidate=1;@(negedge clk);invalidate=0;end
         end
         drain();
-        $display("ICACHE_SYNC_PASS style=%0d beats=%0d",STYLE,beats);$finish;
+        $display("ICACHE_SYNC_PASS style=%0d line_bytes=%0d beats=%0d",STYLE,LINE_BYTES,beats);$finish;
     end
     initial begin #2000000;$fatal(1,"watchdog");end
 endmodule

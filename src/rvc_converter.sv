@@ -136,9 +136,14 @@ module rvc_converter (
                             imm = {inst16[12], inst16[4:3], inst16[5],
                                    inst16[2], inst16[6], 4'b0};
                             inst32 = addi(5'd2, 5'd2, {{2{imm[9]}}, imm});
-                        end else begin  // C.LUI
+                        end else if (imm_i != 12'd0) begin  // C.LUI
                             inst32 = lui(rs1, {{8{imm_i[11]}}, imm_i});
-                        end
+`ifdef SVCPU_EXPERIMENTAL_MOP
+                        end else if (!rs1[4] && rs1[0]) begin  // C.MOP.1, 3, ..., 15
+                            inst32 = addi(5'd0, 5'd0, 12'd0);
+`endif
+                        end  // Other zero-immediate encodings here are reserved.
+
                     end
                     3'b100: begin
                         case (inst16[11:10])  // funct2 or funct6[1:0]

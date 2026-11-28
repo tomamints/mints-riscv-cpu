@@ -314,17 +314,23 @@ module core (
 
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
+	assign exs_rs1_addr =
+`ifdef SVCPU_EXPERIMENTAL_MOP
+		exs_ctrl.is_lui ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	assign exs_rs1_addr = (fp_moves_to_gpr(exs_ctrl.fp_op)
+		(fp_moves_to_gpr(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 		|| (fp_uses_fpu(exs_ctrl.fp_op) && !fp_is_from_int(exs_ctrl.fp_op))
 `endif
-		) ? 5'd0 : exs_inst_bits[19:15];
-`else
-	assign exs_rs1_addr = exs_inst_bits[19:15];
+		) ? 5'd0 :
 `endif
+		exs_inst_bits[19:15];
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr =
+`ifdef SVCPU_EXPERIMENTAL_MOP
+		exs_ctrl.is_lui ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_BITMANIP
 		(exs_ctrl.bit_op != BIT_NONE && exs_ctrl.itype == INST_I) ? 5'd0 :
 `endif
@@ -781,6 +787,28 @@ module core (
 	logic mems_fp_iter_selected, mems_fp_iter_done;
 	UInt64 mems_fp_iter_result;
 	UInt64 mems_fp_cvt_result;
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+	logic mems_zfa_immediate, mems_zfa_selected, mems_fp_single;
+	logic [31:0] mems_zfa_single_src, mems_zfa_single_result;
+	logic [63:0] mems_zfa_double_result, mems_zfa_result;
+	logic [4:0] mems_zfa_single_flags, mems_zfa_double_flags;
+	assign mems_fp_single = fp_is_single(mems_ctrl.fp_op);
+	assign mems_zfa_immediate = fp_is_imm(mems_ctrl.fp_op);
+	assign mems_zfa_selected = mems_zfa_immediate || fp_is_round(mems_ctrl.fp_op);
+	assign mems_zfa_single_src = (&mems_fp_raw[63:32]) ? mems_fp_raw[31:0] : 32'h7fc0_0000;
+	fp_zfa_round #(.EW(8), .FRAC(23)) zfa_single (
+		.a(mems_zfa_single_src), .rm(mems_fp_rm), .immediate_index(mems_inst_bits[19:15]),
+		.immediate(mems_zfa_immediate), .exact(mems_inst_bits[20]),
+		.result(mems_zfa_single_result), .flags(mems_zfa_single_flags)
+	);
+	fp_zfa_round #(.EW(11), .FRAC(52)) zfa_double (
+		.a(mems_fp_raw), .rm(mems_fp_rm), .immediate_index(mems_inst_bits[19:15]),
+		.immediate(mems_zfa_immediate), .exact(mems_inst_bits[20]),
+		.result(mems_zfa_double_result), .flags(mems_zfa_double_flags)
+	);
+	assign mems_zfa_result = mems_fp_single ?
+		{32'hffff_ffff, mems_zfa_single_result} : mems_zfa_double_result;
+`endif
 
 	// An interrupt can win before launch (mems_is_new). A started operation
 	// stays at the head of MEM until done. Exception/trap takes priority over
@@ -800,7 +828,11 @@ module core (
 
 	assign mems_fp_fflags_set =
 		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op))
-		? (mems_fp_iter_selected ? mems_fp_iter_flags :
+		? (
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+		   mems_zfa_selected ? (mems_fp_single ? mems_zfa_single_flags : mems_zfa_double_flags) :
+`endif
+		   mems_fp_iter_selected ? mems_fp_iter_flags :
 		   fp_is_convert(mems_ctrl.fp_op) ? mems_fp_cvt_flags : mems_fp_flags)
 		: '0;
 	fp_convert fpu_convert (
@@ -810,6 +842,9 @@ module core (
 		.int_unsigned(mems_inst_bits[20]), .int_long(mems_inst_bits[21]),
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 		.from_half(fp_cvt_from_half(mems_ctrl.fp_op)), .to_half(fp_cvt_to_half(mems_ctrl.fp_op)),
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+		.modular_word(mems_ctrl.fp_op == FP_FCVTMOD_W_D),
 `endif
 		.rm(mems_fp_rm), .result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
 	);
@@ -835,6 +870,9 @@ module core (
 `endif
 	assign mems_fp_write_src =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+`ifdef SVCPU_EXPERIMENTAL_ZFA
+		mems_zfa_selected ? mems_zfa_result :
+`endif
 		mems_fp_iter_selected ? mems_fp_iter_result :
 		fp_is_convert(mems_ctrl.fp_op) ? mems_fp_cvt_result :
 		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :

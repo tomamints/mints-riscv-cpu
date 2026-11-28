@@ -11,11 +11,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop"), default="rv64imac")
     args = parser.parse_args()
     source, output = args.source, args.output
-    fp_enabled = args.profile in ("rv64gc", "rv64zfhmin")
+    fp_enabled = args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = args.profile == "rv64zfhmin"
+    zfa_enabled = args.profile == "rv64zfa"
+    mop_enabled = args.profile == "rv64mop"
+    mop_suites = {"Zimop": "1.0.0", "Zcmop": "1.0.0", "Zihintntl": "1.0.0",
+                  "Zihintpause": "2.0.0", "Zicbop": "1.0.0"}
     b_enabled = args.profile == "rv64b"
     output.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
@@ -40,6 +44,20 @@ def main():
             .replace("implemented_extensions:\n", """implemented_extensions:
   - { name: Zfhmin, version: "= 1.0.0" }
 """))
+    if zfa_enabled:
+        config_path.write_text(config_path.read_text()
+            .replace("RV64GC with Zicond", "RV64GC with Zfa and Zicond")
+            .replace("implemented_extensions:\n", """implemented_extensions:
+  - { name: Zfa, version: "= 1.0.0" }
+"""))
+    if mop_enabled:
+        config_path = output / "mints-rv64.yaml"
+        extra = "".join('  - { name: %s, version: "= %s" }\n' % (name, version)
+                        for name, version in mop_suites.items())
+        config_path.write_text(config_path.read_text()
+            .replace("RV64IMAC with Zicond", "RV64IMAC with MOPs, hints and Zicond")
+            .replace("implemented_extensions:\n", "implemented_extensions:\n" + extra)
+            .replace("  MISA_CSR_IMPLEMENTED: true", "  MISA_CSR_IMPLEMENTED: true\n  CACHE_BLOCK_SIZE: 32"))
     if b_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -86,6 +104,12 @@ def main():
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = fp_enabled
     extensions["Zfhmin"]["supported"] = zfhmin_enabled
+    extensions["Zfa"]["supported"] = zfa_enabled
+    if mop_enabled:
+        # The CMO configuration for prefetch describes the actual 32-byte blocks.
+        config["memory"]["cache_block_size_exp"] = 5
+        for name in mop_suites:
+            extensions[name]["supported"] = True
     if b_enabled:
         for name in ("B", "Zba", "Zbb", "Zbs", "Zcb"):
             extensions[name]["supported"] = True

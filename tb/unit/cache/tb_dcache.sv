@@ -36,14 +36,16 @@ module tb_dcache #(
     parameter int unsigned STYLE = 0,
     parameter bit          WB    = 1'b0,
     parameter int unsigned LINES = 8,
-    parameter int unsigned SBD   = 4
+    parameter int unsigned SBD   = 4,
+    parameter int unsigned LINE_BYTES = 32
 );
     timeunit 1ns;
     timeprecision 1ps;
 
     localparam Addr RAM_BASE   = 64'h8000_0000;
     localparam Addr UNC_BASE   = 64'h3000_0800;   // DMA window: not RAM, uncached
-    localparam int unsigned CACHE_SPAN = LINES * 32;
+    localparam int unsigned WORDS_PER_LINE = LINE_BYTES / 8;
+    localparam int unsigned CACHE_SPAN = LINES * LINE_BYTES;
     localparam int unsigned WIN_WORDS  = (CACHE_SPAN * 4) / 8;   // 4x cache => conflicts
     localparam real PH_STIM = 0.001;   // ns after negedge
     localparam real PH_SAMP = 1.0;     // ns after negedge
@@ -80,6 +82,7 @@ module tb_dcache #(
         .LINE_COUNT(LINES),
         .STORE_BUFFER_DEPTH(SBD),
 `ifndef TB_BASELINE_DCACHE
+        .LINE_BYTES(LINE_BYTES),
         .DATA_RAM_STYLE(STYLE),
 `endif
         .WRITE_BACK(WB)
@@ -478,7 +481,7 @@ module tb_dcache #(
     endtask
 
     function automatic Addr cline(input int unsigned line, input int unsigned word);
-        return RAM_BASE + Addr'(line * 32 + word * 8);
+        return RAM_BASE + Addr'(line * LINE_BYTES + word * 8);
     endfunction
 
     // Load one word of a line, wait until the fill has completed, then prove the
@@ -488,7 +491,7 @@ module tb_dcache #(
         ld(cline(line, 0));
         wait_idle();
         r0 = mem_read_log.size();
-        for (int w = 0; w < 4; w++) ld(cline(line, w));
+        for (int w = 0; w < WORDS_PER_LINE; w++) ld(cline(line, w));
         if (mem_read_log.size() != r0) $fatal(1, "[PREFILL] line %0d not resident after its fill", line);
     endtask
 
@@ -502,22 +505,22 @@ module tb_dcache #(
     // Tests
     // ------------------------------------------------------------------
     task automatic t_cold_miss_critical_first();
-        for (int w = 0; w < 4; w++) begin
+        for (int w = 0; w < WORDS_PER_LINE; w++) begin
             int unsigned r0, r1;
             r0 = mem_read_log.size();
             ld(cline(100 + w, w));                       // returns at the critical-word response
             if (mem_read_log.size() < r0 + 1 || mem_read_log[r0] !== cline(100 + w, w))
                 $fatal(1, "[FILL] first beat is not the requested (critical) word %0d", w);
             wait_idle();                                 // the rest of the line completes
-            if (mem_read_log.size() != r0 + 4) $fatal(1, "[FILL] %0d beats for one line", mem_read_log.size() - r0);
-            for (int k = 0; k < 4; k++)
-                if (mem_read_log[r0 + k] !== cline(100 + w, (w + k) % 4))
-                    $fatal(1, "[FILL] beat %0d addr %h expected %h (wrap)", k, mem_read_log[r0 + k], cline(100 + w, (w + k) % 4));
+            if (mem_read_log.size() != r0 + WORDS_PER_LINE) $fatal(1, "[FILL] %0d beats for one line", mem_read_log.size() - r0);
+            for (int k = 0; k < WORDS_PER_LINE; k++)
+                if (mem_read_log[r0 + k] !== cline(100 + w, (w + k) % WORDS_PER_LINE))
+                    $fatal(1, "[FILL] beat %0d addr %h expected %h (wrap)", k, mem_read_log[r0 + k], cline(100 + w, (w + k) % WORDS_PER_LINE));
             r1 = mem_read_log.size();
-            for (int k = 0; k < 4; k++) ld(cline(100 + w, k));
+            for (int k = 0; k < WORDS_PER_LINE; k++) ld(cline(100 + w, k));
             if (mem_read_log.size() != r1) $fatal(1, "[HIT] a word of the filled line missed");
         end
-        $display("[T] cold miss: critical word first, then 4 beats with wrap; all words hit: PASS");
+        $display("[T] cold miss: critical word first, %0d total beats with wrap; all words hit: PASS", WORDS_PER_LINE);
     endtask
 
     task automatic t_masks();
