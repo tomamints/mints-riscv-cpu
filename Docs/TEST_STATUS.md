@@ -235,8 +235,36 @@ same 296 cases, with no changed outcomes.
 | Zcd | 4 / 4 |
 
 These results are specific to the selected bare-metal suites and simulator
-profile. They do not establish Linux FP context switching, FPGA operation,
-or RVA23 compliance.
+profile. They do not by themselves establish Linux FP context switching,
+FPGA operation, or RVA23 compliance.
+
+### Linux LP64D context switching
+
+```sh
+bash tools/test-linux-lp64d.sh
+```
+
+This builds an isolated RV64GC simulator, OpenSBI v1.3.1, Linux 6.12 with
+`CONFIG_FPU=y`, a simulator-only F/D device tree, and a static LP64D
+`/init` without a libc dependency. The init checks that Linux exposes F/D
+in `AT_HWCAP` and exercises the LP64D calling convention with an actual
+double-precision call across C and assembly.
+
+Two Linux processes run on the same simulated hart. A pair of pipes forces
+each process to let the other write a different FP context before reading
+its own context again. The assembly does not reload the test registers
+between the pipe handoff and the snapshot. Both processes check all 32
+registers and `fcsr` after each of 64 handoffs. The runner checks for
+both `LP64D-ABI-PASS` and `LP64D-CONTEXT-PASS` before accepting
+`LP64D-TEST-PASS`.
+The UART log, kernel config and ELF metadata are saved under
+`build/linux-lp64d/run.*`. The default RV64IMAC and DE0-CV artifacts are not modified.
+
+Passed on an Apple M1 Pro in Verilator 5.046 with Linux's
+`riscv_clocksource` and the simulator's periodic 250 Hz kernel tick. The run
+checked 4,096 register values and 128 `fcsr` snapshots after handoffs. A
+full simulated kernel boot can take more than ten minutes. This is a
+single-hart Linux and ABI test, not an FPGA or full F/D conformance claim.
 
 ## RV64 ACT4, Sail and Spike
 
