@@ -403,6 +403,62 @@ after_unsupported_arith:
     bne t0, t1, fail
     j pass
 
+#elif defined(TEST_fp_compressed)
+    li t2, 0x2000
+    csrs mstatus, t2
+    la s0, compressed_data
+    mv sp, s0
+    li t0, 0x7ff800123456789a
+    li t1, 0x8000000000000000
+    sd t0, 248(s0)
+    sd t1, 504(sp)
+
+    /* Place C.FLD at the last halfword of an 8-byte fetch block. */
+    .balign 8
+    .option push
+    .option rvc
+    c.nop
+    c.nop
+    c.nop
+    c.fld f8, 248(s0)
+    c.fsd f8, 216(s0)
+    c.fldsp f0, 504(sp)
+    c.fsdsp f0, 488(sp)
+    .option pop
+    ld t2, 216(s0)
+    bne t2, t0, fail
+    ld t2, 488(sp)
+    bne t2, t1, fail
+    fmv.x.d t2, f0
+    bne t2, t1, fail
+
+    li t2, 0x6000
+    csrc mstatus, t2
+    expect_illegal compressed_off_load, after_compressed_off_load
+compressed_off_load:
+    .option push
+    .option rvc
+    c.fldsp f0, 0(sp)
+    .option pop
+    j fail
+after_compressed_off_load:
+    expect_illegal compressed_off_store, after_compressed_off_store
+compressed_off_store:
+    .option push
+    .option rvc
+    c.fsd f8, 192(s0)
+    .option pop
+    j fail
+after_compressed_off_store:
+    check_status mstatus, 0, 0
+    ld t2, 192(s0)
+    bnez t2, fail
+    li t2, 0x2000
+    csrs mstatus, t2
+    fmv.x.d t2, f0
+    bne t2, t1, fail
+    j pass
+
 #elif defined(TEST_fp_disabled)
     li t0, 0x6000
     csrs mstatus, t0
@@ -422,16 +478,24 @@ disabled_fld:
     fld f1, 0(zero)
     j fail
 after_disabled_fld:
-    expect_illegal disabled_fsd, pass
+    expect_illegal disabled_fsd, after_disabled_fsd
 disabled_fsd:
     fsd f1, 0(zero)
+    j fail
+after_disabled_fsd:
+    expect_illegal disabled_compressed, pass
+disabled_compressed:
+    .2byte 0x2002             /* c.fldsp f0, 0(sp) */
     j fail
 
 #else
 #error Select an FP-state regression
 #endif
 
-.balign 4
+.option push
+.option rvc
+.balign 4                    /* Permit a 2-byte pad after compressed tests. */
+.option pop
 trap:
     beqz s10, fail
     csrr t3, mepc
@@ -445,7 +509,12 @@ trap:
     li t4, 2
     bne t3, t4, fail
     csrr t3, mtval
+    lhu t4, 0(s10)
+    andi t5, t4, 3
+    li t6, 3
+    bne t5, t6, 1f
     lwu t4, 0(s10)
+1:
     bne t3, t4, fail
 #endif
     li s10, 0
@@ -468,6 +537,10 @@ scratch: .dword 0, 0
 #if defined(TEST_fp_arith_control)
 .balign 8
 arith_inputs: .dword 0x3ff0000000000000, 0x4000000000000000, 0
+#endif
+#if defined(TEST_fp_compressed)
+.balign 8
+compressed_data: .zero 512
 #endif
 
 .section .tohost,"aw"

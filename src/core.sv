@@ -101,6 +101,9 @@ module core (
 	typedef struct packed {
 		Addr addr;
 		Inst bits;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		logic [15:0] rvc_bits;
+`endif
 		InstCtrl ctrl;
 		UIntX imm;
 		ExceptionInfo expt;
@@ -114,6 +117,9 @@ module core (
 	typedef struct packed {
 		Addr addr;
 		Inst bits;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		logic [15:0] rvc_bits;
+`endif
 		InstCtrl ctrl;
 		UIntX imm;
 		ExceptionInfo expt;
@@ -247,6 +253,9 @@ module core (
 		exq_wvalid     = i_membus.rvalid;
 		exq_wdata.addr = i_membus.raddr;
 		exq_wdata.bits = i_membus.rdata;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		exq_wdata.rvc_bits = i_membus.rvc_bits;
+`endif
 		exq_wdata.ctrl = ids_ctrl;
 		exq_wdata.imm  = ids_imm;
 		exq_wdata.predicted_taken = i_membus.predicted_taken;
@@ -259,7 +268,11 @@ module core (
 			//illegal instruction
 			exq_wdata.expt.valid = 1;
 			exq_wdata.expt.cause = ILLEGAL_INSTRUCTION;
-			exq_wdata.expt.value = {{(XLEN-ILEN){1'b0}},ids_inst_bits};
+			exq_wdata.expt.value =
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+				i_membus.is_rvc ? UIntX'(i_membus.rvc_bits) :
+`endif
+				UIntX'(ids_inst_bits);
 		end else if (!exq_wdata.expt.valid && ids_inst_bits == 32'h00000073) begin
 			//ECALL
 			exq_wdata.expt.valid = 1;
@@ -611,6 +624,9 @@ module core (
 		memq_wvalid = exq_rvalid && !exs_stall;
 		memq_wdata.addr = exq_rdata.addr;
 		memq_wdata.bits = exq_rdata.bits;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		memq_wdata.rvc_bits = exq_rdata.rvc_bits;
+`endif
 		memq_wdata.ctrl = exq_rdata.ctrl;
 		memq_wdata.imm = exq_rdata.imm;
 		memq_wdata.predicted_taken = exq_rdata.predicted_taken;
@@ -994,6 +1010,7 @@ module core (
 		.rs1_addr (memq_rdata.rs1_addr),
 		.rs1_data (memq_rdata.rs1_data),
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
+		.rvc_bits(memq_rdata.rvc_bits),
 		.fp_fpr_write_commit(mems_fp_write_commit),
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH

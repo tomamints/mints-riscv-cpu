@@ -107,6 +107,9 @@ module inst_fetcher #(
         Addr  addr;
         Inst  bits;
         logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+        logic [15:0] rvc_bits;
+`endif
         ExceptionInfo expt;
         logic predicted_taken;
         Addr predicted_next_pc;
@@ -445,6 +448,9 @@ module inst_fetcher #(
                             issue_fifo_wdata_raw.addr   = {raddr[$bits(Addr)-1:3], offset};
                             issue_fifo_wdata_raw.is_rvc = 1'b1;
                             issue_fifo_wdata_raw.bits   = rvcc_inst32;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+                            issue_fifo_wdata_raw.rvc_bits = rvcc_inst16;
+`endif
                             issue_fifo_wdata_raw.expt   = adjust_instruction_fetch_exception(
                                 fetch_fifo_rdata.expt,
                                 issue_fifo_wdata_raw.addr,
@@ -465,6 +471,9 @@ module inst_fetcher #(
 
                     if (rvcc_is_rvc) begin
                         issue_fifo_wdata_raw.bits = rvcc_inst32;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+                        issue_fifo_wdata_raw.rvc_bits = rvcc_inst16;
+`endif
                     end else begin
                         case (offset)
                             3'd0: issue_fifo_wdata_raw.bits = rdata[31:0];
@@ -518,6 +527,9 @@ module inst_fetcher #(
         core_if.raddr  = issue_fifo_core_data.addr;
         core_if.rdata  = issue_fifo_core_data.bits;
         core_if.is_rvc = issue_fifo_core_data.is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+        core_if.rvc_bits = issue_fifo_core_data.rvc_bits;
+`endif
         core_if.expt   = issue_fifo_core_data.expt;
         core_if.predicted_taken = issue_fifo_core_data.predicted_taken;
         core_if.predicted_next_pc = issue_fifo_core_data.predicted_next_pc;

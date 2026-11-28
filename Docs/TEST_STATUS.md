@@ -139,15 +139,17 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 The opt-in build implements `mstatus/sstatus.FS`, the `SD` summary, the
 `fcsr`/`frm`/`fflags` views of one register, and 32 64-bit FP registers.
-It supports the four scalar `FMV` bit moves and `FLW`, `FLD`, `FSW`, and
-`FSD`. It does not enable the F/D bits in `misa`. The default configuration
+It supports the four scalar `FMV` bit moves, `FLW`, `FLD`, `FSW`, and
+`FSD`, and the four Zcd compressed doubleword transfers. It does not
+enable the F/D bits in `misa`. The default configuration
 keeps FP state inaccessible and traps on the added encodings.
 
-Six RV64 directed cases passed on the opt-in build, including with the
-RAM latency shim (seed 47, 8–48 added response cycles). They check transfer
+Seven RV64 directed cases pass on the opt-in state build. They check transfer
 width, NaN boxing, status and flag aliases, M/S access, `FS=Off`, and
 PMP-denied loads/stores without changing the destination register or memory.
-The five cases that do not depend on the deliberately incomplete FP
+The Zcd case checks all four encodings, `f0` as a stack-load destination,
+and preservation of the original 16-bit encoding in `mtval` on an
+`FS=Off` trap. The six cases that do not depend on the deliberately incomplete FP
 configuration also passed as identical ELFs on Spike. The default FP-disabled
 guard passed separately, with no new failures in the ACT4 baseline.
 
@@ -173,12 +175,14 @@ The workload uses all five rounding modes both statically and via `frm`
 and exercises signed zeros, subnormals, infinities, overflow, NaNs, incorrect
 NaN boxing, and dependent instructions. Reading results back as 64-bit
 integers checks the full register bits, including the single-precision box.
-Seven directed tests also check trap behavior, sticky flags, and the
+Eight directed tests also check trap behavior, sticky flags, and the
 load–arithmetic–store path. For `(1 + 2^-23)(1 - 2^-23) - 1` in single
 precision, the directed test checks that separate multiply/add gives
 zero with an accrued inexact flag, while the fused instruction gives
 `-2^-46` exactly. It also checks the third FPR operand and the invalid
-flag for infinity times zero with a quiet NaN addend.
+flag for infinity times zero with a quiet NaN addend. The arithmetic
+comparison and all eight directed tests also pass with the RAM latency
+shim (seed 47, 8–48 added response cycles).
 
 The FP arithmetic build remains experimental. These checks do not establish
 full F/D conformance, Linux LP64D, or timing and operation on the FPGA.

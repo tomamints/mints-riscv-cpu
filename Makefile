@@ -340,9 +340,9 @@ test-rv64-directed: $(SIM) bootrom-build
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
 ifeq ($(EXPERIMENTAL_FP_ARITH),1)
-RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_arith_control fp_fused
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_compressed fp_arith_control fp_fused
 else
-RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_scope
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_compressed fp_scope
 endif
 else
 RV64_FP_STATE_CASES = fp_disabled

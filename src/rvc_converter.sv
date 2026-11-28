@@ -1,5 +1,8 @@
 import eei::*;
 import inst_gen_pkg::*;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+import corectrl::*;
+`endif
 
 module rvc_converter (
     input  logic [15:0] inst16,
@@ -38,6 +41,20 @@ module rvc_converter (
     assign imm_br    = { {5{inst16[12]}}, inst16[6:5], inst16[2],
                          inst16[11:10], inst16[4:3] };
 
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+    function automatic Inst fld(
+        input logic [4:0] rd, base, input logic [11:0] offset
+    );
+        return {offset, base, 3'b011, rd, OP_LOAD_FP};
+    endfunction
+
+    function automatic Inst fsd(
+        input logic [4:0] base, rs, input logic [11:0] offset
+    );
+        return {offset[11:5], rs, base, 3'b011, offset[4:0], OP_STORE_FP};
+    endfunction
+`endif
+
     always_comb begin
         logic [2:0] funct3;
 
@@ -56,6 +73,14 @@ module rvc_converter (
                             inst32 = addi(rs2d, 5'd2, {2'b0, nzuimm});
                         end
                     end
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+                    3'b001: begin  // C.FLD
+                        inst32 = fld(rs2d, rs1d, c0_mem_d);
+                    end
+                    3'b101: begin  // C.FSD
+                        inst32 = fsd(rs1d, rs2d, c0_mem_d);
+                    end
+`endif
                     3'b010: begin
                         inst32 = load(rs2d, rs1d, c0_mem_w, 3'b010);  // C.LW
                     end
@@ -170,6 +195,14 @@ module rvc_converter (
                             inst32 = slli(rs1, rs1, imm_shamt);  // C.SLLI
                         end
                     end
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+                    3'b001: begin  // C.FLDSP, f0 is a legal destination
+                        inst32 = fld(rs1, 5'd2, {3'b0, inst16[4:2], inst16[12], inst16[6:5], 3'b0});
+                    end
+                    3'b101: begin  // C.FSDSP
+                        inst32 = fsd(5'd2, rs2, {3'b0, inst16[9:7], inst16[12:10], 3'b0});
+                    end
+`endif
                     3'b010: begin  // C.LWSP
                         if (rs1 != 5'd0) begin
                             logic [7:0] offset;

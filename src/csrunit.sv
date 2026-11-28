@@ -18,6 +18,7 @@ module csrunit (
 	input  UIntX rs1_data,
 	input  logic can_intr,
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
+	input  logic [15:0] rvc_bits,
 	input  logic fp_fpr_write_commit,
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
@@ -413,7 +414,12 @@ module csrunit (
 		if (expt_info.valid)begin
 			expt_value = expt_info.value;
 		end else if (expt_cause == ILLEGAL_INSTRUCTION) begin
-			expt_value = { {(XLEN - $bits(Inst)){1'b0}}, inst_bits };
+			expt_value =
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+				// Report fetched bits, not the decompressed FLD/FSD.
+				ctrl.is_rvc ? UIntX'(rvc_bits) :
+`endif
+				UIntX'(inst_bits);
 		end else begin
 			expt_value = '0;
 		end

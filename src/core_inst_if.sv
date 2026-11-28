@@ -7,6 +7,9 @@ interface core_inst_if;
     Addr  raddr;
     Inst  rdata;
     logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+    logic [15:0] rvc_bits;
+`endif
     ExceptionInfo expt;
     logic predicted_taken;
     Addr predicted_next_pc;
@@ -31,6 +34,9 @@ interface core_inst_if;
         input   raddr,
         input   rdata,
         input   is_rvc,
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+        input   rvc_bits,
+`endif
         input   expt,
         input   predicted_taken,
         input   predicted_next_pc,
@@ -53,6 +59,9 @@ interface core_inst_if;
 
     modport slave(
         output   rvalid, raddr, rdata, is_rvc, expt, predicted_taken, predicted_next_pc, predicted_from_btb, predicted_from_ras,
+`ifdef SVCPU_EXPERIMENTAL_FP_STATE
+        output   rvc_bits,
+`endif
         input  rready, is_hazard, next_pc, bp_update_valid, bp_update_is_branch, bp_update_is_jalr, bp_update_is_call, bp_update_is_return, bp_update_pc, bp_update_taken, bp_update_target, bp_update_return_addr, fetch_invalidate
     );
 
