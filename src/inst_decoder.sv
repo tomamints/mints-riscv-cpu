@@ -62,8 +62,13 @@ module inst_decoder(
 				7'h0d: fp_op = FP_FDIV_D;
 				7'h10, 7'h11: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FSGNJ_D : FP_FSGNJ_S;
 				7'h14, 7'h15: if (f3 <= 3'd1) fp_op = f7[0] ? FP_FMINMAX_D : FP_FMINMAX_S;
+				7'h20: if (bits[24:20] == 5'd1) fp_op = FP_FCVT_S_D;
+				7'h21: if (bits[24:20] == 5'd0) fp_op = FP_FCVT_D_S;
 				7'h2c, 7'h2d: if (bits[24:20] == 5'd0) fp_op = f7[0] ? FP_FSQRT_D : FP_FSQRT_S;
 				7'h50, 7'h51: if (f3 <= 3'd2) fp_op = f7[0] ? FP_FCMP_D : FP_FCMP_S;
+				// rs2 holds a type selector (W, WU, L, or LU), not a register number.
+				7'h60, 7'h61: if (bits[24:22] == 3'd0) fp_op = f7[0] ? FP_FCVT_TO_INT_D : FP_FCVT_TO_INT_S;
+				7'h68, 7'h69: if (bits[24:22] == 3'd0) fp_op = f7[0] ? FP_FCVT_FROM_INT_D : FP_FCVT_FROM_INT_S;
 `endif
 				7'h78, 7'h79, 7'h70, 7'h71: begin
 					if (bits[24:20] == 5'd0 && f3 == 3'b000) begin

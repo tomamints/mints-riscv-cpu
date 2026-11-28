@@ -1,0 +1,64 @@
+// RV64 F/D conversions. Results use the same commit path as other FP ops.
+module fp_convert (
+	input  logic [63:0] fp_src, int_src,
+	input  logic to_int, from_int, single_precision, int_unsigned, int_long,
+	input  logic [2:0] rm,
+	output logic [63:0] result,
+	output logic [4:0] flags
+);
+	logic [31:0] s_input, s_result, int_word;
+	logic [63:0] int_input, int_result, int_dword, d_result;
+	logic [32:0] s_rec, s_from_int, narrowed;
+	logic [64:0] d_rec, d_from_int, widened, int_from_rec;
+	logic [2:0] int_word_flags, int_dword_flags, int_flags;
+	logic [4:0] s_from_flags, d_from_flags, narrow_flags, widen_flags;
+	logic int_invalid;
+
+	assign s_input = (&fp_src[63:32]) ? fp_src[31:0] : 32'h7fc0_0000;
+	assign int_input = int_long ? int_src :
+		{{32{!int_unsigned && int_src[31]}}, int_src[31:0]};
+
+	fNToRecFN #(8, 24) rec_s (.in(s_input), .out(s_rec));
+	fNToRecFN #(11, 53) rec_d (.in(fp_src), .out(d_rec));
+	recFNToRecFN #(8, 24, 11, 53) widen (
+		.control(1'b1), .in(s_rec), .roundingMode(rm),
+		.out(widened), .exceptionFlags(widen_flags)
+	);
+	recFNToRecFN #(11, 53, 8, 24) narrow (
+		.control(1'b1), .in(d_rec), .roundingMode(rm),
+		.out(narrowed), .exceptionFlags(narrow_flags)
+	);
+
+	iNToRecFN #(64, 8, 24) int_to_s (
+		.control(1'b1), .signedIn(!int_unsigned), .in(int_input),
+		.roundingMode(rm), .out(s_from_int), .exceptionFlags(s_from_flags)
+	);
+	iNToRecFN #(64, 11, 53) int_to_d (
+		.control(1'b1), .signedIn(!int_unsigned), .in(int_input),
+		.roundingMode(rm), .out(d_from_int), .exceptionFlags(d_from_flags)
+	);
+
+	// Widening a finite S input is exact. A NaN still results in NV on
+	// integer conversion, whether or not the widening quieted it.
+	assign int_from_rec = single_precision ? widened : d_rec;
+	recFNToIN #(11, 53, 32) fp_to_word (
+		.control(1'b1), .in(int_from_rec), .roundingMode(rm),
+		.signedOut(!int_unsigned), .out(int_word), .intExceptionFlags(int_word_flags)
+	);
+	recFNToIN #(11, 53, 64) fp_to_dword (
+		.control(1'b1), .in(int_from_rec), .roundingMode(rm),
+		.signedOut(!int_unsigned), .out(int_dword), .intExceptionFlags(int_dword_flags)
+	);
+	// RV64 sign-extends the W result even after an unsigned conversion.
+	assign int_result = int_long ? int_dword : {{32{int_word[31]}}, int_word};
+	assign int_flags = int_long ? int_dword_flags : int_word_flags;
+	assign int_invalid = |int_flags[2:1];
+
+	recFNToFN #(8, 24) ieee_s (.in(from_int ? s_from_int : narrowed), .out(s_result));
+	recFNToFN #(11, 53) ieee_d (.in(from_int ? d_from_int : widened), .out(d_result));
+	assign result = to_int ? int_result :
+		single_precision ? {32'hffff_ffff, s_result} : d_result;
+	assign flags = to_int ? {int_invalid, 3'b000, !int_invalid && int_flags[0]} :
+		from_int ? (single_precision ? s_from_flags : d_from_flags) :
+		(single_precision ? narrow_flags : widen_flags);
+endmodule

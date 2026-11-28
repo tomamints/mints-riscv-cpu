@@ -27,12 +27,15 @@ python3 tools/act4/fp_arith_workload.py generate "$seed" > "$out/ops.S"
 python3 tools/bin2hex.py 8 "$out/ops.bin" > "$out/ops.hex"
 "${prefix}nm" "$out/ops.elf" > "$out/symbols"
 
+# The parser only needs committed states. Buffer their writes over the
+# container pipe instead of sending each unbuffered log call to the mount.
 timeout 120 "$SPIKE_BIN" --isa=RV64IMAFDC_Zicsr_Zifencei --priv=MSU \
-    -m0x80000000:0x100000 -l --log-commits "$out/ops.elf" > "$out/spike.trace" 2>&1
+    -m0x80000000:0x100000 --log-commits "$out/ops.elf" 2>&1 | cat > "$out/spike.trace"
 
 end=$(awk '$3 == "trace_end" { print $1 }' "$out/symbols")
+cvt_start=$(awk '$3 == "trace_cvt_start" { print $1 }' "$out/symbols")
 tohost=$(awk '$3 == "tohost" { print $1 }' "$out/symbols")
 DBG_ADDR=0x$tohost timeout 120 "$sim" "$out/directed/bootrom.hex" "$out/ops.hex" \
     4000000 +TRACE_RETIRE "${@:2}" > "$out/mints.trace" 2>&1
 grep -q "test success!" "$out/mints.trace"
-python3 tools/act4/fp_arith_workload.py compare "$out/spike.trace" "$out/mints.trace" "$end"
+python3 tools/act4/fp_arith_workload.py compare "$out/spike.trace" "$out/mints.trace" "$cvt_start" "$end"

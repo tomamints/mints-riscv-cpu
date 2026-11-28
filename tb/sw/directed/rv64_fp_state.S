@@ -334,7 +334,7 @@ bad_dynamic_rm:
 after_bad_dynamic_rm:
     expect_illegal unsupported_arith, after_unsupported_arith
 unsupported_arith:
-    fcvt.s.d f3, f1, rne
+    .word 0x402081d3          /* Half-precision source is not implemented. */
     j fail
 after_unsupported_arith:
     check_status mstatus, 2, 0
@@ -401,6 +401,78 @@ after_unsupported_arith:
     csrr t0, fflags
     li t1, 16
     bne t0, t1, fail
+    j pass
+
+#elif defined(TEST_fp_convert)
+    li t0, 0x2000
+    csrs mstatus, t0
+    csrwi fflags, 0
+    li t0, 0x41e0000000000000 /* 2^31, valid as an unsigned word */
+    fmv.d.x f1, t0
+    fcvt.wu.d t2, f1, rne
+    li t1, 0xffffffff80000000 /* RV64 still sign-extends the result. */
+    bne t2, t1, fail
+    csrr t2, fflags
+    bnez t2, fail
+
+    li t0, 0xcafebabeffffffff /* W/WU must ignore the high 32 bits. */
+    fcvt.d.wu f1, t0
+    fmv.x.d t2, f1
+    li t1, 0x41efffffffe00000 /* 4294967295 */
+    bne t2, t1, fail
+    fcvt.d.w f1, t0
+    fmv.x.d t2, f1
+    li t1, 0xbff0000000000000 /* -1 */
+    bne t2, t1, fail
+    csrr t2, fflags
+    bnez t2, fail
+
+    li t0, 0x3ff0000010000000 /* 1 + 2^-24 */
+    fmv.d.x f1, t0
+    fcvt.s.d f2, f1, rmm
+    fmv.x.d t2, f2
+    li t1, 0xffffffff3f800001 /* NaN-boxed (1 + 2^-23) */
+    bne t2, t1, fail
+    csrr t2, fflags
+    li t1, 1
+    bne t2, t1, fail
+    csrwi fflags, 0
+    fcvt.d.s f1, f2
+    fmv.x.d t2, f1
+    li t1, 0x3ff0000020000000
+    bne t2, t1, fail
+    csrr t2, fflags
+    bnez t2, fail
+
+    li t0, 0xfff8000000000123 /* NaN clips to the maximum, regardless of sign. */
+    fmv.d.x f1, t0
+    fcvt.w.d t2, f1, rne
+    li t1, 0x7fffffff
+    bne t2, t1, fail
+    fcvt.lu.d t2, f1, rne
+    li t1, -1
+    bne t2, t1, fail
+    csrr t2, fflags
+    li t1, 16
+    bne t2, t1, fail
+
+    /* Forward dependencies across both register files. */
+    li t1, 42
+    li t0, 42
+    fcvt.s.w f2, t0, rne
+    fcvt.w.s s0, f2, rne
+    bne s0, t1, fail
+
+    csrwi frm, 6
+    expect_illegal bad_convert, after_bad_convert
+bad_convert:
+    fcvt.w.d s0, f1, dyn
+    j fail
+after_bad_convert:
+    bne s0, t1, fail
+    csrr t2, fflags
+    li t1, 16
+    bne t2, t1, fail
     j pass
 
 #elif defined(TEST_fp_divsqrt)

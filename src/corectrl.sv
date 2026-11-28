@@ -27,6 +27,8 @@ package corectrl;
 		, FP_FSGNJ_S, FP_FSGNJ_D, FP_FMINMAX_S, FP_FMINMAX_D
 		, FP_FCMP_S, FP_FCMP_D, FP_FCLASS_S, FP_FCLASS_D
 		, FP_FDIV_S, FP_FDIV_D, FP_FSQRT_S, FP_FSQRT_D
+		, FP_FCVT_TO_INT_S, FP_FCVT_TO_INT_D, FP_FCVT_FROM_INT_S, FP_FCVT_FROM_INT_D
+		, FP_FCVT_S_D, FP_FCVT_D_S
 `endif
 	} FpOp;
 
@@ -53,15 +55,28 @@ package corectrl;
 		return (op inside {FP_FDIV_S, FP_FDIV_D}) || fp_is_sqrt(op);
 	endfunction
 
+	function automatic logic fp_is_to_int(input FpOp op);
+		return op inside {FP_FCVT_TO_INT_S, FP_FCVT_TO_INT_D};
+	endfunction
+
+	function automatic logic fp_is_from_int(input FpOp op);
+		return op inside {FP_FCVT_FROM_INT_S, FP_FCVT_FROM_INT_D};
+	endfunction
+
+	function automatic logic fp_is_convert(input FpOp op);
+		return fp_is_to_int(op) || fp_is_from_int(op) || (op inside {FP_FCVT_S_D, FP_FCVT_D_S});
+	endfunction
+
 	function automatic logic fp_uses_rm(input FpOp op);
 		return (op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D}) ||
-			fp_is_multiply(op) || fp_is_fused(op) || fp_is_iterative(op);
+			fp_is_multiply(op) || fp_is_fused(op) || fp_is_iterative(op) || fp_is_convert(op);
 	endfunction
 
 	function automatic logic fp_is_single(input FpOp op);
 		return op inside {FP_FADD_S, FP_FSUB_S, FP_FMUL_S, FP_FMADD_S,
 			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S, FP_FSGNJ_S,
-			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S, FP_FDIV_S, FP_FSQRT_S};
+			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S, FP_FDIV_S, FP_FSQRT_S,
+			FP_FCVT_TO_INT_S, FP_FCVT_FROM_INT_S, FP_FCVT_S_D};
 	endfunction
 
 	function automatic logic fp_is_sign(input FpOp op);
@@ -105,7 +120,7 @@ package corectrl;
 	function automatic logic fp_writes_fpr(input FpOp op);
 		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-			|| fp_uses_rm(op) || fp_is_sign(op) || fp_is_minmax(op)
+			|| (fp_uses_rm(op) && !fp_is_to_int(op)) || fp_is_sign(op) || fp_is_minmax(op)
 `endif
 			;
 	endfunction
@@ -117,7 +132,7 @@ package corectrl;
 	function automatic logic fp_writes_gpr(input FpOp op);
 		return fp_moves_to_gpr(op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-			|| fp_is_cmp(op) || fp_is_class(op)
+			|| fp_is_cmp(op) || fp_is_class(op) || fp_is_to_int(op)
 `endif
 			;
 	endfunction

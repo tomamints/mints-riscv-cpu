@@ -317,7 +317,7 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	assign exs_rs1_addr = (fp_moves_to_gpr(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		|| fp_uses_fpu(exs_ctrl.fp_op)
+		|| (fp_uses_fpu(exs_ctrl.fp_op) && !fp_is_from_int(exs_ctrl.fp_op))
 `endif
 		) ? 5'd0 : exs_inst_bits[19:15];
 `else
@@ -760,6 +760,7 @@ module core (
 		? mems_inst_bits[24:20] : mems_inst_bits[19:15]];
 	assign mems_fp_xdata =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		fp_is_to_int(mems_ctrl.fp_op) ? mems_fp_cvt_result :
 		(fp_is_cmp(mems_ctrl.fp_op) || fp_is_class(mems_ctrl.fp_op)) ? UIntX'(mems_fp_int_result) :
 `endif
 		(mems_ctrl.fp_op == FP_FMV_X_W)
@@ -770,9 +771,10 @@ module core (
 	UInt64 mems_fp_arith;
 	logic [9:0] mems_fp_int_result;
 	logic [2:0] mems_fp_rm;
-	logic [4:0] mems_fp_flags, mems_fp_fflags_set, mems_fp_iter_flags;
+	logic [4:0] mems_fp_flags, mems_fp_fflags_set, mems_fp_iter_flags, mems_fp_cvt_flags;
 	logic mems_fp_iter_selected, mems_fp_iter_done;
 	UInt64 mems_fp_iter_result;
+	UInt64 mems_fp_cvt_result;
 
 	// An interrupt can win before launch (mems_is_new). A started operation
 	// stays at the head of MEM until done. Exception/trap takes priority over
@@ -792,7 +794,16 @@ module core (
 
 	assign mems_fp_fflags_set =
 		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op))
-		? (mems_fp_iter_selected ? mems_fp_iter_flags : mems_fp_flags) : '0;
+		? (mems_fp_iter_selected ? mems_fp_iter_flags :
+		   fp_is_convert(mems_ctrl.fp_op) ? mems_fp_cvt_flags : mems_fp_flags)
+		: '0;
+	fp_convert fpu_convert (
+		.fp_src(mems_fp_raw), .int_src(memq_rdata.rs1_data),
+		.to_int(fp_is_to_int(mems_ctrl.fp_op)), .from_int(fp_is_from_int(mems_ctrl.fp_op)),
+		.single_precision(fp_is_single(mems_ctrl.fp_op)),
+		.int_unsigned(mems_inst_bits[20]), .int_long(mems_inst_bits[21]),
+		.rm(mems_fp_rm), .result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
+	);
 	fp_arith fpu (
 		.a(mems_fp_raw),
 		.b(fp_regfile[mems_inst_bits[24:20]]),
@@ -816,6 +827,7 @@ module core (
 	assign mems_fp_write_src =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 		mems_fp_iter_selected ? mems_fp_iter_result :
+		fp_is_convert(mems_ctrl.fp_op) ? mems_fp_cvt_result :
 		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;

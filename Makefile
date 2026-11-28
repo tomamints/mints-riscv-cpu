@@ -133,9 +133,10 @@ ifeq ($(EXPERIMENTAL_FP_ARITH),1)
 HARDFLOAT_SRC = build/external/HardFloat-1/source
 HARDFLOAT_V = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_primitives.v HardFloat_rawFN.v \
 	isSigNaNRecFN.v fNToRecFN.v recFNToFN.v addRecFN.v mulRecFN.v mulAddRecFN.v \
-	compareRecFN.v) build/external/HardFloat-1-verilator/divSqrtRecFN_small.v
+	compareRecFN.v recFNToRecFN.v iNToRecFN.v recFNToIN.v RISCV/HardFloat_specialize.v) \
+	build/external/HardFloat-1-verilator/divSqrtRecFN_small.v
 HARDFLOAT_HEADERS = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_consts.vi HardFloat_localFuncs.vi RISCV/HardFloat_specialize.vi)
-FP_ARITH_RTL = rtl/fpu/fp_arith.sv rtl/fpu/fp_divsqrt.sv
+FP_ARITH_RTL = rtl/fpu/fp_arith.sv rtl/fpu/fp_divsqrt.sv rtl/fpu/fp_convert.sv
 FP_ARITH_LINT = rtl/fpu/hardfloat.verilator.vlt
 RTL_SRCS += $(HARDFLOAT_V) $(HARDFLOAT_HEADERS) $(FP_ARITH_RTL) $(FP_ARITH_LINT)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_FP_ARITH=1 -I$(HARDFLOAT_SRC) \
@@ -342,7 +343,8 @@ test-rv64-directed: $(SIM) bootrom-build
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)
 ifeq ($(EXPERIMENTAL_FP_ARITH),1)
-RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_compressed fp_arith_control fp_fused fp_nonround fp_divsqrt
+RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_compressed \
+	fp_arith_control fp_fused fp_nonround fp_divsqrt fp_convert
 else
 RV64_FP_STATE_CASES = fp_csrs fp_moves fp_memory fp_load_fault fp_supervisor fp_compressed fp_scope
 endif
