@@ -56,6 +56,8 @@ module inst_decoder(
 				7'h01: fp_op = FP_FADD_D;
 				7'h04: fp_op = FP_FSUB_S;
 				7'h05: fp_op = FP_FSUB_D;
+				7'h08: fp_op = FP_FMUL_S;
+				7'h09: fp_op = FP_FMUL_D;
 `endif
 				7'h78, 7'h79, 7'h70, 7'h71: begin
 					if (bits[24:20] == 5'd0 && f3 == 3'b000) begin
@@ -69,6 +71,18 @@ module inst_decoder(
 				end
 				default: ;
 			endcase
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		end else if (bits[26:25] inside {2'b00, 2'b01} &&
+				op inside {OP_FMADD, OP_FMSUB, OP_FNMSUB, OP_FNMADD}) begin
+			// R4 format uses bits 31:27 for rs3, not funct7.
+			unique case (op)
+				OP_FMADD:  fp_op = bits[25] ? FP_FMADD_D : FP_FMADD_S;
+				OP_FMSUB:  fp_op = bits[25] ? FP_FMSUB_D : FP_FMSUB_S;
+				OP_FNMSUB: fp_op = bits[25] ? FP_FNMSUB_D : FP_FNMSUB_S;
+				OP_FNMADD: fp_op = bits[25] ? FP_FNMADD_D : FP_FNMADD_S;
+				default: ;
+			endcase
+`endif
 		end else if (op == OP_LOAD_FP) begin
 			if (f3 == 3'b010) fp_op = FP_FLW;
 			if (f3 == 3'b011) fp_op = FP_FLD;
@@ -137,6 +151,9 @@ module inst_decoder(
 			end
 
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
+`ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+			OP_FMADD, OP_FMSUB, OP_FNMSUB, OP_FNMADD,
+`endif
 			OP_FP, OP_LOAD_FP, OP_STORE_FP: valid_pre = fp_op != FP_NONE;
 `endif
 			OP_SYSTEM: begin

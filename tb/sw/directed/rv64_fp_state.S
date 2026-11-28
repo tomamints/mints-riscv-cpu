@@ -334,7 +334,7 @@ bad_dynamic_rm:
 after_bad_dynamic_rm:
     expect_illegal unsupported_arith, after_unsupported_arith
 unsupported_arith:
-    fmul.s f3, f1, f2, rne
+    fdiv.s f3, f1, f2, rne
     j fail
 after_unsupported_arith:
     check_status mstatus, 2, 0
@@ -353,6 +353,54 @@ after_unsupported_arith:
     ld t1, 16(t0)
     li t2, 0x4008000000000000  /* 1.0 + 2.0 = 3.0 */
     bne t1, t2, fail
+    j pass
+
+#elif defined(TEST_fp_fused)
+    li t0, 0x2000
+    csrs mstatus, t0
+    li t0, 0x3f800001
+    fmv.w.x f1, t0            /* 1 + 2^-23 */
+    li t0, 0x3f7ffffe
+    fmv.w.x f2, t0            /* 1 - 2^-23 */
+    li t0, 0xbf800000
+    fmv.w.x f3, t0            /* -1 */
+
+    csrwi fflags, 0
+    fmul.s f4, f1, f2, rne
+    fadd.s f4, f4, f3, rne    /* rounded product is 1 */
+    fmv.x.d t0, f4
+    li t1, 0xffffffff00000000
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 1                  /* the multiply was inexact */
+    bne t0, t1, fail
+
+    csrwi fflags, 0
+    fmadd.s f4, f1, f2, f3, rne
+    fmv.x.d t0, f4
+    li t1, 0xffffffffa8800000  /* exact result is -2^-46 */
+    bne t0, t1, fail
+    csrr t0, fflags
+    bnez t0, fail
+
+    /* The third source must see the previous instruction's FP write. */
+    fmv.w.x f1, zero
+    fmadd.s f4, f1, f2, f4, rne
+    fmv.x.d t0, f4
+    bne t0, t1, fail
+
+    /* infinity * zero is invalid even with a quiet NaN addend. */
+    li t0, 0x7f800000
+    fmv.w.x f2, t0
+    li t0, 0x7fc00042
+    fmv.w.x f3, t0
+    fmadd.s f4, f1, f2, f3, rne
+    fmv.x.d t0, f4
+    li t1, 0xffffffff7fc00000
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 16
+    bne t0, t1, fail
     j pass
 
 #elif defined(TEST_fp_disabled)

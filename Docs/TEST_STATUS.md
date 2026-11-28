@@ -151,8 +151,9 @@ The five cases that do not depend on the deliberately incomplete FP
 configuration also passed as identical ELFs on Spike. The default FP-disabled
 guard passed separately, with no new failures in the ACT4 baseline.
 
-A second opt-in, `EXPERIMENTAL_FP_ARITH=1`, also enables `FADD.S`,
-`FSUB.S`, `FADD.D`, and `FSUB.D`. It uses the RISC-V specialization of
+A second opt-in, `EXPERIMENTAL_FP_ARITH=1`, enables `FADD`, `FSUB`, `FMUL`,
+`FMADD`, `FMSUB`, `FNMSUB`, and `FNMADD` in both precisions. It uses the
+RISC-V specialization of
 [Berkeley HardFloat Release 1](https://www.jhauser.us/arithmetic/HardFloat.html).
 The setup script verifies the upstream archive by SHA-256 and retains its
 license under `build/external/HardFloat-1`. No HardFloat sources are vendored.
@@ -162,19 +163,22 @@ Without this option, the simulator does not compile HardFloat.
 bash tools/setup-hardfloat.sh
 # Place a Linux Spike binary compatible with the container at this path.
 docker run --rm --init -v "$PWD:/repo" -w /repo -e SPIKE_BIN=build/reference/spike \
-  mints-linux-verilator:5.046 bash tools/test-rv64-fp-addsub.sh
+  mints-linux-verilator:5.046 bash tools/test-rv64-fp-arith.sh
 ```
 
 The test compares the same ELF in Verilator and Spike
 [`982f078`](https://github.com/riscv-software-src/riscv-isa-sim/commit/982f078e65ab52d5d9a91248c2178f5399df7783).
-Seed 20261128 matched 2,801 result/flag pairs over 14,120 retired events.
+Seed 20261128 matched 10,851 result/flag pairs over 47,368 retired events.
 The workload uses all five rounding modes both statically and via `frm`
 and exercises signed zeros, subnormals, infinities, overflow, NaNs, incorrect
 NaN boxing, and dependent instructions. Reading results back as 64-bit
 integers checks the full register bits, including the single-precision box.
-Six directed tests also check trap behavior, sticky flags, and the
-load–arithmetic–store path. Both checks pass with RAM latency injection
-(seed 47, 8–48 added response cycles).
+Seven directed tests also check trap behavior, sticky flags, and the
+load–arithmetic–store path. For `(1 + 2^-23)(1 - 2^-23) - 1` in single
+precision, the directed test checks that separate multiply/add gives
+zero with an accrued inexact flag, while the fused instruction gives
+`-2^-46` exactly. It also checks the third FPR operand and the invalid
+flag for infinity times zero with a quiet NaN addend.
 
 The FP arithmetic build remains experimental. These checks do not establish
 full F/D conformance, Linux LP64D, or timing and operation on the FPGA.

@@ -1,4 +1,4 @@
-"""Compare scalar FP add/sub by reading the full result and flags into GPRs."""
+"""Compare scalar FP arithmetic by reading the full result and flags into GPRs."""
 
 import argparse
 from itertools import zip_longest
@@ -8,7 +8,7 @@ import random
 from mixed_workload import rtl_events, spike_events
 
 
-def pairs(rng, width):
+def operands(rng, width):
     exp_width, frac_width = {32: (8, 23), 64: (11, 52)}[width]
     sign = 1 << (width - 1)
     exp_mask = (1 << exp_width) - 1
@@ -29,18 +29,28 @@ def pairs(rng, width):
         (one, 1), (1, one),
     ]
     for lhs, rhs in corners:
-        yield (lhs, rhs, True)
+        yield lhs, rhs, one, 0b111
+    # A product rounded on its own differs from the exact product here.
+    yield one | 1, one - 2, sign | one, 0b111
+    # Special cases where examining all three operands matters.
+    yield 0, inf, qnan | 3, 0b111
+    yield inf, one, sign | inf, 0b111
+    yield one, one, inf | 1, 0b111
+    yield sign, one, sign, 0b111
+    yield sign, one, 0, 0b111
+    yield largest, one | 1, sign | largest, 0b111
     if width == 32:
         # Deliberately place a finite value or sNaN in an invalid box.
         # Both must act as quiet NaNs rather than those low bits.
-        yield (one, inf | 1, False)
-        yield (inf | 1, one, False)
+        yield one, inf | 1, one, 0b101
+        yield inf | 1, one, one, 0b110
+        yield one, one, inf | 1, 0b011
     for _ in range(24):
         lhs, rhs = rng.getrandbits(width), rng.getrandbits(width)
-        yield (lhs, rhs, True)
+        yield lhs, rhs, rng.getrandbits(width), 0b111
         # Independent exponents often give highly unequal magnitudes. Also
         # exercise nearby exponents to stress alignment and cancellation.
-        yield (lhs, (rhs & (sign | frac_mask)) | (lhs & inf), True)
+        yield lhs, (rhs & (sign | frac_mask)) | (lhs & inf), lhs ^ sign, 0b111
 
 
 def generate(seed):
@@ -57,17 +67,18 @@ _start:
     csrs mstatus, t0""")
     for width, suffix in ((32, "s"), (64, "d")):
         box = 0xffffffff00000000 if width == 32 else 0
-        for lhs, rhs, boxed in pairs(rng, width):
-            print(f"    li t0, {lhs | (box if boxed else 0):#x}")
-            print(f"    li t1, {rhs | (box if boxed else 0):#x}")
-            print("    fmv.d.x f1, t0\n    fmv.d.x f2, t1")
+        for lhs, rhs, addend, mask in operands(rng, width):
+            for bit, (value, reg) in enumerate(((lhs, "f1"), (rhs, "f2"), (addend, "f17"))):
+                print(f"    li t0, {value | (box if mask & (1 << bit) else 0):#x}")
+                print(f"    fmv.d.x {reg}, t0")
             for code, rm in enumerate(("rne", "rtz", "rdn", "rup", "rmm")):
                 for mode, frm in ((rm, (code + 1) % 5), ("dyn", code)):
                     # Static rm must take precedence over a different frm.
                     print(f"    csrwi frm, {frm}")
-                    for op in ("fadd", "fsub"):
+                    for op in ("fadd", "fsub", "fmul", "fmadd", "fmsub", "fnmsub", "fnmadd"):
                         print("    csrwi fflags, 0")
-                        print(f"    {op}.{suffix} f3, f1, f2, {mode}")
+                        third = "f17, " if op in ("fmadd", "fmsub", "fnmsub", "fnmadd") else ""
+                        print(f"    {op}.{suffix} f3, f1, f2, {third}{mode}")
                         print("    fmv.x.d a0, f3\n    csrr a1, fflags")
     # A result must be visible to the next arithmetic instruction without a
     # stall inserted by the test. f0 is an ordinary writable FPR.
@@ -109,7 +120,7 @@ def compare(spike, mints, end):
             flags += write is not None and write[0] == 11
     if not results or results != flags:
         raise SystemExit(f"Incomplete FP observations ({results} results, {flags} flag reads)")
-    print(f"FP add/sub differential PASS: {results} result/flag pairs, {retires} retires")
+    print(f"FP arithmetic differential PASS: {results} result/flag pairs, {retires} retires")
 
 
 if __name__ == "__main__":

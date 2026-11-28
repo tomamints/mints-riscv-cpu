@@ -174,7 +174,7 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 	assign fp_rm = (ctrl.funct3 == 3'b111) ? fcsr[7:5] : ctrl.funct3;
 	// Reserved static/dynamic encodings trap without modifying FP state.
-	wire expt_fp_rm = fp_is_addsub(ctrl.fp_op) && (fp_rm > 3'd4);
+	wire expt_fp_rm = fp_uses_rm(ctrl.fp_op) && (fp_rm > 3'd4);
 `endif
 `else
 	wire expt_fp_off = 1'b0;
@@ -824,7 +824,7 @@ module csrunit (
 						mstatus[14:13] <= 2'b11;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-					if (fp_fpr_write_commit && fp_is_addsub(ctrl.fp_op))
+					if (fp_fpr_write_commit && fp_uses_rm(ctrl.fp_op))
 						fcsr[4:0] <= fcsr[4:0] | fp_flags;
 `endif
 					if (csr_write_en) begin

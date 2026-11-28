@@ -16,17 +16,48 @@ package corectrl;
 	localparam logic [6:0] OP_FP       = 7'h53;
 	localparam logic [6:0] OP_LOAD_FP  = 7'h07;
 	localparam logic [6:0] OP_STORE_FP = 7'h27;
-	typedef enum logic [3:0] {
+	typedef enum logic [4:0] {
 		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D,
 		FP_FLW, FP_FLD, FP_FSW, FP_FSD
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 		, FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D
+		, FP_FMUL_S, FP_FMUL_D
+		, FP_FMADD_S, FP_FMADD_D, FP_FMSUB_S, FP_FMSUB_D
+		, FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D
 `endif
 	} FpOp;
 
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-	function automatic logic fp_is_addsub(input FpOp op);
-		return op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D};
+	localparam logic [6:0] OP_FMADD = 7'h43;
+	localparam logic [6:0] OP_FMSUB = 7'h47;
+	localparam logic [6:0] OP_FNMSUB = 7'h4b;
+	localparam logic [6:0] OP_FNMADD = 7'h4f;
+
+	function automatic logic fp_is_multiply(input FpOp op);
+		return op inside {FP_FMUL_S, FP_FMUL_D};
+	endfunction
+
+	function automatic logic fp_is_fused(input FpOp op);
+		return op inside {FP_FMADD_S, FP_FMADD_D, FP_FMSUB_S, FP_FMSUB_D,
+			FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D};
+	endfunction
+
+	function automatic logic fp_uses_rm(input FpOp op);
+		return (op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D}) ||
+			fp_is_multiply(op) || fp_is_fused(op);
+	endfunction
+
+	function automatic logic fp_is_single(input FpOp op);
+		return op inside {FP_FADD_S, FP_FSUB_S, FP_FMUL_S, FP_FMADD_S,
+			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S};
+	endfunction
+
+	function automatic logic [1:0] fp_fma_signs(input FpOp op);
+		// HardFloat op[1] negates the product, op[0] negates the addend.
+		return {
+			(op inside {FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D}),
+			(op inside {FP_FMSUB_S, FP_FMSUB_D, FP_FNMADD_S, FP_FNMADD_D})
+		};
 	endfunction
 `endif
 
@@ -41,7 +72,7 @@ package corectrl;
 	function automatic logic fp_writes_fpr(input FpOp op);
 		return op == FP_FMV_W_X || op == FP_FMV_D_X || fp_is_load(op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-			|| fp_is_addsub(op)
+			|| fp_uses_rm(op)
 `endif
 			;
 	endfunction

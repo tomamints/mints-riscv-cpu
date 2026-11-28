@@ -304,7 +304,7 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	assign exs_rs1_addr = (fp_moves_to_gpr(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		|| fp_is_addsub(exs_ctrl.fp_op)
+		|| fp_uses_rm(exs_ctrl.fp_op)
 `endif
 		) ? 5'd0 : exs_inst_bits[19:15];
 `else
@@ -314,7 +314,7 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		|| fp_is_addsub(exs_ctrl.fp_op)
+		|| fp_uses_rm(exs_ctrl.fp_op)
 `endif
 		)
 		? 5'd0 : exs_inst_bits[24:20];
@@ -741,24 +741,28 @@ module core (
 	assign mems_fp_xdata = (mems_ctrl.fp_op == FP_FMV_X_W)
 		? {{32{mems_fp_raw[31]}}, mems_fp_raw[31:0]} : mems_fp_raw;
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-	// Read both FPRs at the same in-order boundary that writes them. Older FP
+	// Read operands at the same in-order boundary that writes them. Older FP
 	// results are already visible here even for back-to-back dependent ops.
-	UInt64 mems_fp_sum;
+	UInt64 mems_fp_arith;
 	logic [2:0] mems_fp_rm;
 	logic [4:0] mems_fp_flags;
-	fp_addsub fpu_addsub (
+	fp_arith fpu (
 		.a(mems_fp_raw),
 		.b(fp_regfile[mems_inst_bits[24:20]]),
-		.single_precision(mems_ctrl.fp_op inside {FP_FADD_S, FP_FSUB_S}),
+		.c(fp_regfile[mems_inst_bits[31:27]]),
+		.single_precision(fp_is_single(mems_ctrl.fp_op)),
 		.subtract(mems_ctrl.fp_op inside {FP_FSUB_S, FP_FSUB_D}),
+		.multiply(fp_is_multiply(mems_ctrl.fp_op)),
+		.fused(fp_is_fused(mems_ctrl.fp_op)),
+		.fma_signs(fp_fma_signs(mems_ctrl.fp_op)),
 		.rm(mems_fp_rm),
-		.result(mems_fp_sum),
+		.result(mems_fp_arith),
 		.flags(mems_fp_flags)
 	);
 `endif
 	assign mems_fp_write_src =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-		fp_is_addsub(mems_ctrl.fp_op) ? mems_fp_sum :
+		fp_uses_rm(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
 	assign mems_fp_fdata = (mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
