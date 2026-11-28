@@ -11,10 +11,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64gc"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b"), default="rv64imac")
     args = parser.parse_args()
     source, output = args.source, args.output
     fp_enabled = args.profile == "rv64gc"
+    b_enabled = args.profile == "rv64b"
     output.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
@@ -32,6 +33,18 @@ def main():
   HW_MSTATUS_FS_DIRTY_UPDATE: precise
   MUTABLE_MISA_F: false
   MUTABLE_MISA_D: false"""))
+    if b_enabled:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(config_path.read_text()
+            .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental RV64IMAC with B, Zcb and Zicond simulator")
+            .replace("implemented_extensions:\n", """implemented_extensions:
+  - { name: B, version: "= 1.0.0" }
+  - { name: Zba, version: "= 1.0.0" }
+  - { name: Zbb, version: "= 1.0.0" }
+  - { name: Zbs, version: "= 1.0.0" }
+  - { name: Zcb, version: "= 1.0.0" }
+""")
+            .replace("  MISA_CSR_IMPLEMENTED: true", "  MISA_CSR_IMPLEMENTED: true\n  MUTABLE_MISA_B: false"))
 
     # Preserve quoted strings (including URLs) when removing JSON comments.
     template = source / "config/sail/sail-RVI20U64/sail.json"
@@ -65,6 +78,9 @@ def main():
     extensions = config["extensions"]
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = fp_enabled
+    if b_enabled:
+        for name in ("B", "Zba", "Zbb", "Zbs", "Zcb"):
+            extensions[name]["supported"] = True
     for name in ("S", "U", "Svbare", "Sv39", "Zicond"):
         extensions[name]["supported"] = True
     (output / "sail.json").write_text(json.dumps(config, indent=2) + "\n")

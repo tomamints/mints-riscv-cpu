@@ -41,6 +41,7 @@ PMP_CARRY_COMPARE ?= 0
 EXPERIMENTAL_FP_STATE ?= 0
 EXPERIMENTAL_FP_ARITH ?= 0
 EXPERIMENTAL_RV64GC ?= 0
+EXPERIMENTAL_BITMANIP ?= 0
 ifeq ($(EXPERIMENTAL_RV64GC),1)
 override EXPERIMENTAL_FP_ARITH = 1
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_RV64GC=1
@@ -120,6 +121,12 @@ FILELIST = tb/model/sdram_backend.f
 RTL_SRCS = $(shell sed '/^\#/d;/^$$/d' core.f) $(SDRAM_BACKEND_SRCS)
 else ifneq ($(RAM_BACKEND),sim)
 $(error RAM_BACKEND must be sim or sdram_model)
+endif
+
+ifeq ($(EXPERIMENTAL_BITMANIP),1)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_BITMANIP=1
+else ifneq ($(EXPERIMENTAL_BITMANIP),0)
+$(error EXPERIMENTAL_BITMANIP must be 0 or 1)
 endif
 
 # Physical 8N1 UART backend for the common 20 MHz board clock. Default simulation
@@ -346,6 +353,17 @@ test-rv64-directed: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-directed --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-directed -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-bitmanip
+test-rv64-bitmanip: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rv64-bitmanip
+	$(RISCV_GCC) -march=rv64imac_zicsr_zba_zbb_zbs_zcb -mabi=lp64 -nostdlib -mno-relax \
+		-DEXPECT_BITMANIP=$(EXPERIMENTAL_BITMANIP) -T tb/sw/directed/rv64_arch.ld \
+		tb/sw/directed/rv64_bitmanip.S -o $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf.bin > $(TEST_BUILD_DIR)/rv64-bitmanip/bitmanip.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-bitmanip --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-bitmanip -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 # Test the opt-in FP slice and the default build's refusal to execute it.
 ifeq ($(EXPERIMENTAL_FP_STATE),1)

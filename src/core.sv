@@ -324,16 +324,19 @@ module core (
 	assign exs_rs1_addr = exs_inst_bits[19:15];
 `endif
 	logic [4:0] exs_rs2_addr;
+	assign exs_rs2_addr =
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+		(exs_ctrl.bit_op != BIT_NONE && exs_ctrl.itype == INST_I) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-	assign exs_rs2_addr = (fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op)
+		(fp_is_load(exs_ctrl.fp_op) || fp_is_store(exs_ctrl.fp_op)
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 		|| fp_uses_fpu(exs_ctrl.fp_op)
 `endif
 		)
-		? 5'd0 : exs_inst_bits[24:20];
-`else
-	assign exs_rs2_addr = exs_inst_bits[24:20];
+		? 5'd0 :
 `endif
+		exs_inst_bits[24:20];
 	logic [4:0] exs_rd_addr;
 	assign exs_rd_addr = exs_inst_bits[11:7];
 

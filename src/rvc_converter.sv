@@ -89,6 +89,19 @@ module rvc_converter (
                             inst32 = load(rs2d, rs1d, c0_mem_d, 3'b011);
                         end
                     end
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+                    3'b100: begin  // Zcb byte and halfword memory operations
+                        unique case (inst16[12:10])
+                            3'd0: inst32 = load(rs2d, rs1d, {10'd0, inst16[5], inst16[6]}, 3'b100);
+                            3'd1: inst32 = load(rs2d, rs1d, {10'd0, inst16[5], 1'b0},
+                                               inst16[6] ? 3'b001 : 3'b101);
+                            3'd2: inst32 = store(rs1d, rs2d, {10'd0, inst16[5], inst16[6]}, 3'b000);
+                            3'd3: if (!inst16[6])
+                                inst32 = store(rs1d, rs2d, {10'd0, inst16[5], 1'b0}, 3'b001);
+                            default: ;
+                        endcase
+                    end
+`endif
                     3'b110: begin
                         inst32 = store(rs1d, rs2d, c0_mem_w, 3'b010);  // C.SW
                     end
@@ -166,6 +179,20 @@ module rvc_converter (
                                             inst32 = subw(rs1d, rs1d, rs2d);  // C.SUBW
                                         end else if (inst16[6:5] == 2'b01) begin
                                             inst32 = addw(rs1d, rs1d, rs2d);  // C.ADDW
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+                                        end else if (inst16[6:5] == 2'b10) begin
+                                            inst32 = {7'h01, rs2d, rs1d, 3'b000, rs1d, OP_OP};  // C.MUL
+                                        end else begin
+                                            unique case (inst16[4:2])
+                                                3'd0: inst32 = andi(rs1d, rs1d, 12'h0ff);  // C.ZEXT.B
+                                                3'd1: inst32 = {12'h604, rs1d, 3'b001, rs1d, OP_OP_IMM};  // C.SEXT.B
+                                                3'd2: inst32 = {12'h080, rs1d, 3'b100, rs1d, OP_OP_32};  // C.ZEXT.H
+                                                3'd3: inst32 = {12'h605, rs1d, 3'b001, rs1d, OP_OP_IMM};  // C.SEXT.H
+                                                3'd4: inst32 = {12'h080, rs1d, 3'b000, rs1d, OP_OP_32};  // C.ZEXT.W
+                                                3'd5: inst32 = {12'hfff, rs1d, 3'b100, rs1d, OP_OP_IMM};  // C.NOT
+                                                default: ;
+                                            endcase
+`endif
                                         end
                                     end
                                 end

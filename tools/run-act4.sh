@@ -29,11 +29,12 @@ if [[ -n $replay ]]; then
 fi
 case "$profile" in
     rv64imac) default_suites=all ;;
+    rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64gc)
         default_suites=F,D,Zcd
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac or rv64gc" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, or rv64b" >&2; exit 2 ;;
 esac
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
@@ -93,7 +94,7 @@ docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT
     -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
-if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile == rv64gc ]]; then
+if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile != rv64imac ]]; then
     python3 tools/act4/compare.py report "$out" | tee "$out/report.txt"
 fi
 (( generation_status == 0 && simulation_status == 0 ))

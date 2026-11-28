@@ -19,6 +19,7 @@ src/memory.sv
 src/aclint_memory.sv
 src/plic.sv
 src/alu.sv
+src/bitmanip.sv
 src/brunit.sv
 src/branch_predictor.sv
 src/csrunit.sv

@@ -12,6 +12,17 @@ package corectrl;
 		INST_J = 6'b100000
 	}InstType;
 
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+	typedef enum logic [4:0] {
+		BIT_NONE,
+		BIT_SHADD, BIT_ADD_UW, BIT_SLLI_UW,
+		BIT_ANDN, BIT_ORN, BIT_XNOR, BIT_MIN, BIT_MINU, BIT_MAX, BIT_MAXU,
+		BIT_CLZ, BIT_CTZ, BIT_CPOP, BIT_SEXT_B, BIT_SEXT_H, BIT_ZEXT_H,
+		BIT_ROL, BIT_ROR, BIT_ORC_B, BIT_REV8,
+		BIT_BCLR, BIT_BEXT, BIT_BINV, BIT_BSET
+	} BitOp;
+`endif
+
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	localparam logic [6:0] OP_FP       = 7'h53;
 	localparam logic [6:0] OP_LOAD_FP  = 7'h07;
@@ -150,6 +161,9 @@ package corectrl;
 		logic is_csr;   //CSR命令である
 		logic is_amo;   //AMO instruction
 		logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+		BitOp bit_op;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		FpOp fp_op;
 `endif

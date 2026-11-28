@@ -41,7 +41,20 @@ module alu (
 	assign slt = { {XLEN - 1{1'b0}} , ($signed(op1) < $signed(op2)) };
 	assign sltu = { {XLEN - 1{1'b0}} , (op1 < op2) };
 
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+	UIntX bit_result;
+	bitmanip bits (
+		.op(ctrl.bit_op), .word_op(ctrl.is_op32), .address_shift(ctrl.funct3[2:1]),
+		.a(op1), .b(op2), .result(bit_result)
+	);
+`endif
+
 	always_comb begin
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+		if (ctrl.bit_op != BIT_NONE) begin
+			result = bit_result;
+		end else
+`endif
 		if (ctrl.is_aluop && ctrl.itype == INST_R && !ctrl.is_op32 && ctrl.funct7 == FUNCT7_CZERO) begin
 			// Zicond tests the full XLEN-bit second source. Both inputs use
 			// the same execute-stage forwarding as ordinary register ALU ops.

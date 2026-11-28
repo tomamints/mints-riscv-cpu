@@ -266,6 +266,41 @@ checked 4,096 register values and 128 `fcsr` snapshots after handoffs. A
 full simulated kernel boot can take more than ten minutes. This is a
 single-hart Linux and ABI test, not an FPGA or full F/D conformance claim.
 
+## Experimental bit manipulation and Zcb
+
+`EXPERIMENTAL_BITMANIP=1` adds RV64 B (Zba, Zbb and Zbs) and Zcb in
+Verilator. Zcb expands into existing integer, multiplier and load/store
+operations. Only the opt-in build sets `misa.B`, and the bit is read-only
+in that build. The default simulator does not expose the new instructions.
+
+Run the following in the `mints-linux-verilator:5.046` environment. Use
+different object directories to avoid reusing a simulator built with the other
+feature setting.
+
+```sh
+ACT4_PROFILE=rv64b bash tools/run-act4.sh
+make EXPERIMENTAL_BITMANIP=1 OBJ_DIR=build/rv64b-obj test-rv64-bitmanip
+make OBJ_DIR=build/rv64imac-obj test-rv64-bitmanip
+```
+
+| ACT4 suite | Passed / selected |
+| --- | ---: |
+| Zba | 8/8 |
+| Zbb | 24/24 |
+| Zbs | 8/8 |
+| Zcb | 12/12 |
+
+The directed test checks RV64 width and sign-extension rules, compressed
+subword accesses, and rejection of neighboring encodings. It also passed
+with seeded RAM response delays of 8–48 extra cycles (seed 47).
+The default-build test checks that B and Zcb instructions trap when disabled.
+With both experimental flags enabled, the B/Zcb directed test and all 11 FP
+directed tests also passed in the same simulator build. Replaying the 52
+B/Zcb ELFs reproduced all results. On the same 357-ELF default ACT4 fixture,
+296 passed before and after the change, with no newly failing case. These are
+simulation results and do not establish runtime speed, FPGA timing, or full
+RVA23 conformance.
+
 ## RV64 ACT4, Sail and Spike
 
 The runner uses upstream riscv-arch-test commit

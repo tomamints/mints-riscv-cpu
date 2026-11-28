@@ -55,7 +55,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
 | F, D | Experimental | The RV64GC simulator advertises F/D and passes [204/204 ACT4 cases](TEST_STATUS.md#experimental-rv64gc-act4) across F, D and Zcd. Seeded results and flags match Spike. The [Linux LP64D call and two-task FP context test](TEST_STATUS.md#linux-lp64d-context-switching) pass. Full conformance is not established |
-| B; Zcb | Missing | Add and test the required bit-manipulation and additional compressed instruction sets |
+| B (Zba, Zbb, Zbs); Zcb | Experimental | The opt-in simulator passes [52/52 ACT4 cases](TEST_STATUS.md#experimental-bit-manipulation-and-zcb). This does not change the default RV64IMAC build and has not been tested on FPGA |
 | V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
 | Zfhmin, Zfa | Missing | Depend on scalar FP state. Test format conversion, NaN handling and rounding/flags |
 | Zimop, Zcmop, Zawrs | Missing | CPU decode and, for Zawrs, reservation/interrupt interaction tests |

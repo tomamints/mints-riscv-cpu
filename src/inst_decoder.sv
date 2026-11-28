@@ -45,6 +45,71 @@ module inst_decoder(
 
     logic valid_pre;
 
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+	BitOp bit_op;
+	always_comb begin
+		bit_op = BIT_NONE;
+		unique case (op)
+			OP_OP: unique case ({f7, f3})
+				{7'h10, 3'd2}, {7'h10, 3'd4}, {7'h10, 3'd6}: bit_op = BIT_SHADD;
+				{7'h20, 3'd7}: bit_op = BIT_ANDN;
+				{7'h20, 3'd6}: bit_op = BIT_ORN;
+				{7'h20, 3'd4}: bit_op = BIT_XNOR;
+				{7'h05, 3'd4}: bit_op = BIT_MIN;
+				{7'h05, 3'd5}: bit_op = BIT_MINU;
+				{7'h05, 3'd6}: bit_op = BIT_MAX;
+				{7'h05, 3'd7}: bit_op = BIT_MAXU;
+				{7'h30, 3'd1}: bit_op = BIT_ROL;
+				{7'h30, 3'd5}: bit_op = BIT_ROR;
+				{7'h24, 3'd1}: bit_op = BIT_BCLR;
+				{7'h24, 3'd5}: bit_op = BIT_BEXT;
+				{7'h34, 3'd1}: bit_op = BIT_BINV;
+				{7'h14, 3'd1}: bit_op = BIT_BSET;
+				default: ;
+			endcase
+			OP_OP_32: unique case ({f7, f3})
+				{7'h04, 3'd0}: bit_op = BIT_ADD_UW;
+				{7'h04, 3'd4}: if (bits[24:20] == 5'd0) bit_op = BIT_ZEXT_H;
+				{7'h10, 3'd2}, {7'h10, 3'd4}, {7'h10, 3'd6}: bit_op = BIT_SHADD;
+				{7'h30, 3'd1}: bit_op = BIT_ROL;
+				{7'h30, 3'd5}: bit_op = BIT_ROR;
+				default: ;
+			endcase
+			OP_OP_IMM: begin
+				unique case ({f7[6:1], f3})
+					{6'h18, 3'd5}: bit_op = BIT_ROR;
+					{6'h12, 3'd1}: bit_op = BIT_BCLR;
+					{6'h12, 3'd5}: bit_op = BIT_BEXT;
+					{6'h1a, 3'd1}: bit_op = BIT_BINV;
+					{6'h0a, 3'd1}: bit_op = BIT_BSET;
+					default: ;
+				endcase
+				unique case ({imm_i_g, f3})
+					{12'h600, 3'd1}: bit_op = BIT_CLZ;
+					{12'h601, 3'd1}: bit_op = BIT_CTZ;
+					{12'h602, 3'd1}: bit_op = BIT_CPOP;
+					{12'h604, 3'd1}: bit_op = BIT_SEXT_B;
+					{12'h605, 3'd1}: bit_op = BIT_SEXT_H;
+					{12'h287, 3'd5}: bit_op = BIT_ORC_B;
+					{12'h6b8, 3'd5}: bit_op = BIT_REV8;
+					default: ;
+				endcase
+			end
+			OP_OP_IMM_32: begin
+				if (f7[6:1] == 6'h02 && f3 == 3'd1) bit_op = BIT_SLLI_UW;
+				if (f7 == 7'h30 && f3 == 3'd5) bit_op = BIT_ROR;
+				unique case ({imm_i_g, f3})
+					{12'h600, 3'd1}: bit_op = BIT_CLZ;
+					{12'h601, 3'd1}: bit_op = BIT_CTZ;
+					{12'h602, 3'd1}: bit_op = BIT_CPOP;
+					default: ;
+				endcase
+			end
+			default: ;
+		endcase
+	end
+`endif
+
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	FpOp fp_op;
 	always_comb begin
@@ -194,7 +259,11 @@ module inst_decoder(
 			end
 		endcase
 
-		valid = valid_pre && ((IALIGN == 16) || (!is_rvc));
+		valid = (valid_pre
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+			|| bit_op != BIT_NONE
+`endif
+			) && ((IALIGN == 16) || (!is_rvc));
 
 		case (op)
 			OP_LUI,OP_AUIPC        : imm = imm_u;
@@ -221,6 +290,9 @@ module inst_decoder(
 		ctrl.funct3 = f3;
 		ctrl.funct7 = f7;
 		ctrl.is_rvc = is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_BITMANIP
+		ctrl.bit_op = bit_op;
+`endif
 
 		ctrl.is_csr = F;
 
