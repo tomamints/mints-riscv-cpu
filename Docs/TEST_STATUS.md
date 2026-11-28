@@ -154,13 +154,15 @@ configuration also passed as identical ELFs on Spike. The default FP-disabled
 guard passed separately, with no new failures in the ACT4 baseline.
 
 A second opt-in, `EXPERIMENTAL_FP_ARITH=1`, enables `FADD`, `FSUB`, `FMUL`,
-`FMADD`, `FMSUB`, `FNMSUB`, and `FNMADD` in both precisions.
+`FMADD`, `FMSUB`, `FNMSUB`, `FNMADD`, `FDIV`, and `FSQRT` in both precisions.
 It also enables the non-rounding `FSGNJ*`, `FMIN/FMAX`, `FEQ/FLT/FLE`,
 and `FCLASS` instructions. The arithmetic uses the RISC-V specialization of
 [Berkeley HardFloat Release 1](https://www.jhauser.us/arithmetic/HardFloat.html).
 The setup script verifies the upstream archive by SHA-256 and retains its
-license under `build/external/HardFloat-1`. No HardFloat sources are vendored.
-Without this option, the simulator does not compile HardFloat.
+license under `build/external/HardFloat-1`. The script also creates a build
+copy of the div/sqrt module without its redundant ANSI output redeclaration
+for Verilator. The original archive and extracted source are unchanged.
+The simulator does not compile HardFloat unless arithmetic is enabled.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -171,24 +173,27 @@ docker run --rm --init -v "$PWD:/repo" -w /repo -e SPIKE_BIN=build/reference/spi
 
 The test compares the same ELF in Verilator and Spike
 [`982f078`](https://github.com/riscv-software-src/riscv-isa-sim/commit/982f078e65ab52d5d9a91248c2178f5399df7783).
-Seed 20261128 matched 12,401 result/flag pairs over 52,948 retired events.
+Seed 20261128 matched 15,501 result/flag pairs over 65,348 retired events.
 The workload uses all five rounding modes both statically and via `frm`
 and exercises signed zeros, subnormals, infinities, overflow, NaNs, incorrect
 NaN boxing, and dependent instructions. Reading results back as 64-bit
 integers checks the full register bits, including the single-precision box.
-Nine directed tests also check trap behavior, sticky flags, and the
+Ten directed tests also check trap behavior, sticky flags, and the
 load–arithmetic–store path. For `(1 + 2^-23)(1 - 2^-23) - 1` in single
 precision, the directed test checks that separate multiply/add gives
 zero with an accrued inexact flag, while the fused instruction gives
 `-2^-46` exactly. It also checks the third FPR operand and the invalid
 flag for infinity times zero with a quiet NaN addend. The non-rounding
 case checks that a comparison can set `fflags.NV` even when its integer
-destination is `x0`, and that classification does not set flags.
-The arithmetic comparison and all nine directed tests also pass with the
+destination is `x0`, and that classification does not set flags. The
+iterative case checks a dependent divide/sqrt pair, accumulated DZ/NX,
+and that a trapped divide leaves its destination and flags unchanged.
+The arithmetic comparison and all ten directed tests also pass with the
 RAM latency shim (seed 47, 8–48 added response cycles).
 
-The FP arithmetic build remains experimental. These checks do not establish
-full F/D conformance, Linux LP64D, or timing and operation on the FPGA.
+The FP arithmetic build remains experimental. `FCVT` conversions are not
+implemented. These checks do not establish full F/D conformance, Linux
+LP64D, or timing and operation on the FPGA.
 
 ## RV64 ACT4, Sail and Spike
 

@@ -16,7 +16,7 @@ package corectrl;
 	localparam logic [6:0] OP_FP       = 7'h53;
 	localparam logic [6:0] OP_LOAD_FP  = 7'h07;
 	localparam logic [6:0] OP_STORE_FP = 7'h27;
-	typedef enum logic [4:0] {
+	typedef enum logic [5:0] {
 		FP_NONE, FP_FMV_W_X, FP_FMV_D_X, FP_FMV_X_W, FP_FMV_X_D,
 		FP_FLW, FP_FLD, FP_FSW, FP_FSD
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
@@ -26,6 +26,7 @@ package corectrl;
 		, FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D
 		, FP_FSGNJ_S, FP_FSGNJ_D, FP_FMINMAX_S, FP_FMINMAX_D
 		, FP_FCMP_S, FP_FCMP_D, FP_FCLASS_S, FP_FCLASS_D
+		, FP_FDIV_S, FP_FDIV_D, FP_FSQRT_S, FP_FSQRT_D
 `endif
 	} FpOp;
 
@@ -44,15 +45,23 @@ package corectrl;
 			FP_FNMSUB_S, FP_FNMSUB_D, FP_FNMADD_S, FP_FNMADD_D};
 	endfunction
 
+	function automatic logic fp_is_sqrt(input FpOp op);
+		return op inside {FP_FSQRT_S, FP_FSQRT_D};
+	endfunction
+
+	function automatic logic fp_is_iterative(input FpOp op);
+		return (op inside {FP_FDIV_S, FP_FDIV_D}) || fp_is_sqrt(op);
+	endfunction
+
 	function automatic logic fp_uses_rm(input FpOp op);
 		return (op inside {FP_FADD_S, FP_FADD_D, FP_FSUB_S, FP_FSUB_D}) ||
-			fp_is_multiply(op) || fp_is_fused(op);
+			fp_is_multiply(op) || fp_is_fused(op) || fp_is_iterative(op);
 	endfunction
 
 	function automatic logic fp_is_single(input FpOp op);
 		return op inside {FP_FADD_S, FP_FSUB_S, FP_FMUL_S, FP_FMADD_S,
 			FP_FMSUB_S, FP_FNMSUB_S, FP_FNMADD_S, FP_FSGNJ_S,
-			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S};
+			FP_FMINMAX_S, FP_FCMP_S, FP_FCLASS_S, FP_FDIV_S, FP_FSQRT_S};
 	endfunction
 
 	function automatic logic fp_is_sign(input FpOp op);

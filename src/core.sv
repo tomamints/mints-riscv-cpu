@@ -735,6 +735,10 @@ module core (
 	logic mems_is_new;
 	logic mems_valid;
 	assign mems_valid = memq_rvalid;
+	logic mems_fp_iter_wait;
+`ifndef SVCPU_EXPERIMENTAL_FP_ARITH
+	assign mems_fp_iter_wait = 1'b0;
+`endif
 	Addr mems_pc;
 	assign mems_pc = memq_rdata.addr;
 	Inst mems_inst_bits;
@@ -766,9 +770,29 @@ module core (
 	UInt64 mems_fp_arith;
 	logic [9:0] mems_fp_int_result;
 	logic [2:0] mems_fp_rm;
-	logic [4:0] mems_fp_flags, mems_fp_fflags_set;
+	logic [4:0] mems_fp_flags, mems_fp_fflags_set, mems_fp_iter_flags;
+	logic mems_fp_iter_selected, mems_fp_iter_done;
+	UInt64 mems_fp_iter_result;
+
+	// An interrupt can win before launch (mems_is_new). A started operation
+	// stays at the head of MEM until done. Exception/trap takes priority over
+	// the wait so a non-executing instruction never blocks the pipeline.
+	assign mems_fp_iter_selected = mems_valid && fp_is_iterative(mems_ctrl.fp_op);
+	assign mems_fp_iter_wait = mems_fp_iter_selected && !csru_raise_trap && !mems_fp_iter_done;
+	fp_divsqrt fpu_iterative (
+		.clk, .rst,
+		.req_valid(mems_fp_iter_selected && !csru_raise_trap),
+		.consume(mems_fp_accept && mems_fp_iter_selected),
+		.cancel(csru_raise_trap),
+		.single_precision(fp_is_single(mems_ctrl.fp_op)),
+		.sqrt_op(fp_is_sqrt(mems_ctrl.fp_op)),
+		.a(mems_fp_raw), .b(fp_regfile[mems_inst_bits[24:20]]), .rm(mems_fp_rm),
+		.done(mems_fp_iter_done), .result(mems_fp_iter_result), .flags(mems_fp_iter_flags)
+	);
+
 	assign mems_fp_fflags_set =
-		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op)) ? mems_fp_flags : '0;
+		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op))
+		? (mems_fp_iter_selected ? mems_fp_iter_flags : mems_fp_flags) : '0;
 	fp_arith fpu (
 		.a(mems_fp_raw),
 		.b(fp_regfile[mems_inst_bits[24:20]]),
@@ -791,6 +815,7 @@ module core (
 `endif
 	assign mems_fp_write_src =
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
+		mems_fp_iter_selected ? mems_fp_iter_result :
 		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
@@ -1080,8 +1105,10 @@ module core (
 
 	always_comb begin
 		//MEM -> WB
-		memq_rready = wbq_wready && !memu_stall && !mems_translation_flush_wait && !mems_fence_wait;
-		wbq_wvalid = memq_rvalid && !memu_stall && !mems_translation_flush_wait && !mems_fence_wait;
+		memq_rready = wbq_wready && !memu_stall && !mems_translation_flush_wait &&
+			!mems_fence_wait && !mems_fp_iter_wait;
+		wbq_wvalid = memq_rvalid && !memu_stall && !mems_translation_flush_wait &&
+			!mems_fence_wait && !mems_fp_iter_wait;
 		wbq_wdata.addr = memq_rdata.addr;
 		wbq_wdata.bits = memq_rdata.bits;
 		wbq_wdata.ctrl = memq_rdata.ctrl;

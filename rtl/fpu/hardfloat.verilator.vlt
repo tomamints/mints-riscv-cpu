@@ -1,3 +1,4 @@
 `verilator_config
 // Upstream Verilog-2001 uses deliberate width extension/truncation.
 lint_off -rule WIDTH -file "*HardFloat-1/source/*"
+lint_off -rule WIDTH -file "*HardFloat-1-verilator/divSqrtRecFN_small.v"

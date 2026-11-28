@@ -80,6 +80,12 @@ _start:
                         third = "f17, " if op in ("fmadd", "fmsub", "fnmsub", "fnmadd") else ""
                         print(f"    {op}.{suffix} f3, f1, f2, {third}{mode}")
                         print("    fmv.x.d a0, f3\n    csrr a1, fflags")
+                    print("    csrwi fflags, 0")
+                    print(f"    fdiv.{suffix} f3, f1, f2, {mode}")
+                    print("    fmv.x.d a0, f3\n    csrr a1, fflags")
+                    print("    csrwi fflags, 0")
+                    print(f"    fsqrt.{suffix} f3, f1, {mode}")
+                    print("    fmv.x.d a0, f3\n    csrr a1, fflags")
             print("    csrwi frm, 6")
             for op in ("fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax"):
                 print("    csrwi fflags, 0")

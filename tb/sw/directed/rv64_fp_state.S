@@ -334,7 +334,7 @@ bad_dynamic_rm:
 after_bad_dynamic_rm:
     expect_illegal unsupported_arith, after_unsupported_arith
 unsupported_arith:
-    fdiv.s f3, f1, f2, rne
+    fcvt.s.d f3, f1, rne
     j fail
 after_unsupported_arith:
     check_status mstatus, 2, 0
@@ -401,6 +401,57 @@ after_unsupported_arith:
     csrr t0, fflags
     li t1, 16
     bne t0, t1, fail
+    j pass
+
+#elif defined(TEST_fp_divsqrt)
+    li t0, 0x2000
+    csrs mstatus, t0
+    csrwi fflags, 0
+    li t0, 0x40000000
+    fmv.w.x f1, t0            /* 2.0 */
+    fmv.w.x f0, zero
+    fdiv.s f3, f1, f0, rne
+    fmv.x.d t0, f3
+    li t1, 0xffffffff7f800000
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 8
+    bne t0, t1, fail
+    csrwi frm, 0
+    fsqrt.s f3, f1, dyn
+    fmv.x.d t0, f3
+    li t1, 0xffffffff3fb504f3
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 9                  /* sticky DZ plus NX */
+    bne t0, t1, fail
+
+    /* An invalid iterative instruction must not start or write its result. */
+    csrwi frm, 6
+    expect_illegal bad_iterative, after_bad_iterative
+bad_iterative:
+    fdiv.s f3, f1, f1, dyn
+    j fail
+after_bad_iterative:
+    fmv.x.d t0, f3
+    li t1, 0xffffffff3fb504f3
+    bne t0, t1, fail
+    csrr t0, fflags
+    li t1, 9
+    bne t0, t1, fail
+
+    csrwi fflags, 0
+    li t0, 0x3ff0000000000000 /* 1.0 */
+    fmv.d.x f1, t0
+    li t0, 0x4010000000000000 /* 4.0 */
+    fmv.d.x f2, t0
+    fdiv.d f3, f1, f2, rne
+    fsqrt.d f3, f3, rne
+    fmv.x.d t0, f3
+    li t1, 0x3fe0000000000000 /* sqrt(1.0 / 4.0) = 0.5 */
+    bne t0, t1, fail
+    csrr t0, fflags
+    bnez t0, fail
     j pass
 
 #elif defined(TEST_fp_nonround)
