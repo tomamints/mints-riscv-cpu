@@ -54,7 +54,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | RV64I, little-endian; M, A, C | Present | Existing RV64 ACT4 and riscv-tests, including exceptions and atomics; track outstanding failures by case |
 | Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
-| F, D | Experimental | Opt-in state, bit moves, transfers (including Zcd), scalar arithmetic, comparisons, and all 18 RV64 base F/D `FCVT` encodings. Results and flags match Spike in the [seeded checks](TEST_STATUS.md#experimental-scalar-fp). Neither extension is advertised and full conformance is not established |
+| F, D | Experimental | The RV64GC simulator advertises F/D and passes [204/204 ACT4 cases](TEST_STATUS.md#experimental-rv64gc-act4) across F, D and Zcd. Seeded results and flags match Spike. Linux LP64D and full conformance are not established |
 | B; Zcb | Missing | Add and test the required bit-manipulation and additional compressed instruction sets |
 | V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
 | Zfhmin, Zfa | Missing | Depend on scalar FP state. Test format conversion, NaN handling and rounding/flags |

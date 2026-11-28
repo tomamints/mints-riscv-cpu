@@ -285,9 +285,18 @@ arith_off:
     j fail
 after_arith_off:
     check_status mstatus, 0, 0
+#if EXPECT_FP_ADVERTISED
+    /* The discovery bits are fixed even if an M-mode CSR write tries to clear them. */
+    li t1, 0x28
+    csrc misa, t1
+    csrr t0, misa
+    andi t0, t0, 0x28
+    bne t0, t1, fail
+#else
     csrr t0, misa
     andi t0, t0, 0x28          /* F/D must not be advertised. */
     bnez t0, fail
+#endif
     li t0, 0x2000
     csrs mstatus, t0
     li t0, 0x3f800000

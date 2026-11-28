@@ -199,9 +199,44 @@ dependencies, and suppression of integer writeback on a trap.
 The Spike comparison and all eleven directed tests also pass with the
 RAM latency shim (seed 47, 8–48 added response cycles).
 
-The FP arithmetic build remains experimental and does not set `misa.F/D`.
-These checks are not a full F/D ACT4 run and do not establish F/D
+The state and arithmetic test builds above do not set `misa.F/D` by
+default. Neither the Spike comparison nor directed cases establish F/D
 conformance, Linux LP64D, or timing and operation on the FPGA.
+
+### Experimental RV64GC ACT4
+
+`EXPERIMENTAL_RV64GC=1` enables the scalar FP datapath and advertises fixed
+F/D bits in `misa` in a separate simulator build. Software still needs to
+enable `mstatus.FS` before executing FP instructions or accessing FP CSRs.
+The default RV64IMAC simulator and the DE0-CV profile are unchanged.
+
+```sh
+ACT4_PROFILE=rv64gc bash tools/run-act4.sh
+```
+
+The wrapper verifies and prepares HardFloat, then generates and runs the
+upstream F, D and Zcd tests with a matching UDB and Sail configuration. It
+keeps the complete failure list and per-suite counts in `report.txt` under
+the printed run directory. To rerun the same verified ELFs, use
+`bash tools/run-act4.sh --replay <run-dir>`. Replay inherits the profile
+recorded in the fixture and rejects a conflicting override.
+
+With upstream riscv-arch-test `98a1ec7` and Sail 0.16, the selected suites
+pass 204/204 in Verilator 5.046. A separate replay also passed 204/204
+with identical ELF hashes and outcomes. The RV64GC build passes all eleven FP
+directed cases, including checking that software cannot clear the fixed
+F/D discovery bits. The same 357-test RV64IMAC fixture still passes the
+same 296 cases, with no changed outcomes.
+
+| ACT4 suite | Passed / selected |
+| --- | ---: |
+| F | 84 / 84 |
+| D | 116 / 116 |
+| Zcd | 4 / 4 |
+
+These results are specific to the selected bare-metal suites and simulator
+profile. They do not establish Linux FP context switching, FPGA operation,
+or RVA23 compliance.
 
 ## RV64 ACT4, Sail and Spike
 

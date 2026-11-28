@@ -1,18 +1,37 @@
 """Prepare the MiNTs DUT configuration from the pinned ACT4 Sail template."""
 
+import argparse
 import json
 from pathlib import Path
 import re
 import shutil
-import sys
 
 
 def main():
-    source, output = map(Path, sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--profile", choices=("rv64imac", "rv64gc"), default="rv64imac")
+    args = parser.parse_args()
+    source, output = args.source, args.output
+    fp_enabled = args.profile == "rv64gc"
     output.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
         shutil.copyfile(here / name, output / name)
+    if fp_enabled:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(config_path.read_text()
+            .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental RV64GC with Zicond simulator")
+            .replace("implemented_extensions:\n", """implemented_extensions:
+  - { name: F, version: "= 2.2.0" }
+  - { name: D, version: "= 2.2.0" }
+  - { name: Zcd, version: "= 1.0.0" }
+""")
+            .replace("  MSTATUS_FS_LEGAL_VALUES: [0]", """  MSTATUS_FS_LEGAL_VALUES: [0, 1, 2, 3]
+  HW_MSTATUS_FS_DIRTY_UPDATE: precise
+  MUTABLE_MISA_F: false
+  MUTABLE_MISA_D: false"""))
 
     # Preserve quoted strings (including URLs) when removing JSON comments.
     template = source / "config/sail/sail-RVI20U64/sail.json"
@@ -27,7 +46,9 @@ def main():
     base["stvec"]["vectored"]["supported"] = True
     base["mideleg"]["delegatable_bits"]["value"] = "0x222"
     base["medeleg"]["delegatable_bits"]["value"] = "0xb3ff"
-    base["mstatus"]["fs_legal_states"] = "ExtContext_Off"
+    base["mstatus"]["fs_legal_states"] = "ExtContext_FourState" if fp_enabled else "ExtContext_Off"
+    if fp_enabled:
+        base["reserved_behavior"]["fcsr_rm"] = "Fcsr_RM_Illegal"
 
     memory = config["memory"]
     memory["physaddr_bits"] = 56
@@ -43,7 +64,7 @@ def main():
     config["platform"].update(impid=1, wfi_is_nop=True, wfi_available_to_user_mode=True)
     extensions = config["extensions"]
     for name in ("F", "D", "Zcd"):
-        extensions[name]["supported"] = False
+        extensions[name]["supported"] = fp_enabled
     for name in ("S", "U", "Svbare", "Sv39", "Zicond"):
         extensions[name]["supported"] = True
     (output / "sail.json").write_text(json.dumps(config, indent=2) + "\n")

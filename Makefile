@@ -37,9 +37,16 @@ VERILATOR_DEFINES += -DSVCPU_TLB_ENTRIES=$(TLB_ENTRIES)
 endif
 # Carry-chain PMP compares on the critical checkers (same results; board timing).
 PMP_CARRY_COMPARE ?= 0
-# Development-only scalar FP state, moves and memory ops, not an advertised ISA extension.
+# Development-only FP builds. Only the RV64GC simulator advertises FP in misa.
 EXPERIMENTAL_FP_STATE ?= 0
 EXPERIMENTAL_FP_ARITH ?= 0
+EXPERIMENTAL_RV64GC ?= 0
+ifeq ($(EXPERIMENTAL_RV64GC),1)
+override EXPERIMENTAL_FP_ARITH = 1
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_RV64GC=1
+else ifneq ($(EXPERIMENTAL_RV64GC),0)
+$(error EXPERIMENTAL_RV64GC must be 0 or 1)
+endif
 ifeq ($(EXPERIMENTAL_FP_ARITH),1)
 override EXPERIMENTAL_FP_STATE = 1
 else ifneq ($(EXPERIMENTAL_FP_ARITH),0)
@@ -358,6 +365,7 @@ test-rv64-fp-state: $(SIM) bootrom-build
 	set -e; for name in $(RV64_FP_STATE_CASES); do \
 		elf=$(TEST_BUILD_DIR)/rv64-fp-state/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imafdc_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-DEXPECT_FP_ADVERTISED=$(EXPERIMENTAL_RV64GC) \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_fp_state.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \

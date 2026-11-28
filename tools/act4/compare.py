@@ -1,6 +1,7 @@
 """Stage an immutable ACT4 fixture or compare two runs on identical inputs."""
 
 import argparse
+from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -55,6 +56,8 @@ def stage(source, output):
     for name in ("source-revision", "source-status", "generator-image"):
         if (source / name).exists() or name != "source-status":
             shutil.copyfile(source / name, output / name)
+    if (source / "profile").is_file():
+        shutil.copyfile(source / "profile", output / "profile")
     shutil.copytree(source / "config", output / "config")
     for name, expected in files.items():
         elf = source / ELFS / name
@@ -85,6 +88,8 @@ def test_results(run, files):
 def compare(baseline, candidate):
     check_generation(baseline)
     check_generation(candidate)
+    if run_profile(baseline) != run_profile(candidate):
+        raise ValueError("ACT4 simulator profiles differ")
     for name in ("source-revision", "generator-image"):
         if not contents(baseline / name) or contents(baseline / name) != contents(candidate / name):
             raise ValueError(f"ACT4 fixture metadata missing or changed: {name}")
@@ -117,15 +122,41 @@ def compare(baseline, candidate):
     return int(bool(regressions))
 
 
+def run_profile(run):
+    return contents(run / "profile").decode().strip() or "rv64imac"
+
+
+def report(run):
+    check_generation(run)
+    results = test_results(run, manifest(run))
+    suites = defaultdict(list)
+    for name, passed in sorted(results.items()):
+        suites[Path(name).parent].append((name, passed))
+    print(f"ACT4 {run_profile(run)}: {sum(results.values())}/{len(results)} pass")
+    for suite, tests in sorted(suites.items()):
+        print(f"{suite}: {sum(passed for _, passed in tests)}/{len(tests)} pass")
+        for name, passed in tests:
+            if not passed:
+                print(f"  FAIL {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("stage", "compare"))
+    parser.add_argument("action", choices=("stage", "compare", "report"))
     parser.add_argument("baseline", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?")
     args = parser.parse_args()
+    if args.action == "report":
+        if args.candidate is not None:
+            parser.error("report takes one run directory")
+    elif args.candidate is None:
+        parser.error(f"{args.action} takes two run directories")
     try:
         if args.action == "stage":
             stage(args.baseline, args.candidate)
+            return 0
+        if args.action == "report":
+            report(args.baseline)
             return 0
         return compare(args.baseline, args.candidate)
     except (OSError, ValueError, IndexError) as error:

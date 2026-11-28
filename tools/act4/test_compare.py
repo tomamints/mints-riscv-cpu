@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from compare import ELFS, compare, stage
+from compare import ELFS, compare, report, stage
 
 
 class TestCompare(unittest.TestCase):
@@ -49,6 +49,27 @@ class TestCompare(unittest.TestCase):
         (self.new / "results/result.txt").write_text("Test Result : 0 / 0\n")
         with self.assertRaisesRegex(ValueError, "incomplete"):
             compare(self.old, self.new)
+
+    def test_profile_change_is_not_regression(self):
+        (self.new / "profile").write_text("rv64gc\n")
+        with self.assertRaisesRegex(ValueError, "profiles differ"):
+            compare(self.old, self.new)
+
+    def test_replay_preserves_profile(self):
+        (self.old / "profile").write_text("rv64gc\n")
+        out = self.old.parent / "replay"
+        out.mkdir()
+        stage(self.old, out)
+        self.assertEqual((out / "profile").read_text(), "rv64gc\n")
+
+    def test_report_lists_failures(self):
+        (self.new / "profile").write_text("rv64gc\n")
+        self.result(self.new, "FAIL")
+        output = StringIO()
+        with redirect_stdout(output):
+            report(self.new)
+        self.assertIn("ACT4 rv64gc: 0/1 pass", output.getvalue())
+        self.assertIn("FAIL case.elf", output.getvalue())
 
     def test_replay_detects_modified_elf(self):
         (self.old / ELFS / "case.elf").write_bytes(b"Changed")

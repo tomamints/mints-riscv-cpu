@@ -15,10 +15,31 @@ elif [[ $# -gt 1 || ${1:-} == --replay ]]; then
     echo "Usage: $0 [path-to-act4-checkout] | --replay ACT4_RUN_DIR" >&2
     exit 2
 fi
+profile=${ACT4_PROFILE:-rv64imac}
+if [[ -n $replay ]]; then
+    fixture_profile=rv64imac
+    if [[ -f "$replay/profile" ]]; then
+        fixture_profile=$(cat "$replay/profile")
+    fi
+    if [[ -n ${ACT4_PROFILE:-} && $profile != "$fixture_profile" ]]; then
+        echo "ACT4_PROFILE=$profile disagrees with the fixture profile $fixture_profile" >&2
+        exit 2
+    fi
+    profile=$fixture_profile
+fi
+case "$profile" in
+    rv64imac) default_suites=all ;;
+    rv64gc)
+        default_suites=F,D,Zcd
+        bash tools/setup-hardfloat.sh
+        ;;
+    *) echo "ACT4_PROFILE must be rv64imac or rv64gc" >&2; exit 2 ;;
+esac
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
 echo "ACT4 output $out"
+printf '%s\n' "$profile" > "$out/profile"
 git rev-parse HEAD > "$out/mints-revision"
 git status --short --untracked-files=normal > "$out/mints-status"
 docker image inspect "$simulator" --format '{{.Id}}' > "$out/simulator-image"
@@ -41,7 +62,7 @@ fi
 
 generation_status=0
 if [[ -z $replay ]]; then
-    python3 tools/act4/prepare.py "$out/source" "$out/config"
+    python3 tools/act4/prepare.py "$out/source" "$out/config" --profile "$profile"
     if [[ -n ${ACT4_IMAGE:-} ]]; then
         generator=$ACT4_IMAGE
     else
@@ -52,10 +73,15 @@ if [[ -z $replay ]]; then
     docker run --rm --init -e MISE_TRUSTED_CONFIG_PATHS=/act4 \
         -v "$out/source:/act4" -v "$out/config:/cfg:ro" -v "$out:/work" \
         "$generator" bash -ec '
-            make tests WORKDIR=/work/generated JOBS="$1"
+            suites=$2
+            make_args=()
+            if [[ $suites != all ]]; then
+                make_args+=(EXTENSIONS="$suites")
+            fi
+            make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"
             mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
-                --jobs "$1" --extensions "$2" --keep-going
-        ' act4 "$jobs" "${ACT4_SUITES:-all}" 2>&1 | tee "$out/generate.log" || generation_status=$?
+                --jobs "$1" --extensions "$suites" --keep-going
+        ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" 2>&1 | tee "$out/generate.log" || generation_status=$?
 else
     echo "Reusing verified ACT4 ELFs from $replay"
 fi
@@ -63,8 +89,11 @@ fi
 printf '%s\n' "$generation_status" > "$out/generation-exit"
 printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
-docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
+docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
     -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
+if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile == rv64gc ]]; then
+    python3 tools/act4/compare.py report "$out" | tee "$out/report.txt"
+fi
 (( generation_status == 0 && simulation_status == 0 ))

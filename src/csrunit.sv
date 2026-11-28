@@ -220,17 +220,14 @@ module csrunit (
 	logic expt_tvm_priv;
 	assign expt_tvm_priv = mode == S && mstatus_tvm && (is_sfence_vma || (ctrl.is_csr && csr_addr == SATP));
 
-	//CSR register create
+	// RV64 with the existing I/M/A/C/S/U bits. Advertise F/D only in the GC simulator.
+	localparam logic [25:0] MISA_EXTENSIONS = 26'h141105
+`ifdef SVCPU_EXPERIMENTAL_RV64GC
+		| (26'd1 << 5) | (26'd1 << 3)
+`endif
+		;
 	UIntX misa;
-	assign misa = {
-    2'd2,                                         // MISAの最上位2ビット (MISA[XLEN-1:XLEN-2])
-    1'b0,                                         // 次の1ビット
-    {(XLEN - 2 - 1 - 26){1'b0}},                  // 'repeat XLEN - 28' に相当する0ビットの繰り返し
-                                                  // (XLEN - 28) = XLEN - (2 + 1 + 25) ではなく、
-                                                  // XLEN - (2 + 1 + 26) = XLEN - 29 が正しいため、
-                                                  // XLEN - 2 - 1 - 26 = XLEN - 29 で計算します。
-    26'b00000101000001000100000101                // MISAの最下位26ビット
-	};
+	assign misa = {2'd2, {(XLEN-28){1'b0}}, MISA_EXTENSIONS};
 
 	UIntX mhartid = 0;
 	UIntX mstatus, mtvec, mideleg, mie, mip, mip_reg, mscratch, mepc, mcause, mtval;

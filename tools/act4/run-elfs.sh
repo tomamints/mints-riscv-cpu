@@ -14,7 +14,12 @@ while IFS= read -r elf; do
     python3 tools/bin2hex.py 8 "$elf.bin" > "$elf.bin.hex"
 done < "$out/elf-list" > "$out/elf.sha256"
 if [[ -z ${ACT4_SIM:-} ]]; then
-    make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" > "$out/rtl-build.log" 2>&1
+    case ${ACT4_PROFILE:-rv64imac} in
+        rv64gc) fp=1 ;;
+        rv64imac) fp=0 ;;
+        *) echo "Unknown ACT4_PROFILE=$ACT4_PROFILE" >&2; exit 2 ;;
+    esac
+    make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" > "$out/rtl-build.log" 2>&1
 fi
 make bootrom-build TEST_BUILD_DIR="$out/boot"
 python3 tools/run_riscv_tests.py "${ACT4_SIM:-$out/obj/sim}" "$elfs" -r \
