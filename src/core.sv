@@ -560,7 +560,7 @@ module core (
 			logic csru_trap_return;
 			logic csru_trap_interrupt;
 			CsrCause csru_trap_cause;
-			UInt64 minstret;
+			UInt64 minstret, minstret_plus_one, minstret_at_mem;
 			logic minstret_wen;
 			UInt64 minstret_wdata;
 			UInt64 debug_cycle;
@@ -1144,7 +1144,7 @@ module core (
 			.satp_value(satp_value),
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
-			.minstret (minstret),
+			.minstret (minstret_at_mem),
 			.external_meip(external_meip),
 			.external_seip(external_seip),
 			.aclint(aclint)
@@ -1296,6 +1296,10 @@ module core (
 	logic perf_store_event;
 	assign architectural_retire = wbq_rvalid && wbq_rready && !wbq_rdata.raise_trap;
 	assign minstret_auto_increment = architectural_retire && !wbq_rdata.writes_minstret;
+	// MEM-stage CSR reads and read-modify-writes must see the older
+	// instruction retiring in WB on this edge. Reuse the counter adder.
+	assign minstret_plus_one = minstret + UInt64'(1);
+	assign minstret_at_mem = minstret_auto_increment ? minstret_plus_one : minstret;
 
 	assign retire_rd_we =
 		architectural_retire &&
@@ -1779,7 +1783,7 @@ module core (
 			if (minstret_wen) begin
 				minstret <= minstret_wdata;
 			end else if (minstret_auto_increment)begin
-				minstret <= minstret + 1;
+				minstret <= minstret_plus_one;
 			end
 		end
 	end

@@ -59,6 +59,77 @@ hpm_read:
     csrr t0, 0xc03
     j fail
 
+#elif defined(TEST_csr_views)
+    li t0, -1
+    csrw medeleg, t0
+    csrr t1, medeleg
+    li t0, 0xb3ff
+    bne t0, t1, fail
+
+    li t0, 0x22
+    csrw mideleg, t0
+    csrw mip, zero
+    csrs sip, t0
+    csrr t1, mip
+    and t1, t1, t0
+    li t2, 2
+    bne t1, t2, fail
+    csrw mip, t0
+    csrc sip, t0
+    csrr t1, sip
+    and t1, t1, t0
+    li t2, 0x20
+    bne t1, t2, fail
+
+    li t0, 0x21800
+    csrs mstatus, t0
+    csrr t1, sstatus
+    li t0, 0x20000
+    and t1, t1, t0
+    bnez t1, fail
+    csrw sstatus, zero
+    csrr t1, mstatus
+    and t1, t1, t0
+    beqz t1, fail
+
+    li t0, -1
+    csrw 0x30a, t0 /* menvcfg.FIOM is the only implemented bit. */
+    csrr t1, 0x30a
+    li t2, 1
+    bne t1, t2, fail
+    csrr t1, 0x10a /* senvcfg is a separate register. */
+    bnez t1, fail
+    csrw 0x10a, t2
+    csrw 0x30a, zero
+    csrr t1, 0x30a
+    bnez t1, fail
+    csrr t1, 0x10a
+    bne t1, t2, fail
+    j pass
+
+#elif defined(TEST_minstret_forward)
+    li t0, 100
+    csrw minstret, t0
+    csrr s0, minstret
+    addi zero, zero, 0
+    csrr s1, instret
+    sub s2, s1, s0
+    li t1, 2
+    bne s2, t1, fail
+    bne s0, t0, fail
+
+    li t0, 0x40
+    li t1, 0x80
+    csrw minstret, t1
+    addi zero, zero, 0
+    csrrs s0, minstret, t0
+    csrr s1, minstret
+    li t1, 0x81
+    bne s0, t1, fail
+    li t1, 0xc1
+    bne s1, t1, fail
+    j pass
+
 #elif defined(TEST_sie_alias)
     li t0, 0x202
     csrw mideleg, t0

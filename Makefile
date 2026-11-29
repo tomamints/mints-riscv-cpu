@@ -378,7 +378,7 @@ test-rv32si: test-suite
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
 	set -e; for name in mconfigptr hpm_s hpm_u mip_seip minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
-		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv; do \
+		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward; do \
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_arch.S -o "$$elf"; \

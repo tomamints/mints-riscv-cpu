@@ -61,7 +61,8 @@ module csrunit (
 `endif
 	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK;
 	localparam UIntX MTVEC_WMASK  = 64'hffff_ffff_ffff_fffd; //MTVECは[1:0]はMODE設定
-	localparam UIntX MEDELEG_WMASK  = 64'hffff_ffff_ffff_f7ff;
+	// Delegatable causes implemented by this M/S/U, Sv39 core: 0–9, 12, 13, 15.
+	localparam UIntX MEDELEG_WMASK = UIntX'(64'h0000_0000_0000_b3ff);
 	localparam UIntX MIDELEG_WMASK  = UIntX'(64'h0000_0000_0000_0222);
 	localparam UIntX MCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007);
 	localparam UIntX MSCRATCH_WMASK = 64'hffff_ffff_ffff_ffff;
@@ -73,7 +74,8 @@ module csrunit (
 	localparam UIntX MCYCLE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MINSTRET_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122) | FP_FS_WMASK;
-	localparam UIntX SIP_WMASK      = UIntX'(64'h0000_0000_0000_0022);
+	// The supervisor can acknowledge SSIP, not STIP or SEIP.
+	localparam UIntX SIP_WMASK      = UIntX'(64'h0000_0000_0000_0002);
 	localparam UIntX SIE_WMASK      = UIntX'(64'h0000_0000_0000_0222);
 	localparam UIntX SCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007);
 	localparam UIntX SENVCFG_WMASK = UIntX'(1); // FIOM
@@ -105,7 +107,7 @@ module csrunit (
 
 
 	//read masks
-	localparam UIntX SSTATUS_RMASK  = UIntX'(64'h8000_0003_018f_e762);
+	localparam UIntX SSTATUS_RMASK  = UIntX'(64'h8000_0003_000d_e762);
 
 
 	//CSRR(W|S|C)かどうか
@@ -335,7 +337,8 @@ module csrunit (
 	end
 	assign sstatus = mstatus_read & SSTATUS_RMASK;
 	UInt32 scounteren;
-	logic senvcfg_fiom;
+	// The memory pipeline already orders memory and I/O conservatively.
+	logic menvcfg_fiom, senvcfg_fiom;
 
 	// Supervisor interrupt CSRs are the delegated views of MIP and MIE.
 	assign sip = mip & mideleg;
@@ -498,7 +501,7 @@ module csrunit (
 			MIP   : rdata = mip;
 			MIE   : rdata = mie;
 			MCOUNTEREN   : rdata = {{(XLEN-32){1'b0}},mcounteren};
-			MENVCFG_ADDR : rdata = '0;
+			MENVCFG_ADDR : rdata = UIntX'(menvcfg_fiom);
 			PMPCFG0 : rdata = pmpcfg0;
 			PMPADDR0 : rdata = pmpaddr0;
 			PMPADDR1 : rdata = pmpaddr1;
@@ -556,7 +559,7 @@ module csrunit (
 				MCYCLE   : wmask = MCYCLE_WMASK;
 				MINSTRET : wmask = MINSTRET_WMASK;
 				MCOUNTEREN : wmask = MCOUNTEREN_WMASK;
-				MENVCFG_ADDR : wmask = '0;
+				MENVCFG_ADDR : wmask = UIntX'(1);
 			PMPCFG0 : wmask = PMPCFG0_WMASK;
 			PMPADDR0 : wmask = PMPADDR_WMASK;
 			PMPADDR1 : wmask = PMPADDR_WMASK;
@@ -678,6 +681,7 @@ module csrunit (
 			mcause   <= '0;
 			mtval    <= '0;
 			scounteren <= '0;
+			menvcfg_fiom <= 1'b0;
 			senvcfg_fiom <= 1'b0;
 			stvec <= '0;
 			sscratch <= '0;
@@ -927,6 +931,7 @@ module csrunit (
 							MTVAL    : mtval    <= wdata;
 							SSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata | mstatus & ~SSTATUS_WMASK);
 							SCOUNTEREN : scounteren <= wdata[31:0];
+							MENVCFG_ADDR : menvcfg_fiom <= wdata[0];
 							SENVCFG : senvcfg_fiom <= wdata[0];
 							STVEC : stvec <= wdata;
 							SSCRATCH : sscratch <= wdata;
