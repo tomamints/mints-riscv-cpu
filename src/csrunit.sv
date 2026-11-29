@@ -16,6 +16,9 @@ module csrunit (
 	input  logic [11:0] csr_addr,
 	input  logic [4:0]  rs1_addr,
 	input  UIntX rs1_data,
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+	input  UIntX vector_rs2_data,
+`endif
 	input  logic can_intr,
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
 	input  logic wrs_tw_timeout,
@@ -57,6 +60,13 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 	output logic [1:0] mem_pointer_mask,
 `endif
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+	input  logic hpm_retire,
+	input  PrivMode hpm_retire_mode,
+	input  logic hpm_fence,
+	input  logic hpm_load,
+	input  logic hpm_store,
+`endif
 	input  UInt64  minstret,
 	input  logic external_meip,
 	input  logic external_seip,
@@ -69,25 +79,38 @@ module csrunit (
 `else
 	localparam UIntX FP_FS_WMASK = '0;
 `endif
-	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+	localparam UIntX VS_WMASK = UIntX'(64'h600);
+`else
+	localparam UIntX VS_WMASK = '0;
+`endif
+	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK | VS_WMASK;
 	localparam UIntX MTVEC_WMASK  = 64'hffff_ffff_ffff_fffd; //MTVECは[1:0]はMODE設定
 	// Delegatable causes implemented by this M/S/U, Sv39 core: 0–9, 12, 13, 15.
 	localparam UIntX MEDELEG_WMASK = UIntX'(64'h0000_0000_0000_b3ff);
-	localparam UIntX MIDELEG_WMASK  = UIntX'(64'h0000_0000_0000_0222);
-	localparam UIntX MCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007);
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+	localparam UIntX LCOFI_MASK = UIntX'(1) << 13;
+	localparam UIntX HPM_ENABLE_MASK = UIntX'(64'h78); // counters 3–6
+`else
+	localparam UIntX LCOFI_MASK = '0;
+	localparam UIntX HPM_ENABLE_MASK = '0;
+`endif
+	localparam UIntX LCOFI_CAUSE = UIntX'(64'h8000_0000_0000_000d);
+	localparam UIntX MIDELEG_WMASK  = UIntX'(64'h0000_0000_0000_0222) | LCOFI_MASK;
+	localparam UIntX MCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007) | HPM_ENABLE_MASK;
 	localparam UIntX MSCRATCH_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MEPC_WMASK   = 64'hffff_ffff_ffff_fffe;
 	localparam UIntX MCAUSE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MTVAL_WMASK  = 64'hffff_ffff_ffff_ffff;
-	localparam UIntX MIP_WMASK  = UIntX'(64'h0000_0000_0000_0222);
-	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa);
+	localparam UIntX MIP_WMASK  = UIntX'(64'h0000_0000_0000_0222) | LCOFI_MASK;
+	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa) | LCOFI_MASK;
 	localparam UIntX MCYCLE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MINSTRET_WMASK = 64'hffff_ffff_ffff_ffff;
-	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122) | FP_FS_WMASK;
-	// The supervisor can acknowledge SSIP, not STIP or SEIP.
-	localparam UIntX SIP_WMASK      = UIntX'(64'h0000_0000_0000_0002);
-	localparam UIntX SIE_WMASK      = UIntX'(64'h0000_0000_0000_0222);
-	localparam UIntX SCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007);
+	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122) | FP_FS_WMASK | VS_WMASK;
+	// The supervisor can acknowledge SSIP and LCOFIP, not STIP or SEIP.
+	localparam UIntX SIP_WMASK      = UIntX'(64'h0000_0000_0000_0002) | LCOFI_MASK;
+	localparam UIntX SIE_WMASK      = UIntX'(64'h0000_0000_0000_0222) | LCOFI_MASK;
+	localparam UIntX SCOUNTEREN_WMASK  = UIntX'(64'h0000_0000_0000_0007) | HPM_ENABLE_MASK;
 	localparam UIntX SENVCFG_WMASK = UIntX'(1); // FIOM
 	localparam UIntX STVEC_WMASK  = 64'hffff_ffff_ffff_fffd;
 	localparam UIntX SSCRATCH_WMASK = 64'hffff_ffff_ffff_ffff;
@@ -98,8 +121,8 @@ module csrunit (
 	localparam logic [3:0] SATP_MODE_BARE = 4'd0;
 	localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
 
-	// Implement the HPM CSR address ranges with zero active counters.
-	// The read-only counter view is gated by privilege and counter enables.
+	// Unimplemented HPM slots remain WARL-zero. The user counter view
+	// is gated by the corresponding bits of mcounteren and scounteren.
 	localparam logic [11:0] MENVCFG_ADDR         = 12'h30a;
 	localparam logic [11:0] MCOUNTINHIBIT_ADDR   = 12'h320;
 	localparam logic [11:0] MHPMEVENT_FIRST_ADDR = 12'h323;
@@ -217,13 +240,11 @@ module csrunit (
 	assign csr_implemented = csr_is_implemented(csr_addr);
 
 	logic csr_is_menvcfg;
-	logic csr_is_mcountinhibit;
 	logic csr_is_mhpmevent;
 	logic csr_is_mhpmcounter;
 	logic csr_is_hpmcounter;
 
 	assign csr_is_menvcfg = (csr_addr == MENVCFG_ADDR);
-	assign csr_is_mcountinhibit = (csr_addr == MCOUNTINHIBIT_ADDR);
 	assign csr_is_mhpmevent =
 		(csr_addr >= MHPMEVENT_FIRST_ADDR) &&
 		(csr_addr <= MHPMEVENT_LAST_ADDR);
@@ -256,6 +277,60 @@ module csrunit (
 	wire expt_fp_rm = 1'b0;
 `endif
 
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+	// VLEN=128, ELEN=64. Leave misa.V clear until vector data execution exists.
+	localparam logic [11:0] VSTART_ADDR = 12'h008, VXSAT_ADDR = 12'h009,
+		VXRM_ADDR = 12'h00a, VCSR_ADDR = 12'h00f,
+		VL_ADDR = 12'hc20, VTYPE_ADDR = 12'hc21, VLENB_ADDR = 12'hc22;
+	localparam UIntX VILL = UIntX'(1) << (XLEN - 1);
+	UIntX vtype, vtype_request, next_vtype, avl;
+	logic [7:0] vl, next_vl;
+	logic [6:0] vstart;
+	logic [2:0] vcsr;
+
+	function automatic logic csr_is_vector(input logic [11:0] addr);
+		return addr == VSTART_ADDR || addr == VXSAT_ADDR || addr == VXRM_ADDR ||
+			addr == VCSR_ADDR || addr == VL_ADDR || addr == VTYPE_ADDR || addr == VLENB_ADDR;
+	endfunction
+
+	wire expt_vector_off = mstatus[10:9] == 2'b00 &&
+		(inst_is_vset(ctrl) || (ctrl.is_csr && csr_is_vector(csr_addr)));
+
+	function automatic logic [7:0] vlmax_of(input UIntX vt);
+		int lmul, sew, exponent;
+		// LMUL is a signed log2. -4 is reserved. SEW=8<<vsew.
+		lmul = int'($signed(vt[2:0]));
+		sew = int'(vt[5:3]);
+		exponent = 4 + lmul - sew;
+		if (vt[XLEN-1:8] != '0 || lmul == -4 || sew > 3 ||
+			(lmul < 0 && sew > 3+lmul)) return '0;
+		return 8'(1 << exponent);
+	endfunction
+
+	always_comb begin
+		logic [7:0] max_vl;
+		logic keep_vl;
+		keep_vl = 1'b0;
+		if (&inst_bits[31:30]) begin // vsetivli
+			vtype_request = UIntX'(inst_bits[29:20]);
+			avl = UIntX'(inst_bits[19:15]);
+		end else begin
+			vtype_request = inst_bits[31] ? vector_rs2_data : UIntX'(inst_bits[30:20]);
+			keep_vl = rs1_addr == '0 && rd_addr == '0;
+			avl = rs1_addr != '0 ? rs1_data : (keep_vl ? UIntX'(vl) : '1);
+		end
+		max_vl = vlmax_of(vtype_request);
+		if (max_vl == '0 || (keep_vl && max_vl != vlmax_of(vtype))) begin
+			next_vtype = VILL;
+			next_vl = '0;
+		end else begin
+			next_vtype = vtype_request;
+			next_vl = avl > UIntX'(max_vl) ? max_vl : 8'(avl);
+		end
+	end
+`else
+	wire expt_vector_off = 1'b0;
+`endif
 	// expt_write_readonly_csr: 書き込み系で、書き込み禁止CSRにアクセスしたとき
 	logic expt_write_readonly_csr;
 	assign expt_write_readonly_csr =
@@ -270,15 +345,14 @@ module csrunit (
 		(csr_addr == CYCLE)   ? !mcounteren[0] :
 		(csr_addr == TIME)    ? !mcounteren[1] :
 		(csr_addr == INSTRET) ? !mcounteren[2] :
-		// The HPM enable bits in mcounteren are hardwired to zero.
-		csr_is_hpmcounter;
+		(csr_is_hpmcounter && !mcounteren[csr_addr[4:0]]);
 
 	logic zicntr_denied_U;
 	assign zicntr_denied_U =
 		(csr_addr == CYCLE)   ? !scounteren[0] :
 		(csr_addr == TIME)    ? !scounteren[1] :
 		(csr_addr == INSTRET) ? !scounteren[2] :
-										1'b0;
+		(csr_is_hpmcounter && !scounteren[csr_addr[4:0]]);
 
 	assign expt_zicntr_priv =
 		is_wsc &&
@@ -406,10 +480,10 @@ module csrunit (
 	UIntX mstatus_read;
 	always_comb begin
 		mstatus_read = mstatus;
-`ifdef SVCPU_EXPERIMENTAL_FP_STATE
-		// SD is a read-only summary. Neither VS nor XS is implemented.
-		mstatus_read[XLEN-1] = mstatus[14:13] == 2'b11;
-`endif
+		// SD is a read-only summary of dirty extension state.
+		mstatus_read[XLEN-1] =
+			((FP_FS_WMASK != 0) && mstatus[14:13] == 2'b11) ||
+			((VS_WMASK != 0) && mstatus[10:9] == 2'b11);
 	end
 	assign sstatus = mstatus_read & SSTATUS_RMASK;
 	UInt32 scounteren;
@@ -440,6 +514,7 @@ module csrunit (
 		interrupt_pending_mmode[9] ? SUPERVISOR_EXTERNAL_INTERRUPT :
 		interrupt_pending_mmode[1] ? SUPERVISOR_SOFTWARE_INTERRUPT :
 		interrupt_pending_mmode[5] ? SUPERVISOR_TIMER_INTERRUPT :
+		interrupt_pending_mmode[13] ? LCOFI_CAUSE :
 							UIntX'(0);
 
 	//Interrupt to S-mode
@@ -453,6 +528,7 @@ module csrunit (
 		interrupt_pending_smode[9] ? SUPERVISOR_EXTERNAL_INTERRUPT :
 		interrupt_pending_smode[1] ? SUPERVISOR_SOFTWARE_INTERRUPT :
 		interrupt_pending_smode[5] ? SUPERVISOR_TIMER_INTERRUPT :
+		interrupt_pending_smode[13] ? LCOFI_CAUSE :
 							UIntX'(0);
 
 
@@ -474,12 +550,12 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_off || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
+		end else if (expt_unimplemented_csr || expt_vector_off || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -619,17 +695,34 @@ module csrunit (
 			CYCLE   : rdata = mcycle;
 			TIME    : rdata = aclint.mtime;
 			INSTRET : rdata = minstret;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+			VSTART_ADDR : rdata = UIntX'(vstart);
+			VXSAT_ADDR : rdata = UIntX'(vcsr[0]);
+			VXRM_ADDR : rdata = UIntX'(vcsr[2:1]);
+			VCSR_ADDR : rdata = UIntX'(vcsr);
+			VL_ADDR : rdata = UIntX'(vl);
+			VTYPE_ADDR : rdata = vtype;
+			VLENB_ADDR : rdata = UIntX'(16);
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+			SCOUNTOVF_ADDR: rdata = scountovf;
+			MCOUNTINHIBIT_ADDR: rdata = hpm_inhibit;
+`endif
 			default: begin
-				if (csr_is_mcountinhibit ||
-					csr_is_mhpmevent ||
-					csr_is_mhpmcounter ||
-					csr_is_hpmcounter) begin
-					rdata = '0;
-				end else begin
-					rdata = '0;
+				rdata = '0;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+				if (hpm_addr_supported) begin
+					if (csr_is_mhpmevent) rdata = hpm_event_view[hpm_index];
+					if (csr_is_mhpmcounter || csr_is_hpmcounter)
+						rdata = hpm_counter_view[hpm_index];
 				end
+`endif
 			end
 		endcase
+
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		if (inst_is_vset(ctrl)) rdata = UIntX'(next_vl);
+`endif
 
 		// write mask
 		case (csr_addr)
@@ -670,22 +763,28 @@ module csrunit (
 			STVEC : wmask = STVEC_WMASK;
 			SSCRATCH : wmask = SSCRATCH_WMASK;
 			SEPC : wmask = SEPC_WMASK;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+			VSTART_ADDR : wmask = UIntX'(127);
+			VCSR_ADDR : wmask = UIntX'(7);
+			VXRM_ADDR : wmask = UIntX'(3);
+			VXSAT_ADDR : wmask = UIntX'(1);
+`endif
 			SCAUSE : wmask = SCAUSE_WMASK;
 			STVAL : wmask = STVAL_WMASK;
 			SIP : wmask = SIP_WMASK & mideleg;
 			SIE : wmask = SIE_WMASK & mideleg;
 			SATP : wmask = SATP_WMASK;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+			MCOUNTINHIBIT_ADDR: wmask = HPM_ENABLE_MASK;
+`endif
 			default: begin
-				// HPM CSRs are implemented as WARL-zero registers while the
-				// reference model is configured with zero active counters.
-				if (csr_is_mcountinhibit ||
-					csr_is_mhpmevent ||
-					csr_is_mhpmcounter ||
-					csr_is_hpmcounter) begin
-					wmask = '0;
-				end else begin
-					wmask = '0;
+				wmask = '0;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+				if (hpm_addr_supported) begin
+					if (csr_is_mhpmcounter) wmask = '1;
+					if (csr_is_mhpmevent) wmask = HPM_EVENT_MASK;
 				end
+`endif
 			end
 		endcase
 
@@ -727,7 +826,88 @@ module csrunit (
 	UIntX setstip;
 	assign setstip = {{(XLEN - 6){1'b0}}, (aclint.setstip && !menvcfg_stce), 5'b0 };
 	UIntX set_s_interrupt_pending;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+	localparam logic [11:0] SCOUNTOVF_ADDR = 12'hda0;
+	// OF, MINH, SINH, UINH, and the event selector. Bits 59:58
+	// read zero without H, and the remaining reserved bits read zero.
+	localparam UIntX HPM_EVENT_MASK = UIntX'(64'hf000_0000_0000_0007);
+	localparam logic [2:0] HPM_FENCE = 3'd1, HPM_CYCLE = 3'd2, HPM_RETIRE = 3'd3,
+		HPM_LOAD = 3'd4, HPM_STORE = 3'd5;
+	UIntX hpm_counter [4], hpm_counter_view [4];
+	UIntX hpm_event [4], hpm_event_view [4];
+	UIntX hpm_inhibit, scountovf;
+	logic [3:0] hpm_wrap;
+	wire hpm_addr_supported = csr_addr[4:0] >= 5'd3 && csr_addr[4:0] <= 5'd6;
+	wire [1:0] hpm_index = 2'(csr_addr[4:0] - 5'd3);
+	wire hpm_write = valid && csr_write_en && !raise_trap;
+
+	assign set_s_interrupt_pending = setssip | setstip | ((|hpm_wrap) ? LCOFI_MASK : '0);
+
+	for (genvar n = 0; n < 4; n++) begin : gen_hpm
+		PrivMode event_mode;
+		logic event_fire, tick;
+		UIntX counter_next;
+
+		always_comb begin
+			event_mode = hpm_retire_mode;
+			case (hpm_event[n][2:0])
+				HPM_FENCE: event_fire = hpm_retire && hpm_fence;
+				HPM_CYCLE: begin
+					event_mode = mode;
+					event_fire = 1'b1;
+				end
+				HPM_RETIRE: event_fire = hpm_retire;
+				HPM_LOAD: event_fire = hpm_retire && hpm_load;
+				HPM_STORE: event_fire = hpm_retire && hpm_store;
+				default: event_fire = 1'b0;
+			endcase
+			tick = event_fire && !hpm_inhibit[n+3] &&
+				!((event_mode == M && hpm_event[n][62]) ||
+				  (event_mode == S && hpm_event[n][61]) ||
+				  (event_mode == U && hpm_event[n][60]));
+		end
+
+		assign counter_next = hpm_counter[n] + UIntX'(tick);
+		assign hpm_wrap[n] = tick && (&hpm_counter[n]) && !hpm_event[n][63];
+		// Forward older instructions retiring this cycle to the CSR in MEM.
+		// Cycle events instead expose the sampled counter, like mcycle.
+		wire forward_retire = hpm_event[n][2:0] != HPM_CYCLE;
+		assign hpm_counter_view[n] = forward_retire ? counter_next : hpm_counter[n];
+		assign hpm_event_view[n] = hpm_event[n] |
+			((forward_retire && hpm_wrap[n]) ? (UIntX'(1) << 63) : '0);
+
+		always_ff @(posedge clk or negedge rst) begin
+			if (!rst) begin
+				hpm_counter[n] <= '0;
+				hpm_event[n] <= '0;
+			end else begin
+				hpm_counter[n] <= counter_next;
+				if (hpm_write && hpm_index == 2'(n) && hpm_addr_supported) begin
+					if (csr_is_mhpmcounter) hpm_counter[n] <= wdata;
+					if (csr_is_mhpmevent)
+						hpm_event[n] <= (wdata & HPM_EVENT_MASK) |
+							(hpm_wrap[n] ? (UIntX'(1) << 63) : '0);
+				end
+				if (hpm_wrap[n]) hpm_event[n][63] <= 1'b1;
+			end
+		end
+	end
+
+	always_comb begin
+		scountovf = '0;
+		for (int n = 0; n < 4; n++) begin
+			scountovf[n+3] = hpm_event_view[n][63] && (mode == M || mcounteren[n+3]);
+		end
+	end
+
+	always_ff @(posedge clk or negedge rst) begin
+		if (!rst) hpm_inhibit <= '0;
+		else if (hpm_write && csr_addr == MCOUNTINHIBIT_ADDR)
+			hpm_inhibit <= wdata & HPM_ENABLE_MASK;
+	end
+`else
 	assign set_s_interrupt_pending = setssip | setstip;
+`endif
 
 	Addr xepc;
 
@@ -746,6 +926,12 @@ module csrunit (
 	always_ff @(posedge clk or negedge rst) begin
 		if (!rst) begin
 			mode     <=  M;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+			vstart <= '0;
+			vcsr <= '0;
+			vtype <= VILL;
+			vl <= '0;
+`endif
 			mstatus  <=  MSTATUS_UXL | MSTATUS_SXL;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 			fcsr     <= '0;
@@ -952,6 +1138,23 @@ module csrunit (
 					end
 					mode <= trap_mode_next;
 				end else begin
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+					if (inst_is_vset(ctrl)) begin
+						vl <= next_vl;
+						vtype <= next_vtype;
+						vstart <= '0;
+						mstatus[10:9] <= 2'b11;
+					end else if (csr_write_en && csr_is_vector(csr_addr)) begin
+						mstatus[10:9] <= 2'b11;
+						case (csr_addr)
+							VSTART_ADDR: vstart <= wdata[6:0];
+							VCSR_ADDR: vcsr <= wdata[2:0];
+							VXRM_ADDR: vcsr[2:1] <= wdata[1:0];
+							VXSAT_ADDR: vcsr[0] <= wdata[0];
+							default: ;
+						endcase
+					end
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 					if (fp_fpr_write_commit || (csr_write_en && csr_is_fp(csr_addr)))
 						mstatus[14:13] <= 2'b11;
@@ -1122,6 +1325,9 @@ module csrunit (
 				return 1'b1;
 			end
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+			if (csr_is_vector(addr)) return 1'b1;
+`endif
 			if ((addr == MENVCFG_ADDR) ||
 				(addr == MCOUNTINHIBIT_ADDR) ||
 				(addr == PMPCFG2_ADDR) ||
@@ -1169,6 +1375,9 @@ module csrunit (
 					SCOUNTEREN,
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 					STIMECMP_ADDR,
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+					SCOUNTOVF_ADDR,
 `endif
 					SENVCFG,
 					SSCRATCH,

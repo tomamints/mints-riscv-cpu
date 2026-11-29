@@ -30,13 +30,20 @@ readonly_write:
     j fail
 
 #elif defined(TEST_hpm_s) || defined(TEST_hpm_u)
-    /* Check that the machine view exists and that HPM3 cannot be enabled. */
-    csrr t0, 0xc03
+    /* An unimplemented slot has a zero M-mode view and no enable bits. */
+#if EXPECT_SSCOFPMF
+#define DISABLED_HPM 0xc07
+    li t1, 128
+#else
+#define DISABLED_HPM 0xc03
+    li t1, 8
+#endif
+    csrr t0, DISABLED_HPM
     bnez t0, fail
-    csrsi mcounteren, 8
+    csrs mcounteren, t1
     csrr t0, mcounteren
     bnez t0, fail
-    csrsi scounteren, 8
+    csrs scounteren, t1
     csrr t0, scounteren
     bnez t0, fail
 
@@ -56,7 +63,7 @@ readonly_write:
     csrw mepc, s0
     mret
 hpm_read:
-    csrr t0, 0xc03
+    csrr t0, DISABLED_HPM
     j fail
 
 #elif defined(TEST_csr_views)
@@ -126,7 +133,7 @@ scounteren_supervisor:
     li t0, -1
     csrw scounteren, t0
     csrr t1, scounteren
-    li t0, 7
+    li t0, (7 | (EXPECT_SSCOFPMF * 0x78))
     bne t0, t1, fail
     csrwi scounteren, 5
     csrr t1, scounteren

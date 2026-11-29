@@ -15,6 +15,19 @@ elif [[ $# -gt 1 || ${1:-} == --replay ]]; then
     echo "Usage: $0 [path-to-act4-checkout] | --replay ACT4_RUN_DIR" >&2
     exit 2
 fi
+source=
+if [[ -z $replay && $# -eq 1 ]]; then
+    source=$(cd "$1" && pwd -P)
+    source_root=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null) || source_root=
+    if [[ -z $source_root || $(cd "$source_root" && pwd -P) != "$source" ]]; then
+        echo "Pass the root of an ACT4 Git checkout, or use --replay for a generated run." >&2
+        exit 2
+    fi
+    if [[ ! -f "$source/framework/src/act/select_tests.py" ]]; then
+        echo "ACT4 framework not found in the supplied checkout." >&2
+        exit 2
+    fi
+fi
 profile=${ACT4_PROFILE:-rv64imac}
 if [[ -n $replay ]]; then
     fixture_profile=rv64imac
@@ -27,39 +40,27 @@ if [[ -n $replay ]]; then
     fi
     profile=$fixture_profile
 fi
-external_irq=${ACT4_EXT_IRQ:-0}
-if [[ -n $replay ]]; then
-    fixture_external_irq=0
-    if [[ -f "$replay/external-irq" ]]; then
-        fixture_external_irq=$(cat "$replay/external-irq")
+fixture_flag() {
+    local variable=$1 file=$2 value fixture
+    value=${!variable:-0}
+    if [[ -n $replay ]]; then
+        fixture=0
+        if [[ -f "$replay/$file" ]]; then fixture=$(cat "$replay/$file"); fi
+        if [[ -n ${!variable:-} && $value != "$fixture" ]]; then
+            echo "$variable=$value disagrees with the fixture value $fixture" >&2
+            return 2
+        fi
+        value=$fixture
     fi
-    if [[ -n ${ACT4_EXT_IRQ:-} && $external_irq != "$fixture_external_irq" ]]; then
-        echo "ACT4_EXT_IRQ=$external_irq disagrees with the fixture value $fixture_external_irq" >&2
-        exit 2
-    fi
-    external_irq=$fixture_external_irq
-fi
-case "$external_irq" in
-    0|1) ;;
-    *) echo "ACT4_EXT_IRQ must be 0 or 1" >&2; exit 2 ;;
-esac
-
-svpbmt=${ACT4_SVPBMT:-0}
-if [[ -n $replay ]]; then
-    fixture_svpbmt=0
-    if [[ -f "$replay/svpbmt" ]]; then
-        fixture_svpbmt=$(cat "$replay/svpbmt")
-    fi
-    if [[ -n ${ACT4_SVPBMT:-} && $svpbmt != "$fixture_svpbmt" ]]; then
-        echo "ACT4_SVPBMT=$svpbmt disagrees with the fixture value $fixture_svpbmt" >&2
-        exit 2
-    fi
-    svpbmt=$fixture_svpbmt
-fi
-case "$svpbmt" in
-    0|1) ;;
-    *) echo "ACT4_SVPBMT must be 0 or 1" >&2; exit 2 ;;
-esac
+    case "$value" in
+        0|1) printf '%s\n' "$value" ;;
+        *) echo "$variable must be 0 or 1" >&2; return 2 ;;
+    esac
+}
+external_irq=$(fixture_flag ACT4_EXT_IRQ external-irq)
+svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
+sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
+zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
 
 default_cache_block_bytes=32
 case "$profile" in
@@ -75,6 +76,7 @@ case "$cache_block_bytes" in
 esac
 case "$profile" in
     rv64imac) default_suites=all ;;
+    rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
     rv64zfa)
@@ -94,9 +96,11 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, or rv64rva23scalar" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, or rv64rva23scalar" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
+if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
+if [[ $zicclsm == 1 && $default_suites != all ]]; then default_suites+=,Zicclsm; fi
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
@@ -104,14 +108,15 @@ echo "ACT4 output $out"
 printf '%s\n' "$profile" > "$out/profile"
 printf '%s\n' "$external_irq" > "$out/external-irq"
 printf '%s\n' "$svpbmt" > "$out/svpbmt"
+printf '%s\n' "$sscofpmf" > "$out/sscofpmf"
+printf '%s\n' "$zicclsm" > "$out/zicclsm"
 printf '%s\n' "$cache_block_bytes" > "$out/cache-block-bytes"
 git rev-parse HEAD > "$out/mints-revision"
 git status --short --untracked-files=normal > "$out/mints-status"
 docker image inspect "$simulator" --format '{{.Id}}' > "$out/simulator-image"
 if [[ -n $replay ]]; then
     python3 tools/act4/compare.py stage "$replay" "$out"
-elif [[ $# -eq 1 ]]; then
-    source=$(cd "$1" && pwd)
+elif [[ -n $source ]]; then
     # Include local source edits while keeping generation in an isolated copy.
     mkdir "$out/source"
     tar -C "$source" --exclude=.git --exclude=.venv --exclude=.bundle \
@@ -130,6 +135,8 @@ if [[ -z $replay ]]; then
     prepare_args=(--profile "$profile" --cache-block-bytes "$cache_block_bytes")
     if [[ $external_irq == 1 ]]; then prepare_args+=(--external-irq); fi
     if [[ $svpbmt == 1 ]]; then prepare_args+=(--svpbmt); fi
+    if [[ $sscofpmf == 1 ]]; then prepare_args+=(--sscofpmf); fi
+    if [[ $zicclsm == 1 ]]; then prepare_args+=(--zicclsm); fi
     python3 tools/act4/prepare.py "$out/source" "$out/config" "${prepare_args[@]}"
     if [[ -n ${ACT4_IMAGE:-} ]]; then
         generator=$ACT4_IMAGE
@@ -158,7 +165,7 @@ printf '%s\n' "$generation_status" > "$out/generation-exit"
 printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
 docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
-    -e CACHE_BLOCK_BYTES="$cache_block_bytes" -e ACT4_EXT_IRQ="$external_irq" -e ACT4_SVPBMT="$svpbmt" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
+    -e CACHE_BLOCK_BYTES="$cache_block_bytes" -e ACT4_EXT_IRQ="$external_irq" -e ACT4_SVPBMT="$svpbmt" -e ACT4_SSCOFPMF="$sscofpmf" -e ACT4_ZICCLSM="$zicclsm" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
 if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile != rv64imac ]]; then

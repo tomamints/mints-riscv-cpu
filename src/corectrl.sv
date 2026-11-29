@@ -24,6 +24,10 @@ package corectrl;
 	} BitOp;
 `endif
 
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+	localparam logic [6:0] OP_VECTOR   = 7'h57;
+`endif
+
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	localparam logic [6:0] OP_FP       = 7'h53;
 	localparam logic [6:0] OP_LOAD_FP  = 7'h07;
@@ -230,6 +234,9 @@ package corectrl;
 		logic is_csr;   //CSR命令である
 		logic is_amo;   //AMO instruction
 		logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		logic is_vset;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_BITMANIP
 		BitOp bit_op;
 `endif
@@ -242,6 +249,14 @@ package corectrl;
 		CboOp cbo_op;
 `endif
 	}InstCtrl;
+
+	function automatic logic inst_is_vset(input InstCtrl ctrl);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		return ctrl.is_vset;
+`else
+		return 1'b0;
+`endif
+	endfunction
 
 	function automatic CboOp inst_cbo(input InstCtrl ctrl);
 `ifdef SVCPU_EXPERIMENTAL_CMO

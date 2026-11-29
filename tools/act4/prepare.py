@@ -11,15 +11,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     parser.add_argument("--svpbmt", action="store_true")
+    parser.add_argument("--sscofpmf", action="store_true")
+    parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
     scalar_enabled = args.profile in ("rv64scalar", "rv64rva23scalar")
     rva23dev = args.profile in ("rv64rva23dev", "rv64rva23scalar")
     rva23extra = args.profile == "rv64rva23scalar"
+    pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     fp_enabled = scalar_enabled or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or args.profile == "rv64zfhmin"
     zfa_enabled = scalar_enabled or args.profile == "rv64zfa"
@@ -35,6 +38,11 @@ def main():
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
         shutil.copyfile(here / name, output / name)
     irq_base = 0x0D000000
+    if pma_audit:
+        config_path = output / "mints-rv64.yaml"
+        audit_extensions = "".join('  - { name: %s, version: "= 1.0.0" }\n' % name for name in pma_audit)
+        config_path.write_text(config_path.read_text().replace(
+            "implemented_extensions:\n", "implemented_extensions:\n" + audit_extensions))
     if args.external_irq:
         macros = output / "rvmodel_macros.h"
         macros.write_text(f"#define MINTS_ACT4_SIG_ADDR {irq_base + 4:#010x}\n" + macros.read_text())
@@ -86,6 +94,33 @@ def main():
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text().replace(
             "implemented_extensions:\n", 'implemented_extensions:\n  - { name: Svpbmt, version: "= 1.0.0" }\n'))
+    if args.zicclsm:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(config_path.read_text().replace(
+            "implemented_extensions:\n", 'implemented_extensions:\n  - { name: Zicclsm, version: "= 1.0.0" }\n'))
+    if args.sscofpmf:
+        config_path = output / "mints-rv64.yaml"
+        cfg = config_path.read_text().replace("implemented_extensions:\n", """implemented_extensions:
+  - { name: Zihpm, version: "= 2.0.0" }
+  - { name: Sscofpmf, version: "= 1.0.0" }
+""")
+
+        def set_yaml_bits(match):
+            bits = match.group(2).split(", ")
+            for bit in (13,) if match.group(1) == "MIDELEG_DELEGATABLE" else range(3, 7):
+                bits[bit] = "true"
+            return f"  {match.group(1)}: [{', '.join(bits)}]"
+
+        cfg = cfg.replace("params:\n", "params:\n  HPM_EVENTS: [0, 1, 2, 3, 4, 5]\n" +
+                          "".join(f"  HPM_COUNTER{n}_WIDTH: 64\n" for n in range(3, 7)))
+        config_path.write_text(re.sub(
+            r"^  (MIDELEG_DELEGATABLE|COUNTINHIBIT_EN|HPM_COUNTER_EN|MCOUNTENABLE_EN|SCOUNTENABLE_EN): \[([^\]]+)\]$",
+            set_yaml_bits, cfg, flags=re.MULTILINE))
+        macros = output / "rvmodel_macros.h"
+        macros.write_text(
+            "#define RVMODEL_HPM_COUNTER 3\n"
+            "#define RVMODEL_MHPMEVENT_VAL 1\n"
+            "#define RVMODEL_MHPMEVENT_CODE(_R1, _R2) fence rw, rw\n" + macros.read_text())
     if b_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -118,6 +153,16 @@ def main():
     base["stvec"]["vectored"]["supported"] = True
     base["mideleg"]["delegatable_bits"]["value"] = "0x222"
     base["medeleg"]["delegatable_bits"]["value"] = "0xb3ff"
+    if args.sscofpmf:
+        base["hpmevent_width_bits"] = 3
+        base["writable_hpm_counters"]["value"] = "0x78"
+        base["mcountinhibit"]["writable_bits"]["value"] = "0x78"
+        for csr in ("mcounteren", "scounteren"):
+            base[f"{csr}_writable_bits"]["value"] = "0x7f"
+        base["mideleg"]["delegatable_bits"]["value"] = "0x2222"
+        config["platform"]["event_selectors"] = [
+            {"event": "EV_FENCE", "selector": {"len": 64, "value": "0x1"}}
+        ]
     base["mstatus"]["fs_legal_states"] = "ExtContext_FourState" if fp_enabled else "ExtContext_Off"
     if fp_enabled:
         base["reserved_behavior"]["fcsr_rm"] = "Fcsr_RM_Illegal"
@@ -138,6 +183,12 @@ def main():
         config["platform"]["simple_interrupt_generator"].update(supported=True, base=irq_base)
     extensions = config["extensions"]
     extensions["Svpbmt"]["supported"] = args.svpbmt
+    extensions["Sscofpmf"]["supported"] = args.sscofpmf
+    if args.sscofpmf:
+        extensions["Zihpm"]["supported"] = True
+    for name in pma_audit:
+        if name in extensions:
+            extensions[name]["supported"] = True
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = fp_enabled
     extensions["Zfhmin"]["supported"] = zfhmin_enabled

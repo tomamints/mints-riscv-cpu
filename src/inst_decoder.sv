@@ -40,6 +40,11 @@ module inst_decoder(
 	assign f3 = bits[14:12];
 	//bitsで送られてきた内容をそれぞれ判定用の変数に割り当てる
 
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+	// Only configuration instructions are implemented in this experiment.
+	wire vset = op == OP_VECTOR && f3 == 3'b111 &&
+		(!bits[31] || bits[30] || f7 == 7'b1000000);
+`endif
 	localparam T = 1'b1;
 	localparam F = 1'b0;
 
@@ -310,6 +315,9 @@ module inst_decoder(
 `endif
 			OP_FP, OP_LOAD_FP, OP_STORE_FP: valid_pre = fp_op != FP_NONE;
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+			OP_VECTOR: valid_pre = vset;
+`endif
 			OP_SYSTEM: begin
 				valid_pre =
 `ifdef SVCPU_EXPERIMENTAL_MOP
@@ -384,6 +392,9 @@ module inst_decoder(
 `endif
 
 		ctrl.is_csr = F;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		ctrl.is_vset = vset;
+`endif
 
 		ctrl.is_amo = F;
 `ifdef SVCPU_EXPERIMENTAL_CMO
@@ -458,6 +469,12 @@ module inst_decoder(
 		end
 		OP_STORE_FP: begin
 			ctrl.itype = INST_S;
+		end
+`endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		OP_VECTOR: begin
+			ctrl.itype = INST_R;
+			ctrl.rwb_en = vset;
 		end
 `endif
 		OP_SYSTEM:begin

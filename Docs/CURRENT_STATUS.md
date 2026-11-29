@@ -56,34 +56,38 @@ for which a related facility exists but the profile guarantee is unproven.
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
 | F, D | Experimental | The RV64GC simulator advertises F/D and passes [204/204 ACT4 cases](TEST_STATUS.md#experimental-rv64gc-act4) across F, D and Zcd. Seeded results and flags match Spike. The [Linux LP64D call and two-task FP context test](TEST_STATUS.md#linux-lp64d-context-switching) pass. Full conformance is not established |
 | B (Zba, Zbb, Zbs); Zcb | Experimental | The opt-in simulator passes [52/52 ACT4 cases](TEST_STATUS.md#experimental-bit-manipulation-and-zcb). This does not change the default RV64IMAC build and has not been tested on FPGA |
-| V, Zvfhmin, Zvbb, Zvkt | Missing | Vector register state and restart behavior, memory operations, and vector ISA/differential testing. Test the Zvkt timing guarantee separately |
+| V | Partial | Opt-in [vector configuration instructions and CSRs](TEST_STATUS.md#experimental-vector-configuration). The vector register file, execution, and restartable memory operations are not implemented |
+| Zvfhmin, Zvbb, Zvkt | Missing | Require vector execution, including independent timing checks for Zvkt |
 | Zfhmin | Experimental | Binary16 loads, stores, moves and conversions to and from binary32 and binary64 pass [14/14 ACT4 cases](TEST_STATUS.md#experimental-zfhmin). Native half-precision arithmetic is not included |
 | Zfa | Experimental | RV64 F/D immediate constants, rounding, NaN-propagating min/max, quiet comparisons and modular conversion pass [26/26 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |
 | Zimop, Zcmop | Experimental | 40 zero-writing MOPs and 8 compressed MOPs pass [48/48 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |
 | Zawrs | Experimental | WRS waits on the live LR reservation. Directed and ACT4 cases cover timeout, timer wakeup, invalidation by a DMA write and the lower-privilege TW exception |
 | Zihintpause, Zihintntl | Present as hints | Existing encodings preserve architectural behavior and pass the selected ACT4 cases. No locality-policy or power-saving effect is claimed |
-| Zihpm | Review | The HPM CSR ranges exist, with no active programmable HPM counters. Audit required user access and counter semantics against the profile |
-| Ziccif, Ziccrse, Ziccamoa, Zicclsm, Za64rs | Review | Validate instruction-fetch atomicity, LR/SC progress and reservation granularity, required atomics and misaligned memory behavior under the declared PMAs |
+| Zihpm | Experimental | Four selectable counters in the opt-in simulator. The default build still exposes inactive HPM slots. See [counter tests](TEST_STATUS.md#experimental-hardware-performance-counters) |
+| Zicclsm | Experimental | Opt-in Sv39 scalar accesses can cross between independently translated RAM pages. [Cross-page tests](TEST_STATUS.md#experimental-cross-page-misaligned-accesses) cover data integrity, fault addresses, and prevention of partial stores on permission faults |
+| Ziccif, Ziccrse, Ziccamoa, Za64rs | Review | Selected [main-memory ACT4 checks](TEST_STATUS.md#main-memory-and-trap-value-audit) pass. Full guarantees under contention and across platform agents remain unproven |
 | Zic64b | Experimental | The opt-in simulator uses naturally aligned 64-byte blocks in both caches. The default remains 32 bytes. [Cache block tests](TEST_STATUS.md#configurable-cache-block-size) cover the geometry and refill behavior |
 | Zicbom, Zicboz | Experimental | Write-through D-cache maintenance, block zeroing, and M/S environment CSR controls. Directed tests and the [development ACT4 slice](TEST_STATUS.md#rva23-development-slice) check memory effects and trap behavior |
 | Zicbop | Present as ignored hints | The three prefetch encodings pass ACT4 and do not initiate memory accesses in this implementation |
-| Zkt | Review | Establish data-independent latency for instructions covered by the extension. Functional test passes do not show that guarantee |
+| Zkt | Review | The [scalar retirement timing regression](TEST_STATUS.md#scalar-zkt-timing-regression) checks the effect of different operands in Verilator. This is not a complete proof or a hardware claim |
 | Supm, Ssnpm | Partial | The non-H Ssnpm RTL masks explicit U-mode data addresses for PMLEN=7 or 16. Directed and ACT4 cases check privilege, MPRV and the MXR exemption. The application execution-environment interface for Supm and H-mode cases remain unverified |
 | Svbare, Sv39, Sstvecd | Present | Existing mode-switch, page-table and trap-vector tests; retain Linux boot as a regression |
 | Svade | Present | The existing Sv39 walker faults when software needs to update PTE A/D bits. The development ACT4 reference uses the same policy |
-| Ssccptr, Sstvala | Review | Existing hardware PTW and `stval` plumbing. Check the full required fault cases and PMAs |
+| Ssccptr, Sstvala | Review | The [selected ACT4 checks](TEST_STATUS.md#main-memory-and-trap-value-audit) pass for hardware page-table reads and S/U traps. Guest-mode trap values remain untested |
 | Ssu64xl | Present | `sstatus.UXL` exposes 64-bit UXLEN, as used by the Linux userspace |
-| Sscounterenw | Present for implemented counters | A directed regression checks writable `scounteren` bits for `cycle`, `time` and `instret` and their effect on U-mode access. Revisit when programmable counters are added |
+| Sscounterenw | Present for tested counters | Directed checks cover `cycle`, `time`, and `instret` with HPM off and programmable-counter access with HPM on |
 | Ss1p13 | Missing as a target | The current ACT4 target declares supervisor version 1.12. Audit the 1.13 requirements and move the declaration only with matched coverage |
 | Svinval, Svnapot | Experimental | SINVAL.VMA uses the conservative full TLB flush path. Legal 64 KiB NAPOT leaves are installed one 4 KiB slice at a time. ACT4 checks translation, reserved PTEs and S-mode TVM behavior |
 | Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |
-| Sscofpmf | Missing | Add programmable HPM counters, privilege filtering, interrupt delivery and overflow tests |
+| Sscofpmf | Experimental | Programmable counters support mode filters, sticky overflow, `scountovf`, and M/S overflow interrupt delivery. See [counter tests](TEST_STATUS.md#experimental-hardware-performance-counters) |
 | Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Missing | Add hypervisor state and two-stage translation. Verify guest traps, state-enable/counter behavior and each required guest translation mode |
 
 The experimental [integrated scalar ACT4 configuration](TEST_STATUS.md#integrated-scalar-act4)
 combines the existing scalar extensions in one simulator and passes 726/729.
-The [RVA23 development slice](TEST_STATUS.md#rva23-development-slice) extends that configuration with the features above and passes 796/799. Neither result establishes profile conformance.
+The [RVA23 development slice](TEST_STATUS.md#rva23-development-slice) extends that configuration with the features above and passes 796/799. With Svpbmt, Sscofpmf/Zihpm and
+Zicclsm added, the [experimental simulator passes 848/851](TEST_STATUS.md#experimental-hardware-performance-counters).
+Those counts do not establish profile conformance.
 
 The RVA23S64 audit is separate from the physical DE0-CV Linux results. The
 initial Zicond result is a simulator result. See

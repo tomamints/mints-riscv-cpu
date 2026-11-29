@@ -806,6 +806,150 @@ The extension is not enabled or advertised by the default Linux or FPGA
 profiles. Two-stage translation, Linux discovery, and FPGA timing have not
 been validated.
 
+## Experimental hardware performance counters
+
+`EXPERIMENTAL_SSCOFPMF=1` enables four 64-bit counters, HPM3 through HPM6.
+Each counter has its own event selector, M/S/U inhibition, software count
+inhibit, and sticky overflow flag. A wrap with overflow armed also sets the
+local interrupt pending bit. M-mode can delegate the interrupt to S-mode,
+which can acknowledge its delegated pending bit. Counter visibility follows
+`mcounteren` and `scounteren`. These facilities are not enabled in the usual
+Linux or FPGA builds, and neither an SBI PMU interface nor Linux `perf` is
+claimed.
+
+| Event selector | Counted event |
+| --- | --- |
+| 0 | Disabled |
+| 1 | Retired `FENCE` |
+| 2 | Core cycles |
+| 3 | Retired instructions |
+| 4 | Retired scalar loads |
+| 5 | Retired scalar stores |
+
+These are local selector values, not portable Linux event IDs. Retirement
+events use the privilege of the retiring instruction. The cycle event uses
+the current hart mode. The directed suite passes **3/3**, including handled
+M- and S-mode overflow interrupts, access-denial traps in S and U,
+inhibition, overflow acknowledgment and rearming. The ordinary directed
+suite passes **24/24** with the counters enabled and **24/24** without them.
+
+The opt-in integrated scalar simulator passes **848/851** with `Svpbmt`,
+`Sscofpmf`, and `Zicclsm` enabled. All **48** additional cases pass
+(**26/26** `Sscofpmf`, **2/2** `Zihpm`, **20/20** `Zicclsm`) and all **803**
+previous case outcomes are unchanged, including the three PMP differences.
+These are newly generated fixtures for the enabled extensions, not
+byte-identical replays. A separate M1 Pro Verilator run with these three
+features enabled and the legacy DTB/32 B geometry reaches
+`BUSYBOX-TEST-PASS` in Linux 6.12 with `riscv_clocksource`. That boot does not
+exercise Linux PMU discovery, Linux Supm, or new FPGA hardware.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-hpm test-rv64-directed EXPERIMENTAL_SSCOFPMF=1 \
+  OBJ_DIR=build/hpm-test/obj TEST_BUILD_DIR=build/hpm-test/test \
+  TEST_OUT=build/hpm-test/results
+
+ACT4_SSCOFPMF=1 ACT4_PROFILE=rv64rva23dev ACT4_SUITES=Zihpm,Sscofpmf \
+  bash tools/run-act4.sh
+
+ACT4_SSCOFPMF=1 ACT4_ZICCLSM=1 ACT4_SVPBMT=1 ACT4_EXT_IRQ=1 \
+  ACT4_PROFILE=rv64rva23scalar bash tools/run-act4.sh
+```
+
+Pass a riscv-arch-test Git checkout to generate from a custom revision.
+Use `--replay` with a finished run directory to reuse its recorded ELF
+contents and configuration.
+
+## Experimental cross-page misaligned accesses
+
+The baseline splits ordinary misaligned data accesses within a page but traps
+before attempting a second Sv39 translation. `EXPERIMENTAL_ZICCLSM=1` allows
+an access spanning two normal RAM pages, even when their physical pages are
+not adjacent. The data path translates and checks both parcels before
+issuing either data beat. A fault in the second translation or physical
+access reports the second virtual address. The feature does not make the
+two data beats atomic and does not extend misaligned atomics or MMIO.
+
+The directed test checks cold and warm translations, exact byte placement
+and sign extension, and no partial store when the second page is absent,
+read-only, denied by PMP, or mapped to device space. With Svpbmt enabled,
+it also checks a cacheable-to-NC load and I/O rejection. It passes at 32 B
+with normal RAM and at 64 B with the variable RAM-latency shim. An RV64GC
+build additionally passes cross-page `FLW`, `FSW`, `FLD`, and `FSD`.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-zicclsm test-rv64-svpbmt EXPERIMENTAL_ZICCLSM=1 \
+  EXPERIMENTAL_SVPBMT=1 CACHE_BLOCK_BYTES=64 \
+  OBJ_DIR=build/cross-page-test/obj TEST_BUILD_DIR=build/cross-page-test/test \
+  TEST_OUT=build/cross-page-test/results
+```
+
+Use a separate `OBJ_DIR`, `RAM_LATENCY_SHIM=1`, and the same
+`TEST_ARGS` as the [Svpbmt latency test](#experimental-svpbmt) for a repeat
+with request backpressure and delayed responses.
+
+## Scalar Zkt timing regression
+
+The [Zkt instruction list](https://docs.riscv.org/reference/isa/v20240411/unpriv/scalar-crypto.html#_data_independent_execution_latency_subset_zkt)
+defines data-independent execution timing for covered instructions, including
+multiply but not divide. `test-zkt-timing` runs identical machine code twice,
+once with a zero operand stream and once with corner cases and seeded
+random operands. It compares the full instruction and retirement-cycle
+sequence and verifies that the targeted instructions saw differing results,
+except for encodings whose output does not depend on the data.
+
+The default simulator matched all **6,863** retirement timestamps over
+**51 encodings × 64 iterations**. With the implemented Zbb overlap included,
+all **8,276** retirement timestamps match over **62 encodings × 64 iterations**.
+This is a regression for sampled operands and one execution schedule, not
+a proof for all inputs or a claim about physical side channels. No Zkt
+capability is advertised.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-zkt-timing OBJ_DIR=build/zkt-test/obj \
+  TEST_BUILD_DIR=build/zkt-test/test TEST_OUT=build/zkt-test/results
+```
+
+Set `EXPERIMENTAL_BITMANIP=1` with a separate `OBJ_DIR` to include the
+overlap with implemented Zbb encodings.
+
+## Experimental vector configuration
+
+`EXPERIMENTAL_VECTOR_CFG=1` enables the three `vset*` forms, vector
+configuration CSRs and `mstatus.VS` with a proposed VLEN of 128 and ELEN of
+64. The directed test covers legal and unsupported `vtype` values,
+length selection, scalar result forwarding, CSR permissions and sticky
+state aliases. It checks that `misa.V` is clear and that `vadd.vv` still
+traps. This simulator mode does not implement the vector register file,
+arithmetic, vector memory access or OS context switching.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-vector-cfg EXPERIMENTAL_VECTOR_CFG=1 \
+  OBJ_DIR=build/vector-cfg/obj TEST_BUILD_DIR=build/vector-cfg/test \
+  TEST_OUT=build/vector-cfg/results
+```
+
+## Main-memory and trap-value audit
+
+`ACT4_PROFILE=rv64pma` checks a bounded 128 MiB RV64IMAC simulator
+against the selected main-memory and trap-value tests. The pinned ACT4
+run passes **8/8**. It covers instruction fetch, a constrained LR/SC
+loop, atomics, the reservation-size check, hardware Sv39 page-table reads
+and three Sstvala files. The latter check S/U traps and page-fault
+addresses. Za128rs is included in the reference configuration as the
+upstream dependency of Za64rs, with no separate executable selected.
+
+```sh
+ACT4_PROFILE=rv64pma bash tools/run-act4.sh
+```
+
+This single-hart run does not establish fetch atomicity against other
+agents, LR/SC progress under all allowed contention, a general PMA
+contract, or Privileged Architecture 1.13 compliance.
+
 ## Historical architectural reference checks
 
 Recorded simulator passes include 61,610,275 and 61,282,110 compared instructions

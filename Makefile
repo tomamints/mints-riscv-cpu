@@ -57,11 +57,14 @@ EXPERIMENTAL_ZICBOZ ?= 0
 EXPERIMENTAL_ZICBOM ?= 0
 EXPERIMENTAL_SVNAPOT ?= 0
 EXPERIMENTAL_SVPBMT ?= 0
+EXPERIMENTAL_SSCOFPMF ?= 0
+EXPERIMENTAL_ZICCLSM ?= 0
+EXPERIMENTAL_VECTOR_CFG ?= 0
 EXPERIMENTAL_ZAWRS ?= 0
 EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -409,7 +412,7 @@ test-rv64-directed: $(SIM) bootrom-build
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-DEXPECT_ZICBOM=$(EXPERIMENTAL_ZICBOM) -DEXPECT_ZICBOZ=$(EXPERIMENTAL_ZICBOZ) \
-			-DEXPECT_SSTC=$(EXPERIMENTAL_SSTC) -DEXPECT_SSNPM=$(EXPERIMENTAL_SSNPM) -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
+			-DEXPECT_SSTC=$(EXPERIMENTAL_SSTC) -DEXPECT_SSNPM=$(EXPERIMENTAL_SSNPM) -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) -DEXPECT_SSCOFPMF=$(EXPERIMENTAL_SSCOFPMF) \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_arch.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
@@ -431,6 +434,49 @@ test-rv64-rva23-dev: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-rva23-dev --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-rva23-dev -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-vector-cfg
+test-rv64-vector-cfg: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_VECTOR_CFG)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-cfg
+	$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_vector_cfg.S \
+		-o $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin > $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-cfg --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-cfg -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-zkt-timing
+test-zkt-timing: $(SIM) bootrom-build
+	$(PYTHON) tools/test-zkt-timing.py $(SIM) $(BOOTROM) $(TEST_OUT)/zkt-timing \
+		--prefix $(RISCV_PREFIX) $(if $(filter 1,$(EXPERIMENTAL_BITMANIP)),--bitmanip) $(TEST_ARGS)
+
+.PHONY: test-rv64-hpm
+test-rv64-hpm: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_SSCOFPMF)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-hpm
+	set -e; for name in count overflow privilege; do \
+		elf=$(TEST_BUILD_DIR)/rv64-hpm/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_hpm.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-hpm --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-hpm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-zicclsm
+test-rv64-zicclsm: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_ZICCLSM)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-zicclsm
+	$(RISCV_GCC) -march=$(if $(filter 1,$(EXPERIMENTAL_RV64GC)),rv64imafdc_zicsr,rv64imac_zicsr) -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) -DEXPECT_RV64GC=$(EXPERIMENTAL_RV64GC) \
+		tb/sw/directed/rv64_zicclsm.S -o $(TEST_BUILD_DIR)/rv64-zicclsm/cross-page.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-zicclsm/cross-page.elf $(TEST_BUILD_DIR)/rv64-zicclsm/cross-page.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-zicclsm/cross-page.bin > $(TEST_BUILD_DIR)/rv64-zicclsm/cross-page.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-zicclsm --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-zicclsm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-svpbmt
 test-rv64-svpbmt: $(SIM) bootrom-build

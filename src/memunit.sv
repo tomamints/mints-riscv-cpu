@@ -91,7 +91,8 @@ module memunit (
 	logic [CBO_BEAT_BITS-1:0] cbo_beat;
 	Addr cbo_pa;
 	// Treat the aligned block as one PMP access before emitting any writes.
-	wire CboOp cbo_op = state == TranslateWait ? req_cbo_op : inst_cbo(ctrl);
+	CboOp cbo_op;
+	assign cbo_op = state == TranslateWait ? req_cbo_op : inst_cbo(ctrl);
 	wire cbo_access = cbo_op != CBO_NONE;
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 	wire cbo_maint = cbo_access && cbo_op != CBO_ZERO;
@@ -101,10 +102,25 @@ module memunit (
 		req_cbo_op != CBO_CLEAN && cbo_ram_line;
 `endif
 `else
-	wire CboOp req_cbo_op = CBO_NONE;
+	CboOp req_cbo_op;
+	assign req_cbo_op = CBO_NONE;
 `endif
 	Addr req_vaddr;
 	Addr req_paddr;
+	Addr split_pa, translation_va;
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+	logic req_crosses_page, translate_second;
+	Addr req_second_pa;
+	Addr second_va;
+	assign second_va = {req_vaddr[XLEN-1:12], 12'b0} + Addr'(4096);
+	assign translation_va = translate_second ? second_va : req_vaddr;
+	assign split_pa = req_crosses_page ? req_second_pa :
+		({req_paddr[XLEN-1:3], 3'b000} + Addr'(8));
+`else
+	wire req_crosses_page = 1'b0;
+	assign translation_va = req_vaddr;
+	assign split_pa = {req_paddr[XLEN-1:3], 3'b000} + Addr'(8);
+`endif
 	UIntX req_rs2;
 	logic [MEMBUS_DATA_WIDTH-1:0] req_wdata;
 	logic [(MEMBUS_DATA_WIDTH/8)-1:0] req_wmask;
@@ -137,15 +153,22 @@ module memunit (
 	Pbmt translation_pbmt, req_pbmt;
 	wire translated_uncached = translation_pbmt != PBMT_PMA;
 	wire saved_uncached = req_pbmt != PBMT_PMA;
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+	Pbmt req_second_pbmt;
+	wire split_uncached = req_crosses_page ? req_second_pbmt != PBMT_PMA : saved_uncached;
+`else
+	wire split_uncached = saved_uncached;
+`endif
 	wire translated_io = translation_pbmt == PBMT_IO;
 	// PTW and CBO management are not ordinary translated data requests.
 	assign pbmt_uncached = (state == TranslateWait && !translation_mem_valid &&
 		translation_rsp_valid && !translation_fault && req_cbo_op == CBO_NONE) ? translated_uncached :
-		((state == AccessWaitReady || state == SplitAccessWaitReady
+		(state == SplitAccessWaitReady ? split_uncached :
+		((state == AccessWaitReady
 `ifdef SVCPU_EXPERIMENTAL_CMO
 		 || state == CboZero
 `endif
-		) && saved_uncached);
+		) && saved_uncached));
 `else
 	wire translated_uncached = 1'b0, saved_uncached = 1'b0, translated_io = 1'b0;
 `endif
@@ -346,7 +369,7 @@ module memunit (
 			valid &&
 			state == TranslateWait &&
 			translation_rsp_valid &&
-			!translation_fault && req_cbo_op == CBO_NONE &&
+			!translation_fault && req_cbo_op == CBO_NONE && !req_crosses_page &&
 			!translated_bad_alignment &&
 			data_pmp_allow && data_pma_allow;
 		assign translated_fast_load_candidate =
@@ -449,7 +472,8 @@ module memunit (
 		assign debug_fast_load_valid = membus.fast_load_valid;
 		assign debug_fast_store_req = membus.fast_store_req;
 		assign debug_fast_store_valid = membus.fast_store_valid;
-		wire Addr access_pa =
+		Addr access_pa;
+		assign access_pa =
 			(state == TranslateWait && translation_rsp_valid && !translation_fault) ? translation_pa : addr;
 		assign data_pmp_addr =
 `ifdef SVCPU_EXPERIMENTAL_CMO
@@ -459,6 +483,11 @@ module memunit (
 		assign data_pmp_size =
 `ifdef SVCPU_EXPERIMENTAL_CMO
 			cbo_access ? UIntX'(CACHE_BLOCK_BYTES) :
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+			(state == TranslateWait && req_crosses_page) ?
+				(translate_second ? UIntX'(req_size) - (UIntX'(8) - UIntX'(req_offset)) :
+					UIntX'(8) - UIntX'(req_offset)) :
 `endif
 			(state == TranslateWait) ? UIntX'(req_size) : UIntX'(access_size_bytes(ctrl.funct3[1:0]));
 		assign data_pmp_access_type =
@@ -472,7 +501,7 @@ module memunit (
 	// Match the interconnect's routing decode, including the debug window.
 	// Only RAM/ROM accesses can be split. Check the next beat before allowing
 	// any side effects. Legacy RAM remains mapped beyond its cacheable window.
-	assign data_crosses_word = state == TranslateWait ? req_crosses_word :
+	assign data_crosses_word = state == TranslateWait ? (req_crosses_word && !req_crosses_page) :
 		!ctrl.is_amo && ({1'b0, addr[2:0]} + access_size_bytes(ctrl.funct3[1:0]) > 4'd8);
 	assign data_next_beat = {data_pmp_addr[XLEN-1:3], 3'b000} + Addr'(8);
 	assign data_pma_mapped = mmap_decode(data_pmp_addr, mmap_dbg_addr) != MMAP_UNKNOWN;
@@ -489,8 +518,12 @@ module memunit (
 			!(state == TranslateWait && translated_io) &&
 			(mmap_dbg_addr & CBO_BLOCK_MASK) != data_pmp_addr) :
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+		(state == TranslateWait && req_crosses_page) ?
+			(mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM && !translated_io) :
+`endif
 		(data_pma_mapped && !data_pma_split_fault);
-	assign data_fault_va = state == TranslateWait ? req_vaddr : addr;
+	assign data_fault_va = state == TranslateWait ? translation_va : addr;
 
 	pmp_checker #(
 		.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)
@@ -514,7 +547,7 @@ module memunit (
 		.tlb_flush(translation_flush),
 		.req_valid(translation_req_valid),
 		.req_ready(translation_req_ready),
-		.req_va(req_vaddr),
+		.req_va(translation_va),
 		.req_priv_mode(priv_mode),
 		.req_access_type(translation_access_type),
 		.req_sum(sstatus_sum),
@@ -623,7 +656,7 @@ module memunit (
 				end
 			end else if (valid && state == SplitAccessWaitReady) begin
 				membus.valid  = 1'b1;
-				membus.addr   = {req_paddr[XLEN-1:3], 3'b000} + Addr'(8);
+				membus.addr   = split_pa;
 			membus.wen    = req_wen;
 			membus.wdata  = req_wen ? split_store_second_wdata(req_rs2, req_offset) : '0;
 			membus.wmask  = req_wen ? byte_mask(req_size - (4'd8 - {1'b0, req_offset})) : '0;
@@ -693,6 +726,14 @@ module memunit (
 			req_wen <= 1'b0;
 			req_vaddr <= '0;
 			req_paddr <= '0;
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+			req_crosses_page <= 1'b0;
+			translate_second <= 1'b0;
+			req_second_pa <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			req_second_pbmt <= PBMT_PMA;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 			req_pbmt <= PBMT_PMA;
 `endif
@@ -862,6 +903,10 @@ module memunit (
 `endif
 							req_vaddr <= addr;
 							req_paddr <= addr;
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+							req_crosses_page <= 1'b0;
+							translate_second <= 1'b0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 							req_pbmt <= PBMT_PMA;
 `endif
@@ -923,6 +968,12 @@ module memunit (
 										{data_fault_va[XLEN-1:3], 3'b000} + Addr'(8) : data_fault_va;
 									state <= Fault;
 								end else if (need_translate) begin
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+									// Neither data beat issues before both pages have passed checks.
+									req_crosses_page <= ({1'b0, addr[11:0]} +
+										{9'b0, access_size_bytes(ctrl.funct3[1:0])}) > 13'd4096;
+									state <= TranslateWait;
+`else
 									// Misaligned RAM/ROM accesses within one page are supported.
 									// Cross-page accesses trap to avoid a second translation and
 									// partial-store side effects.
@@ -934,6 +985,7 @@ module memunit (
 								end else begin
 									state <= TranslateWait;
 								end
+`endif
 							end else begin
 								state <= AccessWaitReady;
 							end
@@ -943,7 +995,11 @@ module memunit (
 					TranslateWait: begin
 						if (translation_rsp_valid) begin
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-							req_pbmt <= translation_pbmt;
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+							if (req_crosses_page && translate_second) req_second_pbmt <= translation_pbmt;
+							else
+`endif
+								req_pbmt <= translation_pbmt;
 `endif
 							if (translation_fault) begin
 								fault_detail <= translation_fault_detail;
@@ -974,6 +1030,21 @@ module memunit (
 `else
 										state <= CboZero;
 `endif
+									end
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICCLSM
+								end else if (req_crosses_page) begin
+									if (!data_pmp_allow || !data_pma_allow) begin
+										fault_detail <= SV39_FAULT_NONE;
+										fault_cause <= req_wen ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT;
+										fault_value <= translation_va;
+										state <= Fault;
+									end else if (!translate_second) begin
+										req_paddr <= translation_pa;
+										translate_second <= 1'b1;
+									end else begin
+										req_second_pa <= translation_pa;
+										state <= AccessWaitReady;
 									end
 `endif
 								end else if (data_pma_allow && translated_bad_alignment) begin
@@ -1062,7 +1133,7 @@ module memunit (
 `ifndef SYNTHESIS
 							if ($test$plusargs("TRACE_MEMUNIT")) begin
 								$display("[MEMU] split second addr=%h data=%h result=%h funct3=%b",
-									({req_paddr[XLEN-1:3], 3'b000} + Addr'(8)),
+									split_pa,
 									membus.rdata,
 									extract_load_data({membus.rdata, req_first_rdata}, req_offset, req_funct3),
 									req_funct3);

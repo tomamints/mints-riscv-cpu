@@ -157,6 +157,10 @@ module core (
 		UIntX csr_rdata;
 		logic raise_trap;
 		logic writes_minstret;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+		PrivMode retire_mode;
+		logic is_fence;
+`endif
 
 		// Architectural memory access information.
 		logic        mem_valid;
@@ -327,6 +331,9 @@ module core (
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
 	assign exs_rs1_addr =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		(exs_ctrl.is_vset && (&exs_inst_bits[31:30])) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_MOP
 		exs_ctrl.is_lui ? 5'd0 :
 `endif
@@ -340,6 +347,9 @@ module core (
 		exs_inst_bits[19:15];
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		(exs_ctrl.is_vset && exs_inst_bits[31:30] != 2'b10) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_MOP
 		exs_ctrl.is_lui ? 5'd0 :
 `endif
@@ -386,7 +396,7 @@ module core (
 		!csru_raise_trap &&
 		!mems_ctrl.is_load &&
 		!mems_ctrl.is_amo &&
-		!mems_ctrl.is_csr;
+		!mems_ctrl.is_csr && !inst_is_vset(mems_ctrl);
 	assign wbs_forward_valid =
 		wbs_valid &&
 		wbs_ctrl.rwb_en &&
@@ -1091,7 +1101,8 @@ module core (
 `else
 		assign memu_store_data = memq_rdata.rs2_data;
 `endif
-		wire Addr memu_addr_raw = (mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
+		Addr memu_addr_raw;
+		assign memu_addr_raw = (mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
 			memq_rdata.rs1_data : memq_rdata.alu_result;
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 		logic [1:0] mem_pointer_mask;
@@ -1172,6 +1183,9 @@ module core (
 		.csr_addr (mems_inst_bits[31:20]),
 		.rs1_addr (memq_rdata.rs1_addr),
 		.rs1_data (memq_rdata.rs1_data),
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
+		.vector_rs2_data(memq_rdata.rs2_data),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		.rvc_bits(memq_rdata.rvc_bits),
 		.fp_fpr_write_commit(mems_fp_write_commit),
@@ -1212,6 +1226,13 @@ module core (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 			.mem_pointer_mask(mem_pointer_mask),
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+			.hpm_retire(architectural_retire),
+			.hpm_retire_mode(wbq_rdata.retire_mode),
+			.hpm_fence(wbq_rdata.is_fence),
+			.hpm_load(wbs_ctrl.is_load),
+			.hpm_store(inst_is_store(wbs_ctrl)),
 `endif
 			.minstret (minstret_at_mem),
 			.external_meip(external_meip),
@@ -1257,6 +1278,10 @@ module core (
 		wbq_wdata.csr_rdata = csru_rdata;
 		wbq_wdata.raise_trap = csru_raise_trap && !csru_trap_return;
 		wbq_wdata.writes_minstret = minstret_wen;
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+		wbq_wdata.retire_mode = csru_priv_mode;
+		wbq_wdata.is_fence = mems_fence;
+`endif
 
 		wbq_wdata.mem_valid =
 			inst_is_memop(mems_ctrl) &&
@@ -1651,7 +1676,7 @@ module core (
 			wbs_wb_data = wbs_pc + (wbs_ctrl.is_rvc ? 2 : 4); // XLEN 64 前提
 		end else if (wbs_ctrl.is_load || wbs_ctrl.is_amo) begin
 			wbs_wb_data = wbq_rdata.mem_rdata;
-		end else if (wbs_ctrl.is_csr) begin
+		end else if (wbs_ctrl.is_csr || inst_is_vset(wbs_ctrl)) begin
 			wbs_wb_data = wbq_rdata.csr_rdata;
 		end else begin
 			wbs_wb_data = wbq_rdata.alu_result;
