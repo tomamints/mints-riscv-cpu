@@ -415,6 +415,28 @@ D-cache traces for each size. All 13 RV64 directed cases also passed with
 retained 204/204 on the F/D/Zcd fixture. This establishes tested cache
 geometry, not support for the separate Zicbom and Zicboz instructions.
 
+### DE0-CV 64-byte-block fit
+
+Quartus Prime Lite 20.1 on an Apple M1 Pro fitted the optional
+64-byte-block DE0-CV configuration at 20 MHz. Sixteen lines per cache
+keep the I-cache and D-cache at 1 KiB each. The synthesis report places
+all eight data banks of each cache in M10K blocks. The fit used
+**17,745/18,480 ALMs (96%)**, 78 RAM blocks and 84 pins. Quartus estimated
+48% average and 73% peak interconnect usage.
+
+Across the four analyzed timing corners, the minimum setup, hold,
+recovery and removal slacks were **+1.830 ns**, **+0.125 ns**,
+**+4.965 ns** and **+0.371 ns**, respectively. The 84 board-pin checks
+passed and there were no ignored assignments. This was a fit and timing
+run, not physical programming or a board Linux boot. It did not enable
+the experimental HPM, vector configuration or cross-page options.
+The default DE0-CV profile remains at 32-byte blocks.
+
+```sh
+SOC_CACHE_BLOCK_BYTES=64 SOC_CACHE_LINES=16 STAGE=fit \
+  SOC_BUILD_DIR=build/fpga/de0cv-soc-64b bash tools/build-de0cv-soc.sh
+```
+
 ### Fetch-fault recovery
 
 The upstream `PMP_Sm_cfg_A_tor_zero-00` ELF initially stalled with 32-byte
