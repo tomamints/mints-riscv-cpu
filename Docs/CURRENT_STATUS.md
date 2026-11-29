@@ -51,8 +51,8 @@ for which a related facility exists but the profile guarantee is unproven.
 
 | Mandatory requirement | Current state | Evidence or next acceptance check |
 | --- | --- | --- |
-| RV64I, little-endian; M, A, C | Present | Existing RV64 ACT4 and riscv-tests, including exceptions and atomics; track outstanding failures by case |
-| Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, cycle/time/instret access tests |
+| RV64I, little-endian; M, A, C | Present | The [fixed ACT4 suite](TEST_STATUS.md#rv64-act4-sail-and-spike) passes 356/359 on both cache-block geometries. The three differences are PMP instruction-fetch boundary cases |
+| Zicsr, Zifencei, Zicntr | Present | CSR/trap tests, posted-store `FENCE.I` regression, and all selected Zicntr cases including consecutive `instret` reads and xRET accounting |
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
 | F, D | Experimental | The RV64GC simulator advertises F/D and passes [204/204 ACT4 cases](TEST_STATUS.md#experimental-rv64gc-act4) across F, D and Zcd. Seeded results and flags match Spike. The [Linux LP64D call and two-task FP context test](TEST_STATUS.md#linux-lp64d-context-switching) pass. Full conformance is not established |
 | B (Zba, Zbb, Zbs); Zcb | Experimental | The opt-in simulator passes [52/52 ACT4 cases](TEST_STATUS.md#experimental-bit-manipulation-and-zcb). This does not change the default RV64IMAC build and has not been tested on FPGA |

@@ -27,10 +27,9 @@ all regressions on the latest commit.
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` with the physical access-fault and SEIP changes, using the legacy 32-byte-block simulator without test interrupt stimulus |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 19/19 | CSR and trap checks, `FENCE.I`, `REMW` by zero, PMP, Zicond, physical fetch/data/page-table access faults, and SEIP CSR behavior |
-| RV64 ACT4 baseline replay | 340/357 | Same pre-Zicond fixture on Verilator 5.046 with 32- and 64-byte blocks. 132/132 unprivileged and 208/225 privileged, including 9/9 Exceptions, 51/51 Sv and 77/80 PMP. 39 additional passes and no regressions against 301/357. |
-| ACT4 external interrupt fixture | 31/35 | Separately generated interrupt payloads. With the same ELFs, 12/35 without stimulus, 21/35 with stimulus before the SEIP CSR fix, and 31/35 after. |
-| ACT4 full regeneration with external interrupt stimulus | 342/359 | Verilator 5.046, 32-byte blocks. Includes both Zicond cases and the same 17 failing case names as the pre-Zicond replay. Other requirements may not be covered by this test configuration. |
+| Directed RV64 regression | 23/23 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
+| RV64 ACT4 fixed-fixture replay | 356/359 | Same Zicond and external-interrupt ELFs on 32- and 64-byte blocks. 14 additional passes and no regressions against 342/359. All 35 interrupt cases pass. |
+| RV64 ACT4 replay without external stimulus | 354/357 | Older, pre-Zicond fixture, 32-byte blocks. Same three PMP-boundary failures. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -583,9 +582,26 @@ external interrupt inputs, without replacing PLIC interrupt outputs.
 The SEIP regression uses the ordinary UART-to-PLIC path. It checks that
 `mip.SEIP` combines the external line with the software pending bit on
 reads, that CSR read-modify-write updates only the software bit, and that
-`sip.SEIP` remains read-only. The 35-payload fixture passes 13/13
-InterruptsS and 18/22 InterruptsSm. The four remaining cases cover
-interrupt delegation priority and triggering when executing in S or U mode.
+`sip.SEIP` remains read-only.
+
+On the same 359-ELF fixture, the `sie`/delegated-`mie` alias brings the
+interrupt suite to 35/35. Clearing MPRV on an xRET to lower privilege fixes
+the trap-return case. The remaining CSR and counter fixes make `sip.STIP`
+read-only, limit `medeleg` to implemented causes, hide MPRV from `sstatus`,
+expose `menvcfg.FIOM`, and make a MEM-stage `instret`/`minstret` access
+see the older instruction retiring in WB on the same edge. The default
+write-through configuration already orders FENCE and atomics conservatively
+across both memory and I/O.
+
+The remaining three failures are bare-mode, halfword-aligned 32-bit
+instructions that straddle two PMP regions (NA4, NAPOT, or TOR). MiNTs checks
+the full instruction and faults if the first matching entry covers only
+part of it. Sail checks the two 16-bit parcels separately. The privileged
+ISA permits decomposing such an instruction into multiple accesses but does
+not require it. The three cases remain failures in the unmodified fixture;
+they are not excluded or counted as passes.
+[RISC-V Privileged ISA 1.12](https://docs.riscv.org/reference/isa/v20211203/_attachments/riscv-privileged.pdf)
+· [Sail instruction fetch](https://github.com/riscv/sail-riscv/blob/0.16/doc/ReadingGuide.md)
 
 Set `ACT4_SUITES=Exceptions` to select just the exception suite. The generated
 configuration, ELF hashes, and individual results are kept under
