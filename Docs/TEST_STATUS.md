@@ -24,7 +24,7 @@ all regressions on the latest commit.
 | Quartus implementation | Pass | 17,252 / 18,480 ALMs. At 20 MHz, all four corners pass setup/hold/recovery/removal with worst setup +3.898 ns and worst hold +0.107 ns. |
 | JTAG image transfer | Pass | SD-enabled image's 608,569 words written and read back before CPU release |
 | 64-bit timer probe | Pass on board | High bits, low-word rollover, monotonic reads and timer-compare expiry/clear |
-| Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` with the physical access-fault and SEIP changes, using the legacy 32-byte-block simulator without test interrupt stimulus |
+| Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` with the privilege/CSR and counter-forwarding fixes, using the legacy 32-byte-block RV64IMAC simulator and normal `riscv_clocksource`. The Linux test does not use injected interrupts. |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 23/23 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
