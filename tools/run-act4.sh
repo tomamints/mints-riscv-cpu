@@ -44,7 +44,9 @@ case "$external_irq" in
     *) echo "ACT4_EXT_IRQ must be 0 or 1" >&2; exit 2 ;;
 esac
 
-cache_block_bytes=${CACHE_BLOCK_BYTES:-32}
+default_cache_block_bytes=32
+if [[ $profile == rv64scalar ]]; then default_cache_block_bytes=64; fi
+cache_block_bytes=${CACHE_BLOCK_BYTES:-$default_cache_block_bytes}
 if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
     cache_block_bytes=$(cat "$replay/cache-block-bytes")
 fi
@@ -68,7 +70,11 @@ case "$profile" in
         default_suites=F,D,Zcd
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, rv64zfhmin, rv64zfa, or rv64mop" >&2; exit 2 ;;
+    rv64scalar)
+        default_suites=all
+        bash tools/setup-hardfloat.sh
+        ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, or rv64scalar" >&2; exit 2 ;;
 esac
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")

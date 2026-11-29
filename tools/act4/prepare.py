@@ -11,18 +11,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    fp_enabled = args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
-    zfhmin_enabled = args.profile == "rv64zfhmin"
-    zfa_enabled = args.profile == "rv64zfa"
-    mop_enabled = args.profile == "rv64mop"
+    scalar_enabled = args.profile == "rv64scalar"
+    fp_enabled = scalar_enabled or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
+    zfhmin_enabled = scalar_enabled or args.profile == "rv64zfhmin"
+    zfa_enabled = scalar_enabled or args.profile == "rv64zfa"
+    mop_enabled = scalar_enabled or args.profile == "rv64mop"
     mop_suites = {"Zimop": "1.0.0", "Zcmop": "1.0.0", "Zihintntl": "1.0.0",
                   "Zihintpause": "2.0.0", "Zicbop": "1.0.0"}
-    b_enabled = args.profile == "rv64b"
+    b_enabled = scalar_enabled or args.profile == "rv64b"
     output.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
@@ -77,6 +78,12 @@ def main():
   - { name: Zcb, version: "= 1.0.0" }
 """)
             .replace("  MISA_CSR_IMPLEMENTED: true", "  MISA_CSR_IMPLEMENTED: true\n  MUTABLE_MISA_B: false"))
+
+    if scalar_enabled:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(re.sub(
+            r"^description:.*$", "description: MiNTs experimental integrated scalar simulator",
+            config_path.read_text(), flags=re.MULTILINE))
 
     # Preserve quoted strings (including URLs) when removing JSON comments.
     template = source / "config/sail/sail-RVI20U64/sail.json"

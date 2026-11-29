@@ -228,6 +228,8 @@ def main():
         f.write("\n".join(result_lines))
 
     print(status_text)
+    if not results:
+        raise SystemExit("No runnable tests found (check the filters and generated hex files)")
     if pass_count != len(results):
         raise SystemExit(1)
 

@@ -78,6 +78,10 @@ for which a related facility exists but the profile guarantee is unproven.
 | Sstc, Sscofpmf | Missing | Direct supervisor timer compare and HPM filtering/overflow tests |
 | Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Missing | Add hypervisor state and two-stage translation. Verify guest traps, state-enable/counter behavior and each required guest translation mode |
 
+The experimental [integrated scalar ACT4 configuration](TEST_STATUS.md#integrated-scalar-act4)
+combines the existing scalar extensions in one simulator and passes 726/729.
+It does not provide the missing RVA23S64 extensions listed above.
+
 The RVA23S64 audit is separate from the physical DE0-CV Linux results. The
 initial Zicond result is a simulator result. See
 [the verification scope and reproduction commands](TEST_STATUS.md#rv64-act4-sail-and-spike).

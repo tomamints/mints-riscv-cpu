@@ -21,6 +21,7 @@ if [[ -z ${ACT4_SIM:-} ]]; then
         rv64zfa) zfa=1 ;;
         rv64b) bitmanip=1 ;;
         rv64mop) mop=1 ;;
+        rv64scalar) fp=1; bitmanip=1; zfhmin=1; zfa=1; mop=1 ;;
         rv64imac) ;;
         *) echo "Unknown ACT4_PROFILE=$ACT4_PROFILE" >&2; exit 2 ;;
     esac

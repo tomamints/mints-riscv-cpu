@@ -30,6 +30,7 @@ all regressions on the latest commit.
 | Directed RV64 regression | 23/23 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
 | RV64 ACT4 fixed-fixture replay | 356/359 | Same Zicond and external-interrupt ELFs on 32- and 64-byte blocks. 14 additional passes and no regressions against 342/359. All 35 interrupt cases pass. |
 | RV64 ACT4 replay without external stimulus | 354/357 | Older, pre-Zicond fixture, 32-byte blocks. Same three PMP-boundary failures. |
+| RV64 ACT4 integrated scalar | 726/729 | F/D/Zcd, B/Zcb, Zfhmin, Zfa, MOPs, and hints enabled together with 64-byte blocks. All 370 added case names pass. The same three PMP failures remain. |
 | RV64 ACT4 Zicond | 2/2 | Newly generated, separate suite using Sail expectations for `czero.eqz` and `czero.nez` |
 | Seeded Sail and Spike comparison | 106,505 retire events and 14,092 data accesses matched | Seed 12345, 50,000 generated operations. M-mode retire PC, GPR effects and aligned doubleword loads/stores. |
 | JTAG mailbox / board-path simulation | Recorded passes | Request/acknowledgement, frozen snapshots, image verification/release and board self-test; configuration-specific |
@@ -537,6 +538,24 @@ The estimate was 16,485 ALMs for 32-byte blocks and 16,808 for 64-byte
 blocks, with 230,052 total block-memory bits in both. These are
 pre-Fitter estimates. The runs did not program a board, establish the
 physical M10K count, or determine post-route timing.
+
+## Integrated scalar ACT4
+
+The experimental `rv64scalar` simulator enables F/D/Zcd, B/Zcb, Zfhmin,
+Zfa, Zimop/Zcmop, Zihintpause/Zihintntl, and Zicbop together with
+64-byte cache blocks. Its Sail model and Verilator build use the same
+configuration. The default simulator and FPGA profiles are unchanged.
+
+```sh
+ACT4_PROFILE=rv64scalar ACT4_EXT_IRQ=1 bash tools/run-act4.sh
+```
+
+With the pinned riscv-arch-test checkout and Sail 0.16, the combined
+fixture passes 726 of 729 payloads. All 370 case names added to the
+359-case base fixture pass. All shared case names keep their outcomes,
+although the payloads are regenerated for the larger ISA configuration.
+The three PMP boundary tests are left unchanged and still fail. This is
+an integration checkpoint, not evidence of RVA23S64 conformance.
 
 ## RV64 ACT4, Sail and Spike
 
