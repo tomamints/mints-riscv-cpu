@@ -337,7 +337,9 @@ module csrunit (
 	UInt32 scounteren;
 	logic senvcfg_fiom;
 
+	// Supervisor interrupt CSRs are the delegated views of MIP and MIE.
 	assign sip = mip & mideleg;
+	assign sie = mie & mideleg;
 
 	//Interrupt to M-mode
 	UIntX interrupt_pending_mmode;
@@ -521,7 +523,7 @@ module csrunit (
 			SCAUSE  : rdata = scause;
 			STVAL   : rdata = stval;
 			SIP     : rdata = sip;
-			SIE     : rdata = sie & mideleg;
+			SIE     : rdata = sie;
 			SATP    : rdata = satp;
 			CYCLE   : rdata = mcycle;
 			TIME    : rdata = aclint.mtime;
@@ -682,7 +684,6 @@ module csrunit (
 			sepc <= '0;
 			scause <= '0;
 			stval <= '0;
-			sie <= '0;
 			trace_post_timer_count <= '0;
 			trace_timer_active <= 1'b0;
 			trace_post_timer_last_minstret <= '0;
@@ -792,6 +793,10 @@ module csrunit (
 							mstatus[8] <= mode[0];
 						end
 					end else if (trap_return) begin
+						// An xRET to S/U must not leave M-mode's effective
+						// memory-privilege override active on a later trap.
+						if (trap_return_mode != M)
+						    mstatus[17] <= 1'b0;
 `ifndef SYNTHESIS
 						if ($test$plusargs("TRACE_TIMER_IRQ") &&
 							minstret >= trace_timer_start_minstret &&
@@ -929,7 +934,7 @@ module csrunit (
 							SCAUSE : scause <= wdata;
 							STVAL : stval <= wdata;
 							SIP : mip_reg <= (mip_reg & ~(SIP_WMASK & mideleg)) | (wdata & (SIP_WMASK & mideleg)) | set_s_interrupt_pending;
-							SIE : sie <= wdata;
+							SIE : mie <= (mie & ~(SIE_WMASK & mideleg)) | (wdata & SIE_WMASK & mideleg);
 							SATP : satp <= validate_satp(satp, wdata);
 							default  : /* do nothing */ ;
 						endcase

@@ -59,6 +59,92 @@ hpm_read:
     csrr t0, 0xc03
     j fail
 
+#elif defined(TEST_sie_alias)
+    li t0, 0x202
+    csrw mideleg, t0
+    li t1, 0xaaa
+    csrw mie, t1
+    csrr t2, sie
+    bne t0, t2, fail
+    csrw sie, zero
+    csrr t2, mie
+    li t3, 0x8a8
+    bne t2, t3, fail
+    csrw sie, t0
+    csrr t2, mie
+    bne t1, t2, fail
+    csrci mideleg, 2
+    csrr t2, sie
+    li t3, 0x200
+    bne t2, t3, fail
+    csrr t2, mie
+    bne t1, t2, fail
+    csrsi mideleg, 2
+    csrr t2, sie
+    bne t0, t2, fail
+
+    /* Enable a delegated SSIP through MIE only and take it from U mode. */
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 0x0f
+    csrw pmpcfg0, t0
+    la t0, supervisor_irq
+    csrw stvec, t0
+    li t0, 2
+    csrw mideleg, t0
+    csrw mie, t0
+    csrw mip, t0
+    li t0, 0x1800
+    csrc mstatus, t0
+    la t0, irq_user
+    csrw mepc, t0
+    mret
+irq_user:
+    j fail
+supervisor_irq:
+    csrr t0, scause
+    li t1, 0x8000000000000001
+    bne t0, t1, fail
+    csrr t0, sepc
+    la t1, irq_user
+    bne t0, t1, fail
+    csrr t0, sstatus
+    andi t0, t0, 0x100
+    bnez t0, fail
+    csrci sip, 2
+    csrw sie, zero
+    la t0, pass
+    csrw sepc, t0
+    sret
+
+#elif defined(TEST_xret_mprv)
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 0x0f
+    csrw pmpcfg0, t0
+    li s4, 0x20000
+    li t0, 0x21800
+    csrs mstatus, t0
+    la t0, xret_same_mode
+    csrw mepc, t0
+    mret
+xret_same_mode:
+    csrr t0, mstatus
+    and t0, t0, s4
+    beqz t0, fail             /* MRET to M preserves MPRV. */
+    li t0, 0x1800
+    csrc mstatus, t0
+    li s1, 8
+    la t0, xret_u_ecall
+    csrw mepc, t0
+    mret                      /* MRET to U clears MPRV. */
+xret_u_ecall:
+    ecall
+    j fail
+xret_s_ecall:
+    ecall
+    j fail
+
 #elif defined(TEST_mip_seip)
     /* The S view can observe but cannot write the external-pending bit. */
     csrw mie, zero
@@ -487,7 +573,22 @@ supervisor_trap:
 
 .balign 4
 trap:
-#if defined(TEST_pmp_lock_access) || defined(TEST_fetch_pma_bare) || defined(TEST_fetch_pma_sv39) || \
+#if defined(TEST_xret_mprv)
+    csrr t0, mcause
+    bne t0, s1, fail
+    csrr t0, mstatus
+    and t0, t0, s4
+    bnez t0, fail
+    li t1, 9
+    beq s1, t1, pass
+    mv s1, t1
+    li t0, 0x100
+    csrs sstatus, t0
+    csrs mstatus, s4
+    la t0, xret_s_ecall
+    csrw sepc, t0
+    sret                      /* SRET from M to S also clears MPRV. */
+#elif defined(TEST_pmp_lock_access) || defined(TEST_fetch_pma_bare) || defined(TEST_fetch_pma_sv39) || \
     defined(TEST_data_pma_bare) || defined(TEST_data_pma_sv39) || defined(TEST_ptw_pma)
     csrr t0, mepc
     bne t0, s0, fail
