@@ -691,6 +691,76 @@ under `build/act4/differential.*/`.
 GitHub Actions runs the directed RV64 tests on changes to `main` and on pull
 requests. ACT4 and the reference comparisons are run separately.
 
+## RVA23 development slice
+
+These opt-in RV64 simulator features are independent of the DE0-CV profile.
+They do not add ISA claims to the default device tree.
+
+| Feature | Checked behavior |
+| --- | --- |
+| Zicboz | Zero the containing cache block even with an unaligned operand. Preserve neighboring data and report store exceptions on denied accesses. The full block passes PMP before any write and is then written as 64-bit stores, not as an atomic block transaction. |
+| Zicbom | In the write-through D-cache, drain posted writes before acknowledging clean, flush or invalidate. Flush and invalidate discard the addressed cached line. A RAM-to-RAM DMA test checks that stores reach RAM and that a CPU load after invalidation sees the new RAM value. |
+| Sstc | S-mode can program a delegated timer interrupt through `stimecmp` rather than an M-mode call. Tests cover STCE and TM controls, legacy software-managed STIP, and compare-driven interrupt delivery and clearing. |
+| Svinval | SINVAL.VMA uses a full, ordered local invalidation. The two ordering instructions do not trap in S-mode just because TVM is set. No batching speedup or guest instruction support is claimed. |
+| Svnapot | Sv39 accepts the 64 KiB NAPOT leaf encoding and substitutes the page number for the requested 4 KiB slice. Other NAPOT leaf encodings fault. No reduction in TLB entry use is claimed. |
+| Zawrs | A live LR reservation can stall execution. Directed checks cover no-reservation completion, the short timeout, masked wakeup and enabled timer interrupt delivery, DMA writing the reserved word, and the TW trap in U-mode. This does not establish Za64rs or general multicore LR/SC progress. |
+| Ssnpm (without H) | U-mode data addresses support both 7- and 16-bit pointer masking. The directed test covers Bare, Sv39 sign extension, MPRV and MXR. Linux exposing the user control interface required by Supm has not been verified. |
+
+The [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924)
+passes **158/161** in the 64-byte development profile with external interrupt
+injection enabled. The only failures are the same three PMP instruction-fetch
+boundary cases as the fixed baseline. This selection includes Zicbom, Zicboz,
+Sstc, Svinval, Svnapot, Svade and additional Sv39/PMP tests. Sail is configured
+for the CPU's existing Svade policy, under which software handles missing
+A/D bits. This narrower selection does not exercise Zawrs or Ssnpm.
+
+```sh
+ACT4_PROFILE=rv64rva23dev ACT4_EXT_IRQ=1 \
+  ACT4_SUITES=Zicbom,Zicboz,Sstc,Svinval,Svnapot,Svade,Sv,PMP \
+  bash tools/run-act4.sh
+```
+
+The integrated `rv64rva23scalar` profile enables the existing scalar/FPU
+options as well as all RTL features in the table and uses a bounded 128 MiB
+RAM map. With fixtures regenerated for those exact extensions, it passes
+**796/799**, including **37/37** selected Ssnpm cases and **3/3** Zawrs cases.
+It contains the prior 729 case names and 70 additional cases. Only the
+three previously recorded PMP differences remain.
+
+The added pointer tests also found a problem independent of pointer masking:
+a non-canonical Sv39 address could hit a warm TLB entry with matching low
+VPN bits. The shared address translator now rejects such an address before
+TLB lookup. A directed test checks the warmed-entry case with masking
+disabled by MXR.
+
+```sh
+ACT4_PROFILE=rv64rva23scalar ACT4_EXT_IRQ=1 bash tools/run-act4.sh
+```
+
+All five development directed tests pass with immediate RAM and with injected
+request backpressure and a variable response delay. The ordinary directed
+suite passes **24/24** with the new flags either on or off, including a
+`scounteren` writability and access test for the implemented counters.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-rva23-dev test-rv64-directed CACHE_BLOCK_BYTES=64 \
+  EXPERIMENTAL_ZICBOM=1 EXPERIMENTAL_ZICBOZ=1 EXPERIMENTAL_SSTC=1 \
+  EXPERIMENTAL_SVINVAL=1 EXPERIMENTAL_SVNAPOT=1 EXPERIMENTAL_ZAWRS=1 \
+  EXPERIMENTAL_SSNPM=1 SIM_RAM_BOUNDED=1 OBJ_DIR=build/rva23-dev/obj \
+  TEST_BUILD_DIR=build/rva23-dev/test TEST_OUT=build/rva23-dev/results
+```
+
+For the delayed RAM run, use a separate `OBJ_DIR`, set `RAM_LATENCY_SHIM=1`,
+and pass
+`TEST_ARGS="--sim-arg +RAM_SHIM_SEED=17 --sim-arg +RAM_SHIM_READY_MAX=7 --sim-arg +RAM_SHIM_RSP_MIN=3 --sim-arg +RAM_SHIM_RSP_MAX=12"`.
+During this development, the separate 32-byte baseline booted Linux 6.12
+on an Apple M1 Pro in Verilator 5.046 and reached `BUSYBOX-TEST-PASS`
+using `riscv_clocksource`. That boot predates the final TLB canonicality fix,
+which was subsequently exercised by the architectural tests above.
+These are functional simulator tests. They do not establish FPGA fit, Linux
+discovery of the new extensions, timing or full profile conformance.
+
 ## Historical architectural reference checks
 
 Recorded simulator passes include 61,610,275 and 61,282,110 compared instructions
@@ -710,7 +780,7 @@ artifacts. It is not installed by the ordinary Linux rebuild. See
 - Passing every RV64 architectural test. The legacy `rv64mi-p-breakpoint`
   failure and the remaining ACT4 failures are tracked in their respective suites.
 - Long-duration board stability, 250 Hz board operation or a higher CPU clock.
-- F/D/vector execution, SMP/coherence or a production Linux distribution.
+- F/D or vector execution on FPGA, SMP/coherence or a production Linux distribution.
 - SD boot, power-cycle/power-loss durability, networking or a Linux graphical console on the board.
 - A current board benchmark score or an FPGA-versus-simulator speedup ratio.
 

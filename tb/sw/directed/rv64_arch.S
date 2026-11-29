@@ -93,19 +93,60 @@ hpm_read:
     beqz t1, fail
 
     li t0, -1
-    csrw 0x30a, t0 /* menvcfg.FIOM is the only implemented bit. */
+    csrw 0x30a, t0 /* Check exactly the CSR fields enabled in this build. */
     csrr t1, 0x30a
-    li t2, 1
+    li t2, (1 | (EXPECT_ZICBOM * 0x70) | (EXPECT_ZICBOZ * 0x80) | (EXPECT_SSTC << 63))
     bne t1, t2, fail
     csrr t1, 0x10a /* senvcfg is a separate register. */
     bnez t1, fail
-    csrw 0x10a, t2
+    csrw 0x10a, t0
+    li t2, (1 | (EXPECT_ZICBOM * 0x70) | (EXPECT_ZICBOZ * 0x80) | (EXPECT_SSNPM * (3 << 32)))
     csrw 0x30a, zero
     csrr t1, 0x30a
     bnez t1, fail
     csrr t1, 0x10a
     bne t1, t2, fail
     j pass
+
+#elif defined(TEST_scounterenw)
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 0x1f
+    csrw pmpcfg0, t0
+    csrwi mcounteren, 7
+    la t0, scounteren_supervisor
+    csrw mepc, t0
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    mret
+
+scounteren_supervisor:
+    li t0, -1
+    csrw scounteren, t0
+    csrr t1, scounteren
+    li t0, 7
+    bne t0, t1, fail
+    csrwi scounteren, 5
+    csrr t1, scounteren
+    li t0, 5
+    bne t0, t1, fail
+    rdtime t0                   /* S-mode access does not consult scounteren. */
+    la t0, scounteren_user
+    csrw sepc, t0
+    li t0, 0x100
+    csrc sstatus, t0
+    la s0, scounteren_denied
+    li s1, 2
+    sret
+
+scounteren_user:
+    rdcycle t0
+    rdinstret t1
+scounteren_denied:
+    rdtime t0                   /* U-mode access does consult scounteren.TM. */
+    j fail
 
 #elif defined(TEST_minstret_forward)
     li t0, 100
@@ -676,7 +717,7 @@ trap:
 #endif
     csrw mepc, s3
     mret
-#elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_compressed_mtval) || defined(TEST_zicond_illegal)
+#elif defined(TEST_mconfigptr) || defined(TEST_hpm_s) || defined(TEST_hpm_u) || defined(TEST_scounterenw) || defined(TEST_compressed_mtval) || defined(TEST_zicond_illegal)
     csrr t0, mepc
     bne t0, s0, fail
     csrr t0, mcause

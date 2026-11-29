@@ -53,6 +53,25 @@ EXPERIMENTAL_FP_ARITH ?= 0
 EXPERIMENTAL_RV64GC ?= 0
 EXPERIMENTAL_BITMANIP ?= 0
 EXPERIMENTAL_MOP ?= 0
+EXPERIMENTAL_ZICBOZ ?= 0
+EXPERIMENTAL_ZICBOM ?= 0
+EXPERIMENTAL_SVNAPOT ?= 0
+EXPERIMENTAL_ZAWRS ?= 0
+EXPERIMENTAL_SSNPM ?= 0
+EXPERIMENTAL_SSTC ?= 0
+EXPERIMENTAL_SVINVAL ?= 0
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT ZAWRS SSNPM,\
+  $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
+    $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
+    $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
+ifneq ($(filter 1,$(EXPERIMENTAL_ZICBOZ) $(EXPERIMENTAL_ZICBOM)),)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_CMO=1
+endif
+ifeq ($(EXPERIMENTAL_ZICBOM),1)
+ifneq ($(DCACHE_WRITE_BACK),0)
+$(error EXPERIMENTAL_ZICBOM requires the write-through D-cache)
+endif
+endif
 ifeq ($(EXPERIMENTAL_MOP),1)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_MOP=1
 else ifneq ($(EXPERIMENTAL_MOP),0)
@@ -257,6 +276,13 @@ DTS ?= platform/riscv_cpu.dts
 LINUX_DTB_ADDR ?= 0x87f00000
 LINUX_DTB_OFFSET ?= 0x7f00000
 LINUX_RAM_SIZE ?= 0x8000000
+# Opt in to the physical extent actually provisioned by the simulator.
+SIM_RAM_BOUNDED ?= 0
+ifeq ($(SIM_RAM_BOUNDED),1)
+VERILATOR_DEFINES += -DSVCPU_RAM_SIZE_BYTES=$(shell printf %d $(LINUX_RAM_SIZE))
+else ifneq ($(SIM_RAM_BOUNDED),0)
+$(error SIM_RAM_BOUNDED must be 0 or 1)
+endif
 else ifeq ($(PLATFORM_PROFILE),de0cv64)
 PLATFORM_BUILD_DIR = build/platform/de0cv64
 DTS ?= platform/riscv_cpu_de0cv64.dts
@@ -378,15 +404,32 @@ test-rv32si: test-suite
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
 	set -e; for name in mconfigptr hpm_s hpm_u mip_seip minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
-		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward; do \
+		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward scounterenw; do \
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DEXPECT_ZICBOM=$(EXPERIMENTAL_ZICBOM) -DEXPECT_ZICBOZ=$(EXPERIMENTAL_ZICBOZ) \
+			-DEXPECT_SSTC=$(EXPERIMENTAL_SSTC) -DEXPECT_SSNPM=$(EXPERIMENTAL_SSNPM) \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_arch.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-directed --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-directed -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+# Check supervisor timer control and CBO memory effects independently of ACT4.
+.PHONY: test-rv64-rva23-dev
+test-rv64-rva23-dev: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rv64-rva23-dev
+	set -e; for name in zicbom zicboz sstc zawrs ssnpm; do \
+		elf=$(TEST_BUILD_DIR)/rv64-rva23-dev/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DCACHE_BLOCK_BYTES=$(CACHE_BLOCK_BYTES) \
+			-DTEST_$$name tb/sw/directed/rv64_rva23_dev.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-rva23-dev --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-rva23-dev -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-bitmanip
 test-rv64-bitmanip: $(SIM) bootrom-build

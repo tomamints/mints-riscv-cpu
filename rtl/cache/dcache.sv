@@ -14,6 +14,10 @@ module dcache #(
 	input logic clk,
 	input logic rst,
 	input logic invalidate,
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+	// The core issues this only when posted stores and outstanding fills drain.
+	input logic cbo_invalidate,
+`endif
 	output logic flush_busy,
 	output logic mem_low_priority,
 	output logic [2:0] debug_state,
@@ -936,6 +940,9 @@ module dcache #(
 				perf_fast_load_hit_count <= perf_fast_load_hit_count + UInt64'(1);
 			end
 
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			if (cbo_invalidate && cache_hit) valid[cpu_index] <= 1'b0;
+`endif
 			if (invalidate && !flush_active) begin
 				fill_word_valid <= '0;
 				fill_allocate <= 1'b0;

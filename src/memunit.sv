@@ -21,6 +21,10 @@ module memunit (
 	input PmpRegion [7:0] pmp_regions,
 	input Addr mmap_dbg_addr,
 	input Addr addr,
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+	input logic dmem_quiescent,
+	output logic cbo_invalidate,
+`endif
 	input UIntX rs2,
 	output UIntX rdata,
 	output Addr paddr,
@@ -45,7 +49,11 @@ module memunit (
 	core_data_if.master membus
 	);
 
+	`ifdef SVCPU_EXPERIMENTAL_CMO
+	typedef enum logic[3:0] {
+`else
 	typedef enum logic[2:0] {
+`endif
 		Init,
 		TranslateWait,
 		AccessWaitReady,
@@ -54,6 +62,12 @@ module memunit (
 		SplitAccessWaitValid,
 		DiscardWaitValid,
 		Fault
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		, CboZero, CboDone
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+		, CboMaintain
+`endif
+`endif
 	} State;
 
 	typedef enum logic[1:0] {
@@ -66,6 +80,25 @@ module memunit (
 	MemOwner mem_owner;
 
 	logic req_wen;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+	CboOp req_cbo_op;
+	localparam int CBO_BEAT_BITS = $clog2(CACHE_BLOCK_BYTES/8);
+	localparam Addr CBO_BLOCK_MASK = ~(Addr'(CACHE_BLOCK_BYTES) - Addr'(1));
+	logic [CBO_BEAT_BITS-1:0] cbo_beat;
+	Addr cbo_pa;
+	// Treat the aligned block as one PMP access before emitting any writes.
+	wire CboOp cbo_op = state == TranslateWait ? req_cbo_op : inst_cbo(ctrl);
+	wire cbo_access = cbo_op != CBO_NONE;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+	wire cbo_maint = cbo_access && cbo_op != CBO_ZERO;
+	wire cbo_ram_line = mmap_decode(cbo_pa, mmap_dbg_addr) == MMAP_RAM &&
+		mmap_decode(cbo_pa + ~CBO_BLOCK_MASK, mmap_dbg_addr) == MMAP_RAM;
+	assign cbo_invalidate = valid && state == CboMaintain && dmem_quiescent &&
+		req_cbo_op != CBO_CLEAN && cbo_ram_line;
+`endif
+`else
+	wire CboOp req_cbo_op = CBO_NONE;
+`endif
 	Addr req_vaddr;
 	Addr req_paddr;
 	UIntX req_rs2;
@@ -275,7 +308,7 @@ module memunit (
 			mem_access_needs_write_permission(req_wen, req_is_amo, req_amoop);
 		assign current_needs_write_permission =
 			mem_access_needs_write_permission(
-				inst_is_store(ctrl),
+				inst_is_store(ctrl) || inst_cbo(ctrl) == CBO_ZERO,
 				ctrl.is_amo,
 				AMOOp'(ctrl.funct7[6:2]));
 
@@ -291,7 +324,7 @@ module memunit (
 			valid &&
 			state == TranslateWait &&
 			translation_rsp_valid &&
-			!translation_fault &&
+			!translation_fault && req_cbo_op == CBO_NONE &&
 			!(access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) &&
 			data_pmp_allow && data_pma_allow;
 		assign translated_fast_load_candidate =
@@ -378,7 +411,7 @@ module memunit (
 		assign membus.fast_store_addr =
 			(translated_access_can_issue && state == TranslateWait) ?
 				translation_pa : req_paddr;
-		assign debug_state = state;
+		assign debug_state = 3'(state);
 		assign debug_is_new = is_new;
 		assign debug_req_wen = req_wen;
 		assign debug_need_translate = need_translate;
@@ -394,11 +427,22 @@ module memunit (
 		assign debug_fast_load_valid = membus.fast_load_valid;
 		assign debug_fast_store_req = membus.fast_store_req;
 		assign debug_fast_store_valid = membus.fast_store_valid;
-		assign data_pmp_addr =
+		wire Addr access_pa =
 			(state == TranslateWait && translation_rsp_valid && !translation_fault) ? translation_pa : addr;
+		assign data_pmp_addr =
+`ifdef SVCPU_EXPERIMENTAL_CMO
+			cbo_access ? (access_pa & CBO_BLOCK_MASK) :
+`endif
+			access_pa;
 		assign data_pmp_size =
+`ifdef SVCPU_EXPERIMENTAL_CMO
+			cbo_access ? UIntX'(CACHE_BLOCK_BYTES) :
+`endif
 			(state == TranslateWait) ? UIntX'(req_size) : UIntX'(access_size_bytes(ctrl.funct3[1:0]));
 		assign data_pmp_access_type =
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			cbo_maint ? PMP_ACCESS_READ_OR_WRITE :
+`endif
 			((state == TranslateWait) ? req_needs_write_permission : current_needs_write_permission) ?
 				PMP_ACCESS_WRITE : PMP_ACCESS_READ;
 
@@ -412,10 +456,25 @@ module memunit (
 	assign data_pma_mapped = mmap_decode(data_pmp_addr, mmap_dbg_addr) != MMAP_UNKNOWN;
 	assign data_pma_split_fault = data_pma_mapped && data_crosses_word &&
 		!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat));
-	assign data_pma_allow = data_pma_mapped && !data_pma_split_fault;
+	assign data_pma_allow =
+`ifdef SVCPU_EXPERIMENTAL_CMO
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+		cbo_maint ? mmap_decode(access_pa, mmap_dbg_addr) != MMAP_UNKNOWN :
+`endif
+		cbo_access ? (mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM &&
+			mmap_decode(data_pmp_addr + ~CBO_BLOCK_MASK, mmap_dbg_addr) == MMAP_RAM &&
+			data_pmp_addr < MMAP_RAM_LIMIT &&
+			(mmap_dbg_addr & CBO_BLOCK_MASK) != data_pmp_addr) :
+`endif
+		(data_pma_mapped && !data_pma_split_fault);
 	assign data_fault_va = state == TranslateWait ? req_vaddr : addr;
 
-	pmp_checker #(.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)) data_pmp_checker (
+	pmp_checker #(
+		.CARRY_COMPARE(`SVCPU_PMP_CARRY_COMPARE)
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+		, .CBO_MANAGEMENT(1'b1)
+`endif
+	) data_pmp_checker (
 		.priv_mode(priv_mode),
 		.access_start(data_pmp_addr),
 		.access_size(data_pmp_size),
@@ -470,6 +529,19 @@ module memunit (
 			if (valid && translation_mem_valid) begin
 				membus.valid = 1'b1;
 				membus.addr = translation_mem_addr;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			end else if (valid && state == CboMaintain) begin
+				// The sideband operates only on the local cache. Do not issue
+				// a regular read or write (especially for an MMIO address).
+				membus.addr = cbo_pa;
+`endif
+			end else if (valid && state == CboZero) begin
+				membus.valid = 1'b1;
+				membus.addr = cbo_pa | Addr'({cbo_beat, 3'b0});
+				membus.wen = 1'b1;
+				membus.wmask = '1;
+`endif
 			end else if (translated_fast_load_candidate) begin
 				if (!translated_fast_load_complete) begin
 					membus.valid  = 1'b1;
@@ -548,13 +620,20 @@ module memunit (
 		end
 
 		case (state)
-			Init:            stall = valid & (is_new && inst_is_memop(ctrl));
+			Init:            stall = valid & (is_new && (inst_is_memop(ctrl) || inst_cbo(ctrl) != CBO_NONE));
 			TranslateWait:   stall = valid & ~translated_access_complete;
 			AccessWaitReady: stall = valid & ~access_ready_complete;
 			AccessWaitValid: stall = valid & (~data_mem_rvalid || req_crosses_word);
 			SplitAccessWaitReady: stall = valid;
 			SplitAccessWaitValid: stall = valid & ~data_mem_rvalid;
 			DiscardWaitValid: stall = valid;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+			CboZero:         stall = valid;
+			CboDone:         stall = 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			CboMaintain:     stall = valid;
+`endif
+`endif
 			Fault:           stall = 1'b0;
 			default:         stall = 1'b0;
 		endcase
@@ -578,6 +657,11 @@ module memunit (
 	always_ff @(posedge clk or negedge rst) begin
 		if (!rst) begin
 			state <= Init;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+			req_cbo_op <= CBO_NONE;
+			cbo_pa <= '0;
+			cbo_beat <= '0;
+`endif
 			mem_owner <= MemOwnerNone;
 			req_wen <= 1'b0;
 			req_vaddr <= '0;
@@ -741,8 +825,11 @@ module memunit (
 				end else begin
 				case (state)
 					Init: begin
-						if (is_new & inst_is_memop(ctrl)) begin
-							req_wen <= inst_is_store(ctrl);
+						if (is_new && (inst_is_memop(ctrl) || inst_cbo(ctrl) != CBO_NONE)) begin
+							req_wen <= inst_is_store(ctrl) || inst_cbo(ctrl) == CBO_ZERO;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+							req_cbo_op <= inst_cbo(ctrl);
+`endif
 							req_vaddr <= addr;
 							req_paddr <= addr;
 							req_rs2 <= rs2;
@@ -764,6 +851,25 @@ module memunit (
 									req_wmask <= byte_mask(access_size_bytes(ctrl.funct3[1:0])) << addr[2:0];
 								end
 
+`ifdef SVCPU_EXPERIMENTAL_CMO
+								if (inst_cbo(ctrl) != CBO_NONE) begin
+									if (need_translate) state <= TranslateWait;
+									else if (!data_pmp_allow || !data_pma_allow) begin
+										fault_detail <= SV39_FAULT_NONE;
+										fault_cause <= STORE_AMO_ACCESS_FAULT;
+										fault_value <= addr;
+										state <= Fault;
+									end else begin
+										cbo_pa <= data_pmp_addr;
+										cbo_beat <= '0;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+										state <= cbo_maint ? CboMaintain : CboZero;
+`else
+										state <= CboZero;
+`endif
+									end
+								end else
+`endif
 								if (ctrl.is_amo && amo_misaligned(ctrl.funct3, addr)) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= current_needs_write_permission ?
@@ -805,9 +911,35 @@ module memunit (
 						if (translation_rsp_valid) begin
 							if (translation_fault) begin
 								fault_detail <= translation_fault_detail;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+									// CBO management needs read or write permission, but reports
+									// store traps. Valid Sv39 writable leaves are also readable.
+									fault_cause <= cbo_maint ?
+										(translation_fault_cause == LOAD_PAGE_FAULT ?
+											STORE_AMO_PAGE_FAULT : STORE_AMO_ACCESS_FAULT) :
+										translation_fault_cause;
+`else
 									fault_cause <= translation_fault_cause;
+`endif
 									fault_value <= translation_fault_value;
 									state <= Fault;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+								end else if (req_cbo_op != CBO_NONE) begin
+									if (!data_pmp_allow || !data_pma_allow) begin
+										fault_detail <= SV39_FAULT_NONE;
+										fault_cause <= STORE_AMO_ACCESS_FAULT;
+										fault_value <= req_vaddr;
+										state <= Fault;
+									end else begin
+										cbo_pa <= data_pmp_addr;
+										cbo_beat <= '0;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+										state <= cbo_maint ? CboMaintain : CboZero;
+`else
+										state <= CboZero;
+`endif
+									end
+`endif
 								end else if (data_pma_allow &&
 										access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) begin
 									fault_detail <= SV39_FAULT_NONE;
@@ -837,6 +969,20 @@ module memunit (
 						end
 					end
 
+`ifdef SVCPU_EXPERIMENTAL_CMO
+					CboZero: begin
+						if (membus.ready) begin
+							if (&cbo_beat) state <= CboDone;
+							else cbo_beat <= cbo_beat + 1'b1;
+						end
+					end
+`endif
+`ifdef SVCPU_EXPERIMENTAL_CMO
+					CboDone: state <= Init;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+					CboMaintain: if (dmem_quiescent) state <= CboDone;
+`endif
+`endif
 					AccessWaitReady: begin
 						if (access_ready_complete) begin
 							state <= Init;

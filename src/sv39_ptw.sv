@@ -124,7 +124,13 @@ module sv39_ptw (
 	assign pte_nonleaf = !(pte_r || pte_x);
 	assign pte_v_invalid = !pte_v;
 	assign pte_w_no_r = pte_w && !pte_r;
-	assign pte_reserved_fault = pte[63:54] != 10'b0;
+	assign pte_reserved_fault =
+`ifdef SVCPU_EXPERIMENTAL_SVNAPOT
+		pte[62:54] != 9'b0 ||
+		(pte[63] && (pte_nonleaf || level != 0 || pte[13:10] != 4'b1000));
+`else
+		pte[63:54] != 10'b0;
+`endif
 	assign pte_invalid = pte_v_invalid || pte_w_no_r || pte_reserved_fault;
 	assign pte_reserved_nonleaf = pte_nonleaf && (pte_u || pte_a || pte_d);
 
@@ -168,6 +174,11 @@ module sv39_ptw (
 	end
 
 	function automatic Addr leaf_pa(input UIntX leaf_pte, input Addr leaf_va, input logic [1:0] leaf_level);
+`ifdef SVCPU_EXPERIMENTAL_SVNAPOT
+		// Install only the requested 4 KiB slice. The existing TLB tag and
+		// per-PTE A/D permission handling need no implicit subpage entries.
+		if (leaf_pte[63]) return {8'b0, leaf_pte[53:14], leaf_va[15:0]};
+`endif
 		unique case (leaf_level)
 			2'd2: return {8'b0, leaf_pte[53:28], leaf_va[29:12], leaf_va[11:0]};
 			2'd1: return {8'b0, leaf_pte[53:19], leaf_va[20:12], leaf_va[11:0]};
@@ -422,6 +433,9 @@ module sv39_ptw (
 						result_pa <= leaf_pa(pte, req_va, level);
 						result_leaf_valid <= 1'b1;
 						result_leaf_pte <= pte;
+`ifdef SVCPU_EXPERIMENTAL_SVNAPOT
+						if (pte[63]) result_leaf_pte[13:10] <= req_va[15:12];
+`endif
 						result_leaf_level <= level;
 						state <= Done;
 					end

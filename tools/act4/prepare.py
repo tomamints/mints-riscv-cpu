@@ -11,18 +11,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    scalar_enabled = args.profile == "rv64scalar"
+    scalar_enabled = args.profile in ("rv64scalar", "rv64rva23scalar")
+    rva23dev = args.profile in ("rv64rva23dev", "rv64rva23scalar")
+    rva23extra = args.profile == "rv64rva23scalar"
     fp_enabled = scalar_enabled or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or args.profile == "rv64zfhmin"
     zfa_enabled = scalar_enabled or args.profile == "rv64zfa"
     mop_enabled = scalar_enabled or args.profile == "rv64mop"
     mop_suites = {"Zimop": "1.0.0", "Zcmop": "1.0.0", "Zihintntl": "1.0.0",
                   "Zihintpause": "2.0.0", "Zicbop": "1.0.0"}
+    rva23dev_suites = ("Zicbom", "Zicboz", "Sstc", "Svinval", "Svnapot", "Svade") if rva23dev else ()
+    if rva23extra:
+        rva23dev_suites += ("Zawrs", "Ssnpm")
     b_enabled = scalar_enabled or args.profile == "rv64b"
     output.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
@@ -57,15 +62,25 @@ def main():
             .replace("implemented_extensions:\n", """implemented_extensions:
   - { name: Zfa, version: "= 1.0.0" }
 """))
+    if rva23dev_suites:
+        config_path = output / "mints-rv64.yaml"
+        extra = "".join('  - { name: %s, version: "= 1.0.0" }\n' % name for name in rva23dev_suites)
+        config_path.write_text(config_path.read_text()
+            .replace("implemented_extensions:\n", "implemented_extensions:\n" + extra)
+            .replace("params:\n", "params:\n  FORCE_UPGRADE_CBO_INVAL_TO_FLUSH: true\n"))
+        if rva23extra:
+            config_path.write_text(config_path.read_text().replace(
+                "params:\n", "params:\n  ZAWRS_NTO_IS_NOP: false\n  SUPPORTED_PMLEN_SSNPM: [0, 7, 16]\n"))
     if mop_enabled:
         config_path = output / "mints-rv64.yaml"
         extra = "".join('  - { name: %s, version: "= %s" }\n' % (name, version)
                         for name, version in mop_suites.items())
         config_path.write_text(config_path.read_text()
             .replace("RV64IMAC with Zicond", "RV64IMAC with MOPs, hints and Zicond")
-            .replace("implemented_extensions:\n", "implemented_extensions:\n" + extra)
-            .replace("  MISA_CSR_IMPLEMENTED: true",
-                     f"  MISA_CSR_IMPLEMENTED: true\n  CACHE_BLOCK_SIZE: {args.cache_block_bytes}"))
+            .replace("implemented_extensions:\n", "implemented_extensions:\n" + extra))
+    if mop_enabled or rva23dev_suites:
+        config_path.write_text(config_path.read_text().replace(
+            "params:\n", f"params:\n  CACHE_BLOCK_SIZE: {args.cache_block_bytes}\n"))
     if b_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -125,6 +140,10 @@ def main():
         # Keep the CMO reference geometry matched when generating fixtures.
         config["memory"]["cache_block_size_exp"] = args.cache_block_bytes.bit_length() - 1
         for name in mop_suites:
+            extensions[name]["supported"] = True
+    if rva23dev_suites:
+        memory["cache_block_size_exp"] = args.cache_block_bytes.bit_length() - 1
+        for name in rva23dev_suites:
             extensions[name]["supported"] = True
     if b_enabled:
         for name in ("B", "Zba", "Zbb", "Zbs", "Zcb"):

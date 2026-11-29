@@ -11,6 +11,9 @@ module core (
 	input UIntX amo_commit_wdata,
 	output UIntX led,
 	output logic amo_reservation_clear_o,
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+	input logic amo_reservation_valid,
+`endif
 
 `ifdef SVCPU_WHISPER_LOCKSTEP
 	output logic        retire_valid_o,
@@ -87,6 +90,9 @@ module core (
 	output logic sstatus_mxr_fetch_value,
 	input  logic dcache_flush_busy,
 	input  logic dmem_quiescent,
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+	output logic dcache_cbo_invalidate,
+`endif
 	output logic fence_drain,
 	input  logic external_meip,
 	input  logic external_seip,
@@ -903,15 +909,34 @@ module core (
 `ifdef SVCPU_FPGA_DEBUG
 	logic [2:0] csru_debug_irq_flags;
 `endif
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+	// WRS.STO resumes after 16 MEM wait cycles. WRS.NTO has no short
+	// timeout, but TW may force a trap after 128 cycles out of M-mode.
+	localparam logic [7:0] WRS_SHORT = 8'd16, WRS_TW_BOUND = 8'd128;
+	logic [7:0] wrs_age;
+	logic csru_wrs_pending;
+	wire mems_wrs = inst_is_wrs(mems_inst_bits);
+	wire wrs_nto = mems_wrs && !mems_inst_bits[24];
+	wire wrs_can_resume = !amo_reservation_valid || csru_wrs_pending;
+	wire wrs_tw_timeout = wrs_nto && !wrs_can_resume && wrs_age == WRS_TW_BOUND;
+	wire mems_wrs_wait = mems_valid && mems_wrs && !wrs_can_resume &&
+		(wrs_nto || wrs_age < WRS_SHORT) && !csru_raise_trap && !mems_expt.valid;
+	always_ff @(posedge clk or negedge rst) begin
+		if (!rst) wrs_age <= '0;
+		else if (!mems_valid || !mems_wrs || memq_rready) wrs_age <= '0;
+		else if (mems_wrs_wait && wrs_age < WRS_TW_BOUND) wrs_age <= wrs_age + 1'b1;
+	end
+`else
+	wire mems_wrs = 1'b0;
+	wire mems_wrs_wait = 1'b0;
+`endif
+
 	logic mems_translation_hazard;
 	logic mems_translation_flush_wait;
 	assign mems_satp_access =
 		mems_ctrl.is_csr &&
 		(mems_inst_bits[31:20] == SATP);
-	assign mems_sfence_vma =
-		(mems_inst_bits[6:0] == OP_SYSTEM) &&
-		(mems_inst_bits[14:12] == 3'b000) &&
-		(mems_inst_bits[31:25] == 7'b0001001);
+	assign mems_sfence_vma = inst_is_sfence_vma(mems_inst_bits) || inst_is_sinval_vma(mems_inst_bits);
 	assign mems_fence_i =
 		(mems_inst_bits[6:0] == OP_MISC_MEM) &&
 		(mems_inst_bits[14:12] == 3'b001);
@@ -922,7 +947,8 @@ module core (
 	assign mems_translation_flush_wait =
 		mems_valid &&
 		mems_translation_hazard &&
-		dcache_flush_busy;
+		(dcache_flush_busy || (inst_is_sinval_vma(mems_inst_bits) && !dmem_quiescent)) &&
+		!csru_raise_trap;
 	assign mems_branch_taken = inst_is_br(mems_ctrl) && memq_rdata.br_taken;
 
 	assign ex_early_jal_pc_next = exs_alu_result;
@@ -990,7 +1016,7 @@ module core (
 		  (mems_inst_bits[6:0] != OP_JAL) &&
 		  (mems_inst_bits[6:0] != OP_JALR)) ||
 		 mems_fence_i_fire ||
-		 (mems_translation_hazard && !dcache_flush_busy));
+		 (mems_translation_hazard && !mems_translation_flush_wait && wbq_wready));
 	assign control_hazard =
 		mem_control_hazard ||
 		ex_early_jal_redirect ||
@@ -998,9 +1024,9 @@ module core (
 		ex_early_branch_redirect;
 	assign translation_flush_fetch_value =
 		mems_valid &&
-		mems_is_new &&
 		mems_translation_hazard &&
-		!dcache_flush_busy &&
+		!mems_translation_flush_wait &&
+		wbq_wready &&
 		!csru_raise_trap &&
 		!mems_expt.valid;
 	// Fires once: mems_fence_i_fire is true only in the cycle fence.i leaves MEM
@@ -1056,7 +1082,23 @@ module core (
 `else
 		assign memu_store_data = memq_rdata.rs2_data;
 `endif
-		assign memu_addr = mems_ctrl.is_amo ? memq_rdata.rs1_data : memq_rdata.alu_result;
+		wire Addr memu_addr_raw = (mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
+			memq_rdata.rs1_data : memq_rdata.alu_result;
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+		logic [1:0] mem_pointer_mask;
+		// Only the explicit data path is transformed. Sign-extend in
+		// Sv39, zero-extend in Bare. Translation still checks canonicality.
+		wire pointer_va = satp_value[63:60] == 4'd8;
+		always_comb begin
+			unique case (mem_pointer_mask)
+				2'b10: memu_addr = {{7{pointer_va && memu_addr_raw[56]}}, memu_addr_raw[56:0]};
+				2'b11: memu_addr = {{16{pointer_va && memu_addr_raw[47]}}, memu_addr_raw[47:0]};
+				default: memu_addr = memu_addr_raw;
+			endcase
+		end
+`else
+		assign memu_addr = memu_addr_raw;
+`endif
 		assign csru_expt_info = mems_expt.valid ? mems_expt : memu_expt;
 
 		memunit memu (
@@ -1074,6 +1116,10 @@ module core (
 			.pmp_regions(pmp_regions),
 			.mmap_dbg_addr(mmap_dbg_addr),
 			.addr   (memu_addr),
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			.dmem_quiescent(dmem_quiescent),
+			.cbo_invalidate(dcache_cbo_invalidate),
+`endif
 			.rs2    (memu_store_data),
 			.rdata  (memu_rdata),
 			.paddr  (memu_paddr),
@@ -1121,7 +1167,11 @@ module core (
 		.fp_rm(mems_fp_rm),
 		.fp_fflags_set(mems_fp_fflags_set),
 `endif
-			.can_intr (mems_is_new),
+			.can_intr (mems_is_new || mems_wrs),
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+			.wrs_tw_timeout(wrs_tw_timeout),
+			.wrs_irq_pending(csru_wrs_pending),
+`endif
 			.rdata    (csru_rdata),
 				.mode     (csru_priv_mode),
 				.raise_trap  (csru_raise_trap),
@@ -1144,6 +1194,9 @@ module core (
 			.satp_value(satp_value),
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+			.mem_pointer_mask(mem_pointer_mask),
+`endif
 			.minstret (minstret_at_mem),
 			.external_meip(external_meip),
 			.external_seip(external_seip),
@@ -1172,9 +1225,9 @@ module core (
 	always_comb begin
 		//MEM -> WB
 		memq_rready = wbq_wready && !memu_stall && !mems_translation_flush_wait &&
-			!mems_fence_wait && !mems_fp_iter_wait;
+			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait;
 		wbq_wvalid = memq_rvalid && !memu_stall && !mems_translation_flush_wait &&
-			!mems_fence_wait && !mems_fp_iter_wait;
+			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait;
 		wbq_wdata.addr = memq_rdata.addr;
 		wbq_wdata.bits = memq_rdata.bits;
 		wbq_wdata.ctrl = memq_rdata.ctrl;

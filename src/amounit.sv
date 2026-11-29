@@ -4,6 +4,11 @@ module amounit (
     input  logic           clk,
     input  logic           rst,   // active-low reset
     input  logic           reservation_clear,
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+    input  logic           dma_write_fire,
+    input  Addr            dma_write_addr,
+    output logic           reservation_valid,
+`endif
     core_data_if.slave     slave,
     input  logic           slave_low_priority,
     output logic           master_low_priority,
@@ -49,6 +54,9 @@ logic slave_saved_low_priority;
 // ======================================================
 logic is_addr_reserved;
 Addr  reserved_addr;
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+assign reservation_valid = is_addr_reserved;
+`endif
 
 `ifndef SYNTHESIS
 logic trace_amo_reservation;
@@ -805,7 +813,13 @@ always_ff @(posedge clk or negedge rst) begin
         // A trap/interrupt may invalidate an outstanding LR reservation.
         // This keeps SC behavior conservative and aligned with the
         // architectural freedom allowed for LR/SC implementations.
-        if (reservation_clear) begin
+        if (reservation_clear
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+            // This DMA port only writes whole eight-byte words. The CPU and
+            // DMA writes are serialized by the RAM arbiter.
+            || (dma_write_fire && dma_write_addr[XLEN-1:3] == reserved_addr[XLEN-1:3])
+`endif
+        ) begin
             is_addr_reserved <= 1'b0;
         end
     end

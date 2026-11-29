@@ -23,7 +23,8 @@ package eei;
 	typedef enum logic [1:0] {
 		PMP_ACCESS_READ  = 2'b00,
 		PMP_ACCESS_WRITE = 2'b01,
-		PMP_ACCESS_EXEC  = 2'b10
+		PMP_ACCESS_EXEC  = 2'b10,
+		PMP_ACCESS_READ_OR_WRITE = 2'b11
 	} PmpAccessType;
 
 	// One PMP entry decoded to lower/upper byte bounds by

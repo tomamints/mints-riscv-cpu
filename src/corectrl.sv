@@ -1,6 +1,7 @@
 import eei::*;
 
 package corectrl;
+	typedef enum logic [2:0] {CBO_NONE, CBO_ZERO, CBO_CLEAN, CBO_FLUSH, CBO_INVAL} CboOp;
 	localparam logic [6:0] FUNCT7_CZERO = 7'b0000111;
 	typedef enum logic [5:0]{
 		INST_X = 6'b000000,
@@ -237,7 +238,48 @@ package corectrl;
 `endif
 		logic[2:0] funct3;  //命令のfunct3フィールド
 		logic [6:0] funct7; //命令のfunct7フィールド
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		CboOp cbo_op;
+`endif
 	}InstCtrl;
+
+	function automatic CboOp inst_cbo(input InstCtrl ctrl);
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		return ctrl.cbo_op;
+`else
+		return CBO_NONE;
+`endif
+	endfunction
+
+	function automatic logic inst_is_wrs(input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+		return bits == 32'h00d00073 || bits == 32'h01d00073;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
+	function automatic logic inst_is_sfence_vma(input Inst bits);
+		return bits[6:0] == OP_SYSTEM && bits[14:7] == 8'b0 &&
+			bits[31:25] == 7'b0001001;
+	endfunction
+
+	function automatic logic inst_is_sinval_vma(input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_SVINVAL
+		return bits[6:0] == OP_SYSTEM && bits[14:7] == 8'b0 &&
+			bits[31:25] == 7'b0001011;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
+	function automatic logic inst_is_svinval_order(input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_SVINVAL
+		return bits == 32'h18000073 || bits == 32'h18100073;
+`else
+		return 1'b0;
+`endif
+	endfunction
 
 	typedef struct packed {
 		logic    valid;

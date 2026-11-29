@@ -44,6 +44,25 @@ module inst_decoder(
 	localparam F = 1'b0;
 
     logic valid_pre;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+	CboOp cbo_op;
+	always_comb begin
+		cbo_op = CBO_NONE;
+		if (op == OP_MISC_MEM && f3 == 3'b010 && bits[11:7] == 5'd0) begin
+			unique case (imm_i_g)
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+				12'd4: cbo_op = CBO_ZERO;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+				12'd0: cbo_op = CBO_INVAL;
+				12'd1: cbo_op = CBO_CLEAN;
+				12'd2: cbo_op = CBO_FLUSH;
+`endif
+				default:;
+			endcase
+		end
+	end
+`endif
 `ifdef SVCPU_EXPERIMENTAL_MOP
 	logic mop;
 	// MOP.R uses 25:22=0111. MOP.RR uses bit 25=1 and arbitrary rs2.
@@ -302,11 +321,22 @@ module inst_decoder(
 						(bits == 32'h30200073)        || // MRET
 						(bits == 32'h10200073)        || // SRET
 						(bits == 32'h10500073)        || //WFI
-						(f3 == 3'b000 && f7 == 7'b0001001); // SFENCE.VMA
+						inst_is_wrs(bits) ||
+						inst_is_sfence_vma(bits) ||
+						inst_is_sinval_vma(bits) ||
+						inst_is_svinval_order(bits);
 			end
 
 			OP_MISC_MEM: begin
-				valid_pre = T; // FENCE
+				// Keep the legacy FENCE/hint decode, but never silently
+				// accept an unsupported cache-management encoding.
+				if (f3 == 3'b010) begin
+`ifdef SVCPU_EXPERIMENTAL_CMO
+					valid_pre = cbo_op != CBO_NONE;
+`else
+					valid_pre = F;
+`endif
+				end else valid_pre = T;
 			end
 
 			OP_AMO: begin
@@ -356,6 +386,9 @@ module inst_decoder(
 		ctrl.is_csr = F;
 
 		ctrl.is_amo = F;
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		ctrl.cbo_op = cbo_op;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		ctrl.fp_op = fp_op;
 `endif
@@ -441,6 +474,10 @@ module inst_decoder(
 			end
 `endif
 		end
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		OP_MISC_MEM:
+			ctrl.itype = (cbo_op == CBO_NONE) ? INST_X : INST_I;
+`endif
 		OP_AMO:begin
 			ctrl.itype = INST_R;
 			ctrl.rwb_en = T;

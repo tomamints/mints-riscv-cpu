@@ -21,7 +21,8 @@ import eei::*;
 // is bounded (as for instruction/data/page-table accesses). Full 64-bit sizes
 // and addresses, including accesses crossing 2**64, keep the same result.
 module pmp_checker #(
-    parameter bit CARRY_COMPARE = 1'b0
+    parameter bit CARRY_COMPARE = 1'b0,
+    parameter bit CBO_MANAGEMENT = 1'b0
 ) (
     input PrivMode priv_mode,
     input Addr access_start,
@@ -67,6 +68,7 @@ module pmp_checker #(
                 PMP_ACCESS_READ:  permission_ok = pmpcfg0[pmp_index*8 + 0];
                 PMP_ACCESS_WRITE: permission_ok = pmpcfg0[pmp_index*8 + 1];
                 PMP_ACCESS_EXEC:  permission_ok = pmpcfg0[pmp_index*8 + 2];
+                PMP_ACCESS_READ_OR_WRITE: permission_ok = CBO_MANAGEMENT && (|pmpcfg0[pmp_index*8 +: 2]);
                 default:          permission_ok = 1'b0;
             endcase
             if (CARRY_COMPARE) begin

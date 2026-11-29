@@ -280,6 +280,9 @@ module core_top #(
     // response means "performed", so an idle amounit with an empty store
     // buffer and an idle D-cache leaves nothing outstanding below the core.
     logic dmem_quiescent;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+    logic dcache_cbo_invalidate;
+`endif
     logic fence_drain;
     logic amou_debug_slave_valid;
     logic amou_debug_slave_ready;
@@ -320,6 +323,9 @@ module core_top #(
     logic amo_commit_valid;
     UIntX amo_commit_wdata;
     logic amo_reservation_clear;
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+    logic amo_reservation_valid;
+`endif
     logic memarb_select_d;
     logic memarb_issue_is_i;
     UInt64 perf_memarb_i_grant_count;
@@ -689,6 +695,9 @@ module core_top #(
         .clk        (clk),
         .rst        (rst),
         .invalidate (translation_flush_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+        .cbo_invalidate(dcache_cbo_invalidate),
+`endif
         .flush_busy (dcache_flush_busy),
         .mem_low_priority(dcache_mem_low_priority),
         .debug_state(dcache_debug_state),
@@ -710,6 +719,12 @@ module core_top #(
         .clk    (clk),
         .rst    (rst),
         .reservation_clear(amo_reservation_clear),
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+        .dma_write_fire(dma_ram_membus.valid && dma_ram_membus.ready && dma_ram_membus.wen),
+        // Both RAM masters carry byte offsets. Reservations are physical.
+        .dma_write_addr(MMAP_RAM_BEGIN + dma_ram_membus.addr),
+        .reservation_valid(amo_reservation_valid),
+`endif
         .slave_low_priority(dcache_mem_low_priority),
         .master_low_priority(d_membus_low_priority),
         .slave  (dcache_membus_core),
@@ -805,6 +820,9 @@ module core_top #(
         .amo_commit_wdata(amo_commit_wdata),
         .led      (led),
         .amo_reservation_clear_o(amo_reservation_clear),
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+        .amo_reservation_valid(amo_reservation_valid),
+`endif
 
 `ifdef SVCPU_WHISPER_LOCKSTEP
         .retire_valid_o    (retire_valid),
@@ -870,6 +888,9 @@ module core_top #(
         .sstatus_mxr_fetch_value(sstatus_mxr_fetch_value),
         .dcache_flush_busy(dcache_flush_busy),
         .dmem_quiescent(dmem_quiescent),
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+        .dcache_cbo_invalidate(dcache_cbo_invalidate),
+`endif
         .fence_drain(fence_drain),
 `ifdef SVCPU_ACT4_EXT_IRQ
         .external_meip(plic_meip || act4_meip),

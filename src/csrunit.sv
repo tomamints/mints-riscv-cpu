@@ -17,6 +17,10 @@ module csrunit (
 	input  logic [4:0]  rs1_addr,
 	input  UIntX rs1_data,
 	input  logic can_intr,
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+	input  logic wrs_tw_timeout,
+	output logic wrs_irq_pending,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 	input  logic [15:0] rvc_bits,
 	input  logic fp_fpr_write_commit,
@@ -47,6 +51,9 @@ module csrunit (
 	output UIntX satp_value,
 	output logic sstatus_sum,
 	output logic sstatus_mxr,
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+	output logic [1:0] mem_pointer_mask,
+`endif
 	input  UInt64  minstret,
 	input  logic external_meip,
 	input  logic external_seip,
@@ -129,10 +136,70 @@ module csrunit (
 	assign debug_irq_flags_o = {mstatus[3], mstatus[1], mip[5]};
 `endif
 
-	logic is_sfence_vma;
-	assign is_sfence_vma = inst_bits[6:0] == OP_SYSTEM &&
-	                       inst_bits[14:12] == 3'b000 &&
-	                       inst_bits[31:25] == 7'b0001001;
+	wire is_sfence_vma = inst_is_sfence_vma(inst_bits) || inst_is_sinval_vma(inst_bits);
+	wire expt_translation_priv = mode == U &&
+		(is_sfence_vma || inst_is_svinval_order(inst_bits));
+
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+	localparam logic [11:0] STIMECMP_ADDR = 12'h14d;
+	localparam UIntX STCE_MASK = UIntX'(1) << 63;
+	UInt64 stimecmp;
+	logic menvcfg_stce;
+	wire expt_stimecmp_priv = ctrl.is_csr && csr_addr == STIMECMP_ADDR &&
+		mode != M && (!menvcfg_stce || !mcounteren[1]);
+`else
+	localparam UIntX STCE_MASK = '0;
+	wire menvcfg_stce = 1'b0;
+	wire expt_stimecmp_priv = 1'b0;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+	localparam UIntX CBZE_MASK = UIntX'(1) << 7;
+	logic menvcfg_cbze, senvcfg_cbze;
+	wire expt_cbo_zero_priv = inst_cbo(ctrl) == CBO_ZERO &&
+		((mode != M && !menvcfg_cbze) || (mode == U && !senvcfg_cbze));
+`else
+	localparam UIntX CBZE_MASK = '0;
+	wire menvcfg_cbze = 1'b0;
+	wire senvcfg_cbze = 1'b0;
+	wire expt_cbo_zero_priv = 1'b0;
+`endif
+
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+	localparam UIntX CBOM_MASK = UIntX'(7) << 4;
+	logic [2:0] menvcfg_cbom, senvcfg_cbom;
+	wire expt_cbo_maint_priv = mode != M &&
+		((inst_cbo(ctrl) == CBO_INVAL &&
+		  (menvcfg_cbom[1:0] == 0 || (mode == U && senvcfg_cbom[1:0] == 0))) ||
+		 ((inst_cbo(ctrl) == CBO_CLEAN || inst_cbo(ctrl) == CBO_FLUSH) &&
+		  (!menvcfg_cbom[2] || (mode == U && !senvcfg_cbom[2]))));
+	function automatic logic [2:0] cbo_maint_warl(input logic [2:0] old_value, value);
+		return {value[2], value[1:0] == 2'b10 ? old_value[1:0] : value[1:0]};
+	endfunction
+`else
+	localparam UIntX CBOM_MASK = '0;
+	wire [2:0] menvcfg_cbom = '0, senvcfg_cbom = '0;
+	wire expt_cbo_maint_priv = 1'b0;
+`endif
+	wire expt_cbo_priv = expt_cbo_zero_priv || expt_cbo_maint_priv;
+
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+	// Follow WFI wakeup rules: honor local enables, regardless of global
+	// MIE/SIE or delegation. A wakeup need not enter the trap handler.
+	assign wrs_irq_pending = |(mip & mie);
+	wire expt_wrs_timeout = wrs_tw_timeout && mode != M && mstatus[21];
+`else
+	wire expt_wrs_timeout = 1'b0;
+`endif
+
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+	localparam UIntX PMM_MASK = UIntX'(3) << 32;
+	logic [1:0] senvcfg_pmm;
+	// In this non-H core Ssnpm controls U-mode, including MPRV with MPP=U.
+	assign mem_pointer_mask = (mem_priv_mode == U && !sstatus_mxr) ? senvcfg_pmm : 2'b00;
+`else
+	localparam UIntX PMM_MASK = '0;
+	wire [1:0] senvcfg_pmm = '0;
+`endif
 
 	// will_not_write_csr: CSRRSI / CSRRCI で rs1=0 のとき → 読み取り専用動作
 	logic will_not_write_csr;
@@ -280,7 +347,13 @@ module csrunit (
 	assign sstatus_sum = mstatus[18];
 	assign sstatus_mxr = mstatus[19];
 
-	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_0888))) | {
+	// STIP comes from the compare only while STCE is enabled.
+	wire supervisor_timer_pending =
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+		menvcfg_stce ? (aclint.mtime >= stimecmp) :
+`endif
+		mip_reg[5];
+	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_08a8))) | {
 		{(XLEN - 12){1'b0}},
 		external_meip, // MEIP
 		1'b0, // 0
@@ -288,7 +361,7 @@ module csrunit (
 		1'b0, // 0
 		aclint.mtip, // MTIP
 		1'b0, // 0
-		1'b0, // STIP is held in mip_reg
+		supervisor_timer_pending, // STIP
 		1'b0, // 0
 		aclint.msip, //MSIP
 		1'b0, // 0
@@ -392,12 +465,12 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr || expt_fp_off || expt_fp_rm) begin
+		end else if (expt_unimplemented_csr || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -501,7 +574,12 @@ module csrunit (
 			MIP   : rdata = mip;
 			MIE   : rdata = mie;
 			MCOUNTEREN   : rdata = {{(XLEN-32){1'b0}},mcounteren};
-			MENVCFG_ADDR : rdata = UIntX'(menvcfg_fiom);
+			MENVCFG_ADDR : rdata = UIntX'(menvcfg_fiom) |
+				(menvcfg_cbze ? CBZE_MASK : '0) | (menvcfg_stce ? STCE_MASK : '0) |
+				(UIntX'(menvcfg_cbom) << 4);
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+			STIMECMP_ADDR : rdata = stimecmp;
+`endif
 			PMPCFG0 : rdata = pmpcfg0;
 			PMPADDR0 : rdata = pmpaddr0;
 			PMPADDR1 : rdata = pmpaddr1;
@@ -519,7 +597,8 @@ module csrunit (
 			MTVAL   : rdata = mtval;
 			SSTATUS   : rdata = sstatus;
 			SCOUNTEREN : rdata = {{(XLEN - 32){1'b0}}, scounteren};
-			SENVCFG   : rdata = UIntX'(senvcfg_fiom);
+			SENVCFG   : rdata = UIntX'(senvcfg_fiom) | (senvcfg_cbze ? CBZE_MASK : '0) |
+				(UIntX'(senvcfg_cbom) << 4) | (UIntX'(senvcfg_pmm) << 32);
 			STVEC   : rdata = stvec;
 			SSCRATCH : rdata = sscratch;
 			SEPC    : rdata = sepc;
@@ -554,12 +633,15 @@ module csrunit (
 			MTVEC    : wmask = MTVEC_WMASK;
 			MEDELEG    : wmask = MEDELEG_WMASK;
 			MIDELEG    : wmask = MIDELEG_WMASK;
-				MIP      : wmask = MIP_WMASK;
+				MIP      : wmask = MIP_WMASK & ~(menvcfg_stce ? UIntX'(32) : '0);
 				MIE      : wmask = MIE_WMASK;
 				MCYCLE   : wmask = MCYCLE_WMASK;
 				MINSTRET : wmask = MINSTRET_WMASK;
 				MCOUNTEREN : wmask = MCOUNTEREN_WMASK;
-				MENVCFG_ADDR : wmask = UIntX'(1);
+				MENVCFG_ADDR : wmask = UIntX'(1) | CBZE_MASK | STCE_MASK | CBOM_MASK;
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+				STIMECMP_ADDR : wmask = '1;
+`endif
 			PMPCFG0 : wmask = PMPCFG0_WMASK;
 			PMPADDR0 : wmask = PMPADDR_WMASK;
 			PMPADDR1 : wmask = PMPADDR_WMASK;
@@ -575,7 +657,7 @@ module csrunit (
 			MTVAL    : wmask = MTVAL_WMASK;
 			SSTATUS  : wmask = SSTATUS_WMASK;
 			SCOUNTEREN : wmask = SCOUNTEREN_WMASK;
-			SENVCFG  : wmask = SENVCFG_WMASK;
+			SENVCFG  : wmask = SENVCFG_WMASK | CBZE_MASK | CBOM_MASK | PMM_MASK;
 			STVEC : wmask = STVEC_WMASK;
 			SSCRATCH : wmask = SSCRATCH_WMASK;
 			SEPC : wmask = SEPC_WMASK;
@@ -634,7 +716,7 @@ module csrunit (
 	UIntX setssip;
 	assign setssip = {{(XLEN - 2){1'b0}}, aclint.setssip, 1'b0 };
 	UIntX setstip;
-	assign setstip = {{(XLEN - 6){1'b0}}, aclint.setstip, 5'b0 };
+	assign setstip = {{(XLEN - 6){1'b0}}, (aclint.setstip && !menvcfg_stce), 5'b0 };
 	UIntX set_s_interrupt_pending;
 	assign set_s_interrupt_pending = setssip | setstip;
 
@@ -682,7 +764,22 @@ module csrunit (
 			mtval    <= '0;
 			scounteren <= '0;
 			menvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+			menvcfg_stce <= 1'b0;
+			stimecmp <= '1;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+			menvcfg_cbze <= 1'b0;
+			senvcfg_cbze <= 1'b0;
+`endif
 			senvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+			senvcfg_pmm <= 2'b00;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			menvcfg_cbom <= '0;
+			senvcfg_cbom <= '0;
+`endif
 			stvec <= '0;
 			sscratch <= '0;
 			sepc <= '0;
@@ -907,7 +1004,10 @@ module csrunit (
 							MTVEC    : mtvec    <= wdata;
 							MEDELEG    : medeleg    <= wdata;
 							MIDELEG   : mideleg    <= wdata;
-								MIP      : mip_reg    <= (wdata & MIP_WMASK) | set_s_interrupt_pending;
+								MIP      : begin
+									mip_reg <= (wdata & MIP_WMASK) | set_s_interrupt_pending;
+									if (menvcfg_stce) mip_reg[5] <= mip_reg[5];
+								end
 								MIE      : mie      <= wdata & MIE_WMASK;
 								MCYCLE   : mcycle   <= wdata;
 								MCOUNTEREN : mcounteren <= wdata[31:0];
@@ -931,8 +1031,33 @@ module csrunit (
 							MTVAL    : mtval    <= wdata;
 							SSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata | mstatus & ~SSTATUS_WMASK);
 							SCOUNTEREN : scounteren <= wdata[31:0];
-							MENVCFG_ADDR : menvcfg_fiom <= wdata[0];
-							SENVCFG : senvcfg_fiom <= wdata[0];
+							MENVCFG_ADDR : begin
+								menvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+								menvcfg_cbom <= cbo_maint_warl(menvcfg_cbom, wdata[6:4]);
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+								menvcfg_cbze <= wdata[7];
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+								menvcfg_stce <= wdata[63];
+`endif
+							end
+							SENVCFG : begin
+								senvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+								if (wdata[33:32] != 2'b01) senvcfg_pmm <= wdata[33:32];
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+								senvcfg_cbom <= cbo_maint_warl(senvcfg_cbom, wdata[6:4]);
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+								senvcfg_cbze <= wdata[7];
+`endif
+							end
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+							STIMECMP_ADDR : stimecmp <= wdata;
+`endif
 							STVEC : stvec <= wdata;
 							SSCRATCH : sscratch <= wdata;
 							SEPC : sepc <= wdata;
@@ -1027,6 +1152,9 @@ module csrunit (
 					SIE,
 					STVEC,
 					SCOUNTEREN,
+`ifdef SVCPU_EXPERIMENTAL_SSTC
+					STIMECMP_ADDR,
+`endif
 					SENVCFG,
 					SSCRATCH,
 					SEPC,

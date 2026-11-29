@@ -141,17 +141,19 @@ module address_translation #(
 	UInt64 perf_fast_hit_fault_count;
 	UInt64 perf_held_response_count;
 
+	// The TLB tag contains only VPN[26:0]. Reject a non-canonical Sv39
+	// address before it can alias an existing entry with the same VPN.
 	assign req_needs_ptw =
 		satp[63:60] == 4'd8 &&
-		req_priv_mode != M;
+		req_priv_mode != M &&
+		req_va[63:39] == {25{req_va[38]}};
 
 	assign fast_rsp_is_bare =
 		satp[63:60] == 4'd0 ||
 		req_priv_mode == M;
 
 	assign fast_rsp_is_unsupported =
-		satp[63:60] != 4'd8 &&
-		!fast_rsp_is_bare;
+		!req_needs_ptw && !fast_rsp_is_bare;
 
 	/*
 	 * req_readyを決めるためにtlb_hitを使用する。
