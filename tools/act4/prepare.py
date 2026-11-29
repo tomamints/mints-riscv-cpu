@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--profile", choices=("rv64imac", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
+    parser.add_argument("--svpbmt", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
     scalar_enabled = args.profile in ("rv64scalar", "rv64rva23scalar")
@@ -81,6 +82,10 @@ def main():
     if mop_enabled or rva23dev_suites:
         config_path.write_text(config_path.read_text().replace(
             "params:\n", f"params:\n  CACHE_BLOCK_SIZE: {args.cache_block_bytes}\n"))
+    if args.svpbmt:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(config_path.read_text().replace(
+            "implemented_extensions:\n", 'implemented_extensions:\n  - { name: Svpbmt, version: "= 1.0.0" }\n'))
     if b_enabled:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(config_path.read_text()
@@ -132,6 +137,7 @@ def main():
     if args.external_irq:
         config["platform"]["simple_interrupt_generator"].update(supported=True, base=irq_base)
     extensions = config["extensions"]
+    extensions["Svpbmt"]["supported"] = args.svpbmt
     for name in ("F", "D", "Zcd"):
         extensions[name]["supported"] = fp_enabled
     extensions["Zfhmin"]["supported"] = zfhmin_enabled

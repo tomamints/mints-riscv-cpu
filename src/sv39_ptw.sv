@@ -10,6 +10,9 @@ module sv39_ptw (
 	input PmpAccessType access_type,
 	input PrivMode priv_mode,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic pbmte,
+`endif
 	input logic sum,
 	input logic mxr,
 	output logic done,
@@ -124,12 +127,17 @@ module sv39_ptw (
 	assign pte_nonleaf = !(pte_r || pte_x);
 	assign pte_v_invalid = !pte_v;
 	assign pte_w_no_r = pte_w && !pte_r;
-	assign pte_reserved_fault =
+	assign pte_reserved_fault = pte[60:54] != 7'b0 ||
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		(pte[62:61] != PBMT_PMA &&
+		 (!pbmte || pte_nonleaf || pte[62:61] == PBMT_RESERVED)) ||
+`else
+		pte[62:61] != PBMT_PMA ||
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVNAPOT
-		pte[62:54] != 9'b0 ||
 		(pte[63] && (pte_nonleaf || level != 0 || pte[13:10] != 4'b1000));
 `else
-		pte[63:54] != 10'b0;
+		pte[63];
 `endif
 	assign pte_invalid = pte_v_invalid || pte_w_no_r || pte_reserved_fault;
 	assign pte_reserved_nonleaf = pte_nonleaf && (pte_u || pte_a || pte_d);

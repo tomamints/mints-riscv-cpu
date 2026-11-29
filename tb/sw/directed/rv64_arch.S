@@ -95,7 +95,7 @@ hpm_read:
     li t0, -1
     csrw 0x30a, t0 /* Check exactly the CSR fields enabled in this build. */
     csrr t1, 0x30a
-    li t2, (1 | (EXPECT_ZICBOM * 0x70) | (EXPECT_ZICBOZ * 0x80) | (EXPECT_SSTC << 63))
+    li t2, (1 | (EXPECT_ZICBOM * 0x70) | (EXPECT_ZICBOZ * 0x80) | (EXPECT_SSTC << 63) | (EXPECT_SVPBMT << 62))
     bne t1, t2, fail
     csrr t1, 0x10a /* senvcfg is a separate register. */
     bnez t1, fail

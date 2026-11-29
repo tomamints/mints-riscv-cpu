@@ -51,6 +51,9 @@ module csrunit (
 	output UIntX satp_value,
 	output logic sstatus_sum,
 	output logic sstatus_mxr,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	output logic pbmte,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 	output logic [1:0] mem_pointer_mask,
 `endif
@@ -410,6 +413,12 @@ module csrunit (
 	end
 	assign sstatus = mstatus_read & SSTATUS_RMASK;
 	UInt32 scounteren;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	localparam UIntX PBMTE_MASK = UIntX'(1) << 62;
+`else
+	localparam UIntX PBMTE_MASK = '0;
+	wire pbmte = 1'b0;
+`endif
 	// The memory pipeline already orders memory and I/O conservatively.
 	logic menvcfg_fiom, senvcfg_fiom;
 
@@ -576,7 +585,7 @@ module csrunit (
 			MCOUNTEREN   : rdata = {{(XLEN-32){1'b0}},mcounteren};
 			MENVCFG_ADDR : rdata = UIntX'(menvcfg_fiom) |
 				(menvcfg_cbze ? CBZE_MASK : '0) | (menvcfg_stce ? STCE_MASK : '0) |
-				(UIntX'(menvcfg_cbom) << 4);
+				(UIntX'(menvcfg_cbom) << 4) | (pbmte ? PBMTE_MASK : '0);
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			STIMECMP_ADDR : rdata = stimecmp;
 `endif
@@ -638,7 +647,7 @@ module csrunit (
 				MCYCLE   : wmask = MCYCLE_WMASK;
 				MINSTRET : wmask = MINSTRET_WMASK;
 				MCOUNTEREN : wmask = MCOUNTEREN_WMASK;
-				MENVCFG_ADDR : wmask = UIntX'(1) | CBZE_MASK | STCE_MASK | CBOM_MASK;
+				MENVCFG_ADDR : wmask = UIntX'(1) | CBZE_MASK | STCE_MASK | CBOM_MASK | PBMTE_MASK;
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 				STIMECMP_ADDR : wmask = '1;
 `endif
@@ -764,6 +773,9 @@ module csrunit (
 			mtval    <= '0;
 			scounteren <= '0;
 			menvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			pbmte <= 1'b0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			menvcfg_stce <= 1'b0;
 			stimecmp <= '1;
@@ -1033,6 +1045,9 @@ module csrunit (
 							SCOUNTEREN : scounteren <= wdata[31:0];
 							MENVCFG_ADDR : begin
 								menvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+								pbmte <= wdata[62];
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 								menvcfg_cbom <= cbo_maint_warl(menvcfg_cbom, wdata[6:4]);
 `endif

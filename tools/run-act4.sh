@@ -44,6 +44,23 @@ case "$external_irq" in
     *) echo "ACT4_EXT_IRQ must be 0 or 1" >&2; exit 2 ;;
 esac
 
+svpbmt=${ACT4_SVPBMT:-0}
+if [[ -n $replay ]]; then
+    fixture_svpbmt=0
+    if [[ -f "$replay/svpbmt" ]]; then
+        fixture_svpbmt=$(cat "$replay/svpbmt")
+    fi
+    if [[ -n ${ACT4_SVPBMT:-} && $svpbmt != "$fixture_svpbmt" ]]; then
+        echo "ACT4_SVPBMT=$svpbmt disagrees with the fixture value $fixture_svpbmt" >&2
+        exit 2
+    fi
+    svpbmt=$fixture_svpbmt
+fi
+case "$svpbmt" in
+    0|1) ;;
+    *) echo "ACT4_SVPBMT must be 0 or 1" >&2; exit 2 ;;
+esac
+
 default_cache_block_bytes=32
 case "$profile" in
     rv64scalar|rv64rva23dev|rv64rva23scalar) default_cache_block_bytes=64 ;;
@@ -79,12 +96,14 @@ case "$profile" in
         ;;
     *) echo "ACT4_PROFILE must be rv64imac, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, or rv64rva23scalar" >&2; exit 2 ;;
 esac
+if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
 echo "ACT4 output $out"
 printf '%s\n' "$profile" > "$out/profile"
 printf '%s\n' "$external_irq" > "$out/external-irq"
+printf '%s\n' "$svpbmt" > "$out/svpbmt"
 printf '%s\n' "$cache_block_bytes" > "$out/cache-block-bytes"
 git rev-parse HEAD > "$out/mints-revision"
 git status --short --untracked-files=normal > "$out/mints-status"
@@ -110,6 +129,7 @@ generation_status=0
 if [[ -z $replay ]]; then
     prepare_args=(--profile "$profile" --cache-block-bytes "$cache_block_bytes")
     if [[ $external_irq == 1 ]]; then prepare_args+=(--external-irq); fi
+    if [[ $svpbmt == 1 ]]; then prepare_args+=(--svpbmt); fi
     python3 tools/act4/prepare.py "$out/source" "$out/config" "${prepare_args[@]}"
     if [[ -n ${ACT4_IMAGE:-} ]]; then
         generator=$ACT4_IMAGE
@@ -138,7 +158,7 @@ printf '%s\n' "$generation_status" > "$out/generation-exit"
 printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
 docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
-    -e CACHE_BLOCK_BYTES="$cache_block_bytes" -e ACT4_EXT_IRQ="$external_irq" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
+    -e CACHE_BLOCK_BYTES="$cache_block_bytes" -e ACT4_EXT_IRQ="$external_irq" -e ACT4_SVPBMT="$svpbmt" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"
 if [[ -f "$out/results/result.txt" && $generation_status == 0 && $profile != rv64imac ]]; then

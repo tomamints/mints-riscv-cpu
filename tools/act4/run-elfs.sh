@@ -27,12 +27,15 @@ if [[ -z ${ACT4_SIM:-} ]]; then
         rv64imac) ;;
         *) echo "Unknown ACT4_PROFILE=$ACT4_PROFILE" >&2; exit 2 ;;
     esac
+    svpbmt=${ACT4_SVPBMT:-0}
+    bounded=$rva23extra
+    if [[ $svpbmt == 1 ]]; then bounded=1; fi
     make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" \
         EXPERIMENTAL_BITMANIP="$bitmanip" EXPERIMENTAL_ZFHMIN="$zfhmin" EXPERIMENTAL_ZFA="$zfa" \
         EXPERIMENTAL_MOP="$mop" EXPERIMENTAL_ZICBOZ="$rva23dev" EXPERIMENTAL_SSTC="$rva23dev" \
         EXPERIMENTAL_SVINVAL="$rva23dev" EXPERIMENTAL_ZICBOM="$rva23dev" \
         EXPERIMENTAL_SVNAPOT="$rva23dev" EXPERIMENTAL_ZAWRS="$rva23extra" \
-        EXPERIMENTAL_SSNPM="$rva23extra" SIM_RAM_BOUNDED="$rva23extra" ACT4_EXT_IRQ="${ACT4_EXT_IRQ:-0}" > "$out/rtl-build.log" 2>&1
+        EXPERIMENTAL_SSNPM="$rva23extra" EXPERIMENTAL_SVPBMT="$svpbmt" SIM_RAM_BOUNDED="$bounded" ACT4_EXT_IRQ="${ACT4_EXT_IRQ:-0}" > "$out/rtl-build.log" 2>&1
 fi
 make bootrom-build TEST_BUILD_DIR="$out/boot"
 python3 tools/run_riscv_tests.py "${ACT4_SIM:-$out/obj/sim}" "$elfs" -r \

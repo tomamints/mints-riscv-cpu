@@ -86,6 +86,11 @@ module core (
 	output PmpRegion [7:0] pmp_regions_fetch_value,
 	output UIntX satp_fetch_value,
 	output logic translation_flush_fetch_value,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	output logic pbmte,
+	output logic pbmt_fetch_ordered,
+	output logic pbmt_data_uncached,
+`endif
 	output logic sstatus_sum_fetch_value,
 	output logic sstatus_mxr_fetch_value,
 	input  logic dcache_flush_busy,
@@ -1032,6 +1037,10 @@ module core (
 	// Fires once: mems_fence_i_fire is true only in the cycle fence.i leaves MEM
 	// (it implies the MEM -> WB transfer below), so no is_new gating is needed.
 	assign i_membus.fetch_invalidate = mems_fence_i_fire;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	// An I/O fetch may not run ahead of older instructions or posted writes.
+	assign pbmt_fetch_ordered = !exq_rvalid && !memq_rvalid && !wbq_rvalid && dmem_quiescent;
+`endif
 	assign control_hazard_pc_next =
 		mem_control_hazard
 			? ((csru_raise_trap) ? csru_trap_vector :
@@ -1112,6 +1121,10 @@ module core (
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
 			.translation_flush(translation_flush_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			.pbmte(pbmte),
+			.pbmt_uncached(pbmt_data_uncached),
+`endif
 			.pmpcfg0(pmpcfg0_value),
 			.pmp_regions(pmp_regions),
 			.mmap_dbg_addr(mmap_dbg_addr),
@@ -1194,6 +1207,9 @@ module core (
 			.satp_value(satp_value),
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			.pbmte(pbmte),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 			.mem_pointer_mask(mem_pointer_mask),
 `endif

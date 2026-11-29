@@ -64,6 +64,10 @@ package eei;
 	localparam UInt64 MSTATUS_UXL = 64'd2 << 32;
 	localparam UInt64 MSTATUS_SXL = 64'd2 << 34;
 
+	// Page-based memory type from a leaf PTE. Reserved encodings never
+	// reach the memory paths.
+	typedef enum logic [1:0] {PBMT_PMA, PBMT_NC, PBMT_IO, PBMT_RESERVED} Pbmt;
+
 	// memory bus data
 	localparam int MEMBUS_DATA_WIDTH = 64;
 

@@ -14,6 +14,10 @@ module memunit (
 	input InstCtrl ctrl,
 	input PrivMode priv_mode,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic pbmte,
+	output logic pbmt_uncached,
+`endif
 	input logic sstatus_sum,
 	input logic sstatus_mxr,
 	input logic translation_flush,
@@ -129,6 +133,24 @@ module memunit (
 	Sv39Fault translation_fault_detail;
 	CsrCause translation_fault_cause;
 	Addr translation_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	Pbmt translation_pbmt, req_pbmt;
+	wire translated_uncached = translation_pbmt != PBMT_PMA;
+	wire saved_uncached = req_pbmt != PBMT_PMA;
+	wire translated_io = translation_pbmt == PBMT_IO;
+	// PTW and CBO management are not ordinary translated data requests.
+	assign pbmt_uncached = (state == TranslateWait && !translation_mem_valid &&
+		translation_rsp_valid && !translation_fault && req_cbo_op == CBO_NONE) ? translated_uncached :
+		((state == AccessWaitReady || state == SplitAccessWaitReady
+`ifdef SVCPU_EXPERIMENTAL_CMO
+		 || state == CboZero
+`endif
+		) && saved_uncached);
+`else
+	wire translated_uncached = 1'b0, saved_uncached = 1'b0, translated_io = 1'b0;
+`endif
+	wire translated_bad_alignment = access_misaligned(req_funct3, req_vaddr) &&
+		(!is_normal_memory(translation_pa) || translated_io);
 	Addr translation_fault_value;
 	logic translation_mem_valid;
 	Addr translation_mem_addr;
@@ -325,16 +347,16 @@ module memunit (
 			state == TranslateWait &&
 			translation_rsp_valid &&
 			!translation_fault && req_cbo_op == CBO_NONE &&
-			!(access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) &&
+			!translated_bad_alignment &&
 			data_pmp_allow && data_pma_allow;
 		assign translated_fast_load_candidate =
-			translated_access_can_issue &&
+			translated_access_can_issue && !translated_uncached &&
 			!req_wen &&
 			!req_is_amo &&
 			!req_crosses_word;
 		assign access_fast_load_candidate =
 			valid &&
-			state == AccessWaitReady &&
+			state == AccessWaitReady && !saved_uncached &&
 			!req_wen &&
 			!req_is_amo &&
 			!req_crosses_word;
@@ -349,7 +371,7 @@ module memunit (
 			req_wen &&
 			!req_is_amo &&
 			!req_crosses_word &&
-			is_ram_memory(translation_pa) &&
+			is_ram_memory(translation_pa) && !translated_uncached &&
 			membus.fast_store_valid;
 		assign access_store_complete =
 			valid &&
@@ -357,7 +379,7 @@ module memunit (
 			req_wen &&
 			!req_is_amo &&
 			!req_crosses_word &&
-			is_ram_memory(req_paddr) &&
+			is_ram_memory(req_paddr) && !saved_uncached &&
 			membus.fast_store_valid;
 		assign translated_access_complete =
 			translated_fast_load_complete ||
@@ -401,13 +423,13 @@ module memunit (
 			  req_wen &&
 			  !req_is_amo &&
 			  !req_crosses_word &&
-			  is_ram_memory(translation_pa)) ||
+			  is_ram_memory(translation_pa) && !translated_uncached) ||
 			 (valid &&
 			  state == AccessWaitReady &&
 			  req_wen &&
 			  !req_is_amo &&
 			  !req_crosses_word &&
-			  is_ram_memory(req_paddr)));
+			  is_ram_memory(req_paddr) && !saved_uncached));
 		assign membus.fast_store_addr =
 			(translated_access_can_issue && state == TranslateWait) ?
 				translation_pa : req_paddr;
@@ -464,6 +486,7 @@ module memunit (
 		cbo_access ? (mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM &&
 			mmap_decode(data_pmp_addr + ~CBO_BLOCK_MASK, mmap_dbg_addr) == MMAP_RAM &&
 			data_pmp_addr < MMAP_RAM_LIMIT &&
+			!(state == TranslateWait && translated_io) &&
 			(mmap_dbg_addr & CBO_BLOCK_MASK) != data_pmp_addr) :
 `endif
 		(data_pma_mapped && !data_pma_split_fault);
@@ -502,6 +525,10 @@ module memunit (
 		.rsp_valid(translation_rsp_valid),
 		.rsp_ready(translation_rsp_ready),
 		.rsp_pa(translation_pa),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.pbmte(pbmte),
+		.rsp_pbmt(translation_pbmt),
+`endif
 		.rsp_fault(translation_fault),
 		.rsp_fault_detail(translation_fault_detail),
 		.rsp_fault_cause(translation_fault_cause),
@@ -666,6 +693,9 @@ module memunit (
 			req_wen <= 1'b0;
 			req_vaddr <= '0;
 			req_paddr <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			req_pbmt <= PBMT_PMA;
+`endif
 			req_rs2 <= '0;
 			req_wdata <= '0;
 			req_wmask <= '0;
@@ -832,6 +862,9 @@ module memunit (
 `endif
 							req_vaddr <= addr;
 							req_paddr <= addr;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+							req_pbmt <= PBMT_PMA;
+`endif
 							req_rs2 <= rs2;
 							req_wdata <= rs2 << {addr[2:0], 3'b0};
 							req_is_amo <= ctrl.is_amo;
@@ -909,6 +942,9 @@ module memunit (
 
 					TranslateWait: begin
 						if (translation_rsp_valid) begin
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+							req_pbmt <= translation_pbmt;
+`endif
 							if (translation_fault) begin
 								fault_detail <= translation_fault_detail;
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
@@ -940,10 +976,12 @@ module memunit (
 `endif
 									end
 `endif
-								end else if (data_pma_allow &&
-										access_misaligned(req_funct3, req_vaddr) && !is_normal_memory(translation_pa)) begin
+								end else if (data_pma_allow && translated_bad_alignment) begin
 									fault_detail <= SV39_FAULT_NONE;
-									fault_cause <= req_wen ? STORE_AMO_ADDRESS_MISALIGNED : LOAD_ADDRESS_MISALIGNED;
+									// A non-idempotent access cannot be emulated as split accesses.
+									fault_cause <= translated_io ?
+										(req_needs_write_permission ? STORE_AMO_ACCESS_FAULT : LOAD_ACCESS_FAULT) :
+										(req_wen ? STORE_AMO_ADDRESS_MISALIGNED : LOAD_ADDRESS_MISALIGNED);
 									fault_value <= req_vaddr;
 									state <= Fault;
 								end else if (!data_pmp_allow || !data_pma_allow) begin

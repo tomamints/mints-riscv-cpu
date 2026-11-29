@@ -76,7 +76,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Sscounterenw | Present for implemented counters | A directed regression checks writable `scounteren` bits for `cycle`, `time` and `instret` and their effect on U-mode access. Revisit when programmable counters are added |
 | Ss1p13 | Missing as a target | The current ACT4 target declares supervisor version 1.12. Audit the 1.13 requirements and move the declaration only with matched coverage |
 | Svinval, Svnapot | Experimental | SINVAL.VMA uses the conservative full TLB flush path. Legal 64 KiB NAPOT leaves are installed one 4 KiB slice at a time. ACT4 checks translation, reserved PTEs and S-mode TVM behavior |
-| Svpbmt | Missing | Propagate the requested memory type through both translation paths and enforce cache bypass and I/O ordering |
+| Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |
 | Sscofpmf | Missing | Add programmable HPM counters, privilege filtering, interrupt delivery and overflow tests |
 | Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Missing | Add hypervisor state and two-stage translation. Verify guest traps, state-enable/counter behavior and each required guest translation mode |

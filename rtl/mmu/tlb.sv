@@ -28,6 +28,10 @@ module tlb #(
 	input logic [ASID_WIDTH-1:0] refill_asid,
 	input logic [PPN_WIDTH-1:0] refill_ppn,
 	input logic [1:0] refill_level,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input Pbmt refill_pbmt,
+	output Pbmt pbmt,
+`endif
 	input logic refill_r,
 	input logic refill_w,
 	input logic refill_x,
@@ -46,6 +50,9 @@ module tlb #(
 		logic [PPN_WIDTH-1:0] ppn;
 		logic [ASID_WIDTH-1:0] asid;
 		logic [1:0] level;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		Pbmt pbmt;
+`endif
 		logic global_bit;
 		logic user;
 		logic read;
@@ -62,6 +69,9 @@ module tlb #(
 	logic [VPN_WIDTH-1:0] refill_vpn;
 
 	TlbEntry matched_entry;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	assign pbmt = hit ? matched_entry.pbmt : PBMT_PMA;
+`endif
 
 	logic refill_match;
 	logic [INDEX_WIDTH-1:0] refill_index;
@@ -425,6 +435,9 @@ module tlb #(
 			entries[refill_index].ppn <= refill_ppn;
 			entries[refill_index].asid <= refill_asid;
 			entries[refill_index].level <= refill_level;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			entries[refill_index].pbmt <= refill_pbmt;
+`endif
 			entries[refill_index].global_bit <= refill_g;
 			entries[refill_index].user <= refill_u;
 			entries[refill_index].read <= refill_r;

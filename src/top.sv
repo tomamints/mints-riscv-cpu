@@ -280,6 +280,9 @@ module core_top #(
     // response means "performed", so an idle amounit with an empty store
     // buffer and an idle D-cache leaves nothing outstanding below the core.
     logic dmem_quiescent;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+    logic pbmte, pbmt_fetch_ordered, pbmt_data_uncached;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
     logic dcache_cbo_invalidate;
 `endif
@@ -695,6 +698,9 @@ module core_top #(
         .clk        (clk),
         .rst        (rst),
         .invalidate (translation_flush_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+        .force_uncached(pbmt_data_uncached),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
         .cbo_invalidate(dcache_cbo_invalidate),
 `endif
@@ -805,6 +811,10 @@ module core_top #(
         .sstatus_sum(sstatus_sum_fetch_value),
         .sstatus_mxr(sstatus_mxr_fetch_value),
         .translation_flush(translation_flush_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+        .pbmte(pbmte),
+        .pbmt_fetch_ordered(pbmt_fetch_ordered),
+`endif
         .core_if   (i_membus_core),
         .mem_if    (i_membus)
     );
@@ -884,6 +894,11 @@ module core_top #(
         .pmp_regions_fetch_value(pmp_regions_fetch_value),
         .satp_fetch_value(satp_fetch_value),
         .translation_flush_fetch_value(translation_flush_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+        .pbmte(pbmte),
+        .pbmt_fetch_ordered(pbmt_fetch_ordered),
+        .pbmt_data_uncached(pbmt_data_uncached),
+`endif
         .sstatus_sum_fetch_value(sstatus_sum_fetch_value),
         .sstatus_mxr_fetch_value(sstatus_mxr_fetch_value),
         .dcache_flush_busy(dcache_flush_busy),

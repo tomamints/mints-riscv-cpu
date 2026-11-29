@@ -761,6 +761,51 @@ which was subsequently exercised by the architectural tests above.
 These are functional simulator tests. They do not establish FPGA fit, Linux
 discovery of the new extensions, timing or full profile conformance.
 
+## Experimental Svpbmt
+
+This opt-in single-stage Sv39 implementation honors [the ratified memory types](https://docs.riscv.org/reference/isa/v20240411/priv/svpbmt.html) with
+`menvcfg.PBMTE` reset to zero. Legal leaves carry their memory type through
+a page walk, TLB refill, TLB hit, and the queued physical-memory request.
+Reserved encodings, nonzero PBMT on non-leaf entries, and nonzero PBMT with
+PBMTE off fault. PBMT does not override the mapped physical address range.
+
+NC and I/O requests bypass both the cache-hit and refill paths. Uncached data
+requests wait behind older posted stores, and bypass stores hold the D-cache
+port until a bus response. A translated I/O fetch waits for older instructions
+and data operations before reading its natural eight-byte bus beat. This
+platform rejects misaligned scalar accesses and CBO.ZERO on a PBMT=I/O
+mapping. The experiment uses a bounded RAM map and write-through D-cache.
+
+The M1 Pro simulator passed all four selected Svpbmt ACT4 executables.
+With Svpbmt added to the integrated scalar profile, ACT4 passed **800/803**.
+All 799 previous outcomes were unchanged, including the three known PMP
+differences. The default simulator independently stayed at **356/359**.
+The ordinary directed suite passed **24/24** with Svpbmt enabled.
+The directed test warms both caches, uses DMA to distinguish cache hits
+from new RAM reads on the data side, and checks actual accepted instruction
+bus beats on repeated NC and I/O calls. It includes a 32-bit instruction
+crossing an eight-byte beat and detects an unnecessary I/O read after the
+return. It passes with and without the simulated RAM latency shim and with
+registered-read cache data arrays.
+
+```sh
+ACT4_SVPBMT=1 ACT4_PROFILE=rv64rva23dev ACT4_SUITES=Svpbmt bash tools/run-act4.sh
+ACT4_SVPBMT=1 ACT4_PROFILE=rv64rva23scalar ACT4_EXT_IRQ=1 bash tools/run-act4.sh
+
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make test-rv64-svpbmt EXPERIMENTAL_SVPBMT=1 CACHE_BLOCK_BYTES=64 \
+  OBJ_DIR=build/svpbmt-test/obj TEST_BUILD_DIR=build/svpbmt-test/test \
+  TEST_OUT=build/svpbmt-test/results
+```
+
+Use a separate `OBJ_DIR` with `RAM_LATENCY_SHIM=1` to repeat the directed
+test with added latency. For the run above, the injection parameters were
+`TEST_ARGS="--sim-arg +RAM_SHIM_SEED=23 --sim-arg +RAM_SHIM_READY_MAX=7 --sim-arg +RAM_SHIM_RSP_MIN=3 --sim-arg +RAM_SHIM_RSP_MAX=12"`.
+
+The extension is not enabled or advertised by the default Linux or FPGA
+profiles. Two-stage translation, Linux discovery, and FPGA timing have not
+been validated.
+
 ## Historical architectural reference checks
 
 Recorded simulator passes include 61,610,275 and 61,282,110 compared instructions

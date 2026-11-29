@@ -11,6 +11,10 @@ module instruction_translation (
 	input Addr req_va,
 	input PrivMode req_priv_mode,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic pbmte,
+	output Pbmt rsp_pbmt,
+`endif
 	input UIntX pmpcfg0,
 	input PmpRegion [7:0] pmp_regions,
 
@@ -45,6 +49,10 @@ module instruction_translation (
 		.req_sum(1'b0),
 		.req_mxr(1'b0),
 		.satp(satp),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.pbmte(pbmte),
+		.rsp_pbmt(rsp_pbmt),
+`endif
 		.pmpcfg0(pmpcfg0),
 		.pmp_regions(pmp_regions),
 		.rsp_valid(rsp_valid),

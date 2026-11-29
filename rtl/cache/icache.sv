@@ -13,6 +13,9 @@ module icache #(
 	input logic req_valid,
 	output logic req_ready,
 	input Addr req_addr,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic force_uncached,
+`endif
 
 	output logic rsp_valid,
 	input logic rsp_ready,
@@ -105,8 +108,11 @@ module icache #(
 	assign req_tag = {req_addr >= MMAP_RAM_BEGIN, req_addr[SPAN_WIDTH-1 -: TAG_WIDTH-1]};
 	assign req_word_offset = req_addr[3 +: WORD_OFFSET_WIDTH];
 	assign req_cacheable =
-		(req_addr >= MMAP_RAM_BEGIN && req_addr < MMAP_RAM_END) ||
-		(req_addr >= MMAP_ROM_BEGIN && req_addr <= MMAP_ROM_END);
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		!force_uncached &&
+`endif
+		((req_addr >= MMAP_RAM_BEGIN && req_addr < MMAP_RAM_END) ||
+		 (req_addr >= MMAP_ROM_BEGIN && req_addr <= MMAP_ROM_END));
 	assign cache_hit = req_cacheable && valid[req_index] && tags[req_index] == req_tag;
 	assign data_read = rst && !cancel && !invalidate && req_valid && req_ready &&
 	                   cache_hit && (state == Idle || state == Response);

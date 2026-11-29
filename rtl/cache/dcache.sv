@@ -14,6 +14,9 @@ module dcache #(
 	input logic clk,
 	input logic rst,
 	input logic invalidate,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic force_uncached,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 	// The core issues this only when posted stores and outstanding fills drain.
 	input logic cbo_invalidate,
@@ -85,6 +88,14 @@ module dcache #(
 	UInt64 saved_wdata;
 	logic [(MEMBUS_DATA_WIDTH/8)-1:0] saved_wmask;
 	logic saved_wen;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	logic saved_force_uncached;
+	wire bypass_store_postable = !force_uncached;
+	wire saved_bypass_store_postable = !saved_force_uncached;
+`else
+	wire bypass_store_postable = 1'b1;
+	wire saved_bypass_store_postable = 1'b1;
+`endif
 	logic saved_is_amo;
 	logic saved_aq;
 	logic saved_rl;
@@ -329,7 +340,11 @@ module dcache #(
 	assign cpu_tag = cpu.addr[RAM_SPAN_WIDTH-1 -: TAG_WIDTH];
 	assign cpu_word_offset = cpu.addr[3 +: WORD_OFFSET_WIDTH];
 	assign cpu_ram_access = is_ram(cpu.addr);
-	assign cpu_cacheable = cpu_ram_access && !cpu.is_amo;
+	assign cpu_cacheable = cpu_ram_access && !cpu.is_amo
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		&& !force_uncached
+`endif
+		;
 	assign cache_hit = cpu_cacheable && valid[cpu_index] && tags[cpu_index] == cpu_tag;
 	assign dirty_victim_hit = WRITE_BACK && valid[cpu_index] && dirty[cpu_index];
 	assign cpu_victim_line_addr = Addr'({RAM_TAG_HIGH, tags[cpu_index], cpu_index, {LINE_OFFSET_WIDTH{1'b0}}});
@@ -733,6 +748,9 @@ module dcache #(
 			saved_wdata <= '0;
 			saved_wmask <= '0;
 			saved_wen <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			saved_force_uncached <= 1'b0;
+`endif
 			saved_is_amo <= 1'b0;
 			saved_aq <= 1'b0;
 			saved_rl <= 1'b0;
@@ -989,6 +1007,9 @@ module dcache #(
 						saved_wdata <= cpu.wdata;
 						saved_wmask <= cpu.wmask;
 						saved_wen <= cpu.wen;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+						saved_force_uncached <= force_uncached;
+`endif
 						saved_is_amo <= cpu.is_amo;
 						saved_aq <= cpu.aq;
 						saved_rl <= cpu.rl;
@@ -1116,7 +1137,9 @@ module dcache #(
 							perf_bypass_count <= perf_bypass_count + UInt64'(1);
 							if (mem.ready) begin
 								perf_mem_req_count <= perf_mem_req_count + UInt64'(1);
-								state <= (cpu.wen && !cpu.is_amo) ? Idle : BypassWait;
+								// Wait for the PBMT bypass write response before
+								// allowing a younger access, even a cache hit.
+								state <= (cpu.wen && !cpu.is_amo && bypass_store_postable) ? Idle : BypassWait;
 							end else begin
 								state <= BypassReq;
 							end
@@ -1232,7 +1255,7 @@ module dcache #(
 				BypassReq: begin
 					if (mem.ready) begin
 						perf_mem_req_count <= perf_mem_req_count + UInt64'(1);
-						state <= (saved_wen && !saved_is_amo) ? Idle : BypassWait;
+						state <= (saved_wen && !saved_is_amo && saved_bypass_store_postable) ? Idle : BypassWait;
 					end
 				end
 

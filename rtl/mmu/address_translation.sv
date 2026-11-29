@@ -23,6 +23,10 @@ module address_translation #(
 	input logic req_sum,
 	input logic req_mxr,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	input logic pbmte,
+	output Pbmt rsp_pbmt,
+`endif
 	input UIntX pmpcfg0,
 	input PmpRegion [7:0] pmp_regions,
 
@@ -60,6 +64,16 @@ module address_translation #(
 	logic ptw_started;
 
 	Addr result_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	Pbmt result_pbmt, tlb_pbmt;
+	Pbmt fast_rsp_pbmt;
+	logic fast_rsp_pbmt_disabled;
+	assign fast_rsp_pbmt = fast_rsp_is_tlb_hit ? tlb_pbmt : PBMT_PMA;
+	assign fast_rsp_pbmt_disabled = fast_rsp_is_tlb_hit && !pbmte && tlb_pbmt != PBMT_PMA;
+	assign rsp_pbmt = fast_rsp_valid ? fast_rsp_pbmt : result_pbmt;
+`else
+	wire fast_rsp_pbmt_disabled = 1'b0;
+`endif
 	logic result_fault;
 	Sv39Fault result_fault_detail;
 	CsrCause result_fault_cause;
@@ -206,11 +220,12 @@ module address_translation #(
 		'0;
 
 	assign fast_rsp_fault =
-		fast_rsp_is_unsupported ||
+		fast_rsp_is_unsupported || fast_rsp_pbmt_disabled ||
 		(fast_rsp_is_tlb_hit && tlb_fault);
 
 	assign fast_rsp_fault_detail =
 		fast_rsp_is_unsupported ? SV39_FAULT_ADDR_INVALID :
+		fast_rsp_pbmt_disabled ? SV39_FAULT_RESERVED :
 		(fast_rsp_is_tlb_hit && tlb_fault) ? tlb_fault_detail :
 		SV39_FAULT_NONE;
 
@@ -332,6 +347,10 @@ module address_translation #(
 		.refill_asid(pending_satp[59:44]),
 		.refill_ppn(refill_leaf_pte[53:10]),
 		.refill_level(refill_leaf_level),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.refill_pbmt(Pbmt'(refill_leaf_pte[62:61])),
+		.pbmt(tlb_pbmt),
+`endif
 		.refill_r(refill_leaf_pte[1]),
 		.refill_w(refill_leaf_pte[2]),
 		.refill_x(refill_leaf_pte[3]),
@@ -361,6 +380,9 @@ module address_translation #(
 		.access_type(pending_access_type),
 		.priv_mode(pending_priv_mode),
 		.satp(pending_satp),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.pbmte(pbmte),
+`endif
 		.sum(pending_sum),
 		.mxr(pending_mxr),
 		.done(ptw_done),
@@ -708,6 +730,9 @@ module address_translation #(
 			pending_satp <= '0;
 			ptw_started <= 1'b0;
 			result_pa <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			result_pbmt <= PBMT_PMA;
+`endif
 			result_fault <= 1'b0;
 			result_fault_detail <= SV39_FAULT_NONE;
 			result_fault_cause <= CsrCause'(0);
@@ -726,6 +751,9 @@ module address_translation #(
 			pending_satp <= '0;
 			ptw_started <= 1'b0;
 			result_pa <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			result_pbmt <= PBMT_PMA;
+`endif
 			result_fault <= 1'b0;
 			result_fault_detail <= SV39_FAULT_NONE;
 			result_fault_cause <= CsrCause'(0);
@@ -753,6 +781,9 @@ module address_translation #(
 
 						if (fast_rsp_valid) begin
 							result_pa <= fast_rsp_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+							result_pbmt <= fast_rsp_pbmt;
+`endif
 							result_fault <= fast_rsp_fault;
 							result_fault_detail <=
 								fast_rsp_fault_detail;
@@ -765,6 +796,9 @@ module address_translation #(
 									Response;
 						end else begin
 							result_pa <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+							result_pbmt <= PBMT_PMA;
+`endif
 							result_fault <= 1'b0;
 							result_fault_detail <=
 								SV39_FAULT_NONE;
@@ -783,6 +817,9 @@ module address_translation #(
 
 					if (ptw_done) begin
 						result_pa <= ptw_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+						result_pbmt <= ptw_fault ? PBMT_PMA : Pbmt'(ptw_leaf_pte[62:61]);
+`endif
 						result_fault <= ptw_fault;
 						result_fault_detail <=
 							ptw_fault_detail;
