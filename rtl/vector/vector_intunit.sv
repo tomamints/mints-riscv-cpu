@@ -16,7 +16,7 @@ module vector_intunit (
 	input logic [7:0] vl,
 	input logic [6:0] vstart,
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-	output logic fp_single,
+	output logic fp_single, fp_cvt_half,
 	output UInt64 fp_lhs, fp_rhs, fp_old_dest,
 	input UInt64 fp_result,
 	input logic [4:0] fp_lane_flags,
@@ -54,11 +54,17 @@ module vector_intunit (
 	wire divrem = op == VINT_DIVREM;
 	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-	wire vec_fp = op == VINT_FP;
-	wire fp_vector_rhs = bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
+	wire fp_cvt = op == VINT_FP_CVT;
+	wire vec_fp = op == VINT_FP || fp_cvt;
+	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
+	wire fp_widen = fp_cvt && bits[19:15] == 5'h0c;
+	wire fp_narrow = fp_cvt && !fp_widen;
 `else
+	wire fp_cvt = 1'b0;
 	wire vec_fp = 1'b0;
 	wire fp_vector_rhs = 1'b0;
+	wire fp_widen = 1'b0;
+	wire fp_narrow = 1'b0;
 `endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE;
 	wire red_widen = op == VINT_WREDUCE;
@@ -112,7 +118,7 @@ module vector_intunit (
 	wire bad_emul = 1'b0;
 	wire [7:0] effective_vl = vl;
 `endif
-	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC;
+	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC || fp_widen;
 	wire [1:0] dest_sew = sew + 2'(widen);
 	// Integer LMUL requires aligned groups. Fractional LMUL names one
 	// register and confines active elements to its low fraction.
@@ -126,6 +132,10 @@ module vector_intunit (
 	wire [4:0] group_mask = group_size - 5'd1;
 	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
 	wire [4:0] dest_mask = dest_size - 5'd1;
+	wire [4:0] narrow_src_mask = (fractional ? 5'd1 : (group_size << 1)) - 5'd1;
+	wire bad_fp_narrow = fp_narrow && (group_size == 5'd8 ||
+		(vs2 & narrow_src_mask) != 0 || ((vd & ~narrow_src_mask) == vs2 && vd != vs2));
+
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire [1:0] group_shift = fractional ? 2'd0 : log_emul[1:0];
 	wire [6:0] data_end = 7'(vd) + (7'(fields) << group_shift);
@@ -170,7 +180,8 @@ module vector_intunit (
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
 		((mask_scan || reduction) && vstart != 0) ||
-		(red_widen && sew == 2'd3) || (vec_fp && sew < 2'd2) ||
+		(red_widen && sew == 2'd3) || bad_fp_narrow ||
+		(vec_fp && (fp_cvt ? (sew != 2'd1 && sew != 2'd2) : sew < 2'd2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		(mask_cmp && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
@@ -215,9 +226,11 @@ module vector_intunit (
 	wire slide_in_range = slide_offset < UIntX'(vlmax) && slide_index < vlmax;
 	wire [6:0] source_element = op == VINT_SLIDEDOWN ? slide_index[6:0] :
 		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
-	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, sew}));
-	wire [3:0] source_byte_offset = source_element[3:0] << sew;
-	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) & mask;
+	wire [1:0] source_sew = sew + 2'(fp_narrow);
+	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, source_sew}));
+	wire [3:0] source_byte_offset = source_element[3:0] << source_sew;
+	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) &
+		element_mask(source_sew);
 	wire UIntX rhs = (vv ? UIntX'(vregs[vs1 + register_offset] >> bit_offset) :
 		(vi ? UIntX'($signed(vs1)) : scalar)) & mask;
 	wire signed [XLEN-1:0] signed_lhs = $signed(sign_extend_element(lhs, sew));
@@ -264,7 +277,7 @@ module vector_intunit (
 	always_comb begin
 		case (op)
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-			VINT_FP: elem_result = fp_result;
+			VINT_FP, VINT_FP_CVT: elem_result = fp_result;
 `endif
 			VINT_MOV: elem_result = rhs;
 			VINT_SLIDEUP: elem_result = lhs;
@@ -363,7 +376,9 @@ module vector_intunit (
 	wire UIntX lane_old_dest = UIntX'(vregs[write_reg] >> dest_bit_offset) & dest_elem_mask;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	assign fp_single = sew == 2'd2;
-	assign fp_lhs = fp_single ? {32'hffff_ffff, lhs[31:0]} : lhs;
+	assign fp_cvt_half = sew == 2'd1;
+	assign fp_lhs = source_sew == 2'd1 ? {48'hffff_ffff_ffff, lhs[15:0]} :
+		source_sew == 2'd2 ? {32'hffff_ffff, lhs[31:0]} : lhs;
 	assign fp_rhs = fp_single ? {32'hffff_ffff, rhs[31:0]} : rhs;
 	assign fp_old_dest = fp_single ? {32'hffff_ffff, lane_old_dest[31:0]} : lane_old_dest;
 `endif

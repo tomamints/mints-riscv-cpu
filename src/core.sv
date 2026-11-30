@@ -867,12 +867,26 @@ module core (
 		   fp_is_convert(mems_ctrl.fp_op) ? mems_fp_cvt_flags : mems_fp_flags)
 		: '0;
 	fp_convert fpu_convert (
-		.fp_src(mems_fp_raw), .int_src(memq_rdata.rs1_data),
-		.to_int(fp_is_to_int(mems_ctrl.fp_op)), .from_int(fp_is_from_int(mems_ctrl.fp_op)),
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		.fp_src(vector_fp_cvt ? vector_fp_lhs : mems_fp_raw),
+		.single_precision(vector_fp_cvt ? (vector_fp_cvt_half || !vector_fp_cvt_wide) :
+			fp_is_single(mems_ctrl.fp_op)),
+`else
+		.fp_src(mems_fp_raw),
 		.single_precision(fp_is_single(mems_ctrl.fp_op)),
+`endif
+		.int_src(memq_rdata.rs1_data),
+		.to_int(fp_is_to_int(mems_ctrl.fp_op)), .from_int(fp_is_from_int(mems_ctrl.fp_op)),
 		.int_unsigned(mems_inst_bits[20]), .int_long(mems_inst_bits[21]),
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		.from_half(vector_fp_cvt ? (vector_fp_cvt_half && vector_fp_cvt_wide) :
+			fp_cvt_from_half(mems_ctrl.fp_op)),
+		.to_half(vector_fp_cvt ? (vector_fp_cvt_half && !vector_fp_cvt_wide) :
+			fp_cvt_to_half(mems_ctrl.fp_op)),
+`else
 		.from_half(fp_cvt_from_half(mems_ctrl.fp_op)), .to_half(fp_cvt_to_half(mems_ctrl.fp_op)),
+`endif
 `endif
 `ifdef SVCPU_EXPERIMENTAL_ZFA
 		.modular_word(mems_ctrl.fp_op == FP_FCVTMOD_W_D),
@@ -887,7 +901,10 @@ module core (
 	logic [1:0] fpu_fma_signs;
 	logic [2:0] fpu_subop;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP;
+	wire vector_fp_cvt = mems_ctrl.vector_int_op == VINT_FP_CVT;
+	wire vector_fp_cvt_wide = mems_inst_bits[19:15] == 5'h0c;
+	logic vector_fp_cvt_half;
+	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP || vector_fp_cvt;
 	wire [5:0] vector_fp_funct = mems_inst_bits[31:26];
 	wire vector_fp_reverse = vector_fp_funct == 6'h27;
 	wire vector_fp_fused = vector_fp_funct[5:3] == 3'b101;
@@ -1034,10 +1051,12 @@ module core (
 		.vl(vector_vl),
 		.vstart(vector_vstart),
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		.fp_single(vector_fp_single),
+		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_half),
 		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
-		.fp_result(vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith),
-		.fp_lane_flags(mems_fp_flags), .fp_flags_acc(vector_fp_flags),
+		.fp_result(vector_fp_cvt ? mems_fp_cvt_result :
+			(vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith)),
+		.fp_lane_flags(vector_fp_cvt ? mems_fp_cvt_flags : mems_fp_flags),
+		.fp_flags_acc(vector_fp_flags),
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		.stride(memq_rdata.rs2_data),

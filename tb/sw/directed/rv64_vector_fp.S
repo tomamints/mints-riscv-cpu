@@ -180,6 +180,72 @@ _start:
     check t0, 0
     j pass
 
+#elif defined(TEST_convert)
+    /* Binary16 subnormal and signaling NaN widen without FP registers. */
+    csrwi fcsr, 0
+    vsetivli zero, 4, e16, m1, tu, mu
+    la a1, half_a
+    vle16.v v8, (a1)
+    vfwcvt.f.f.v v24, v8
+    four 0x3fc00000, 0xc0000000, 0x33800000, 0x7fc00000
+    csrr t0, fflags
+    check t0, 16
+    vfncvt.f.f.w v8, v24
+    vse16.v v8, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x7e000001c0003e00
+
+    csrwi fcsr, 0
+    vle16.v v8, (a1)
+    li t0, 7
+    vmv.s.x v0, t0
+    vfwcvt.f.f.v v24, v8, v0.t
+    csrr t0, fflags
+    check t0, 0                     /* The inactive signaling NaN sets no flag. */
+
+    /* Narrowing exercises round-to-nearest vs upward, with OF/UF/NX. */
+    la a1, half_edges
+    vle32.v v24, (a1)
+    vfncvt.f.f.w v8, v24
+    vse16.v v8, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x80007c0000003c00
+    csrr t0, fflags
+    check t0, 7
+    csrwi fcsr, 0
+    csrwi frm, 3
+    vfncvt.f.f.w v8, v24
+    vse16.v v8, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x80007c0000013c01
+    csrr t0, fflags
+    check t0, 7
+
+    /* At SEW=32 the same encodings convert FP32 to/from FP64. */
+    csrwi fcsr, 0
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, single_edges
+    vle32.v v8, (a1)
+    vfwcvt.f.f.v v24, v8
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x3ff8000000000000
+    ld t0, 8(a3)
+    check t0, 0x8000000000000000
+    ld t0, 16(a3)
+    check t0, 0x36a0000000000000
+    ld t0, 24(a3)
+    check t0, 0x7ff0000000000000
+    vfncvt.f.f.w v24, v24           /* Legal narrowing overlap at low end. */
+    four 0x3fc00000, 0x80000000, 1, 0x7f800000
+    csrr t0, fflags
+    check t0, 0
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000
@@ -251,6 +317,9 @@ float64_a: .dword 0x3ff8000000000000, 0xc000000000000000, 0x4010000000000000, 0
 float64_b: .dword 0x4000000000000000, 0x4008000000000000, 0xbfe0000000000000, 0x8000000000000000
 flag_a: .word 0x7f800000, 0x7f7fffff, 0x3f800000, 0
 flag_b: .word 0, 0x40000000, 0x3f800000, 0
+half_edges: .word 0x3f801000, 0x33000000, 0x47800000, 0x80000000
+single_edges: .word 0x3fc00000, 0x80000000, 1, 0x7f800000
+half_a: .half 0x3e00, 0xc000, 1, 0x7c01
 output: .space 32
 
 .section .tohost,"aw"

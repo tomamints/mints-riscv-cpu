@@ -1197,8 +1197,8 @@ ACT4_PROFILE=rv64vls32probe TEST_TIMEOUT=30 bash tools/run-act4.sh
 
 ## Experimental vector floating point
 
-`EXPERIMENTAL_VECTOR_FP=1` enables the RV64GC simulator and vector memory
-configuration. FP32/FP64 vector and vector–scalar add, subtract, multiply,
+`EXPERIMENTAL_VECTOR_FP=1` enables the RV64GC/Zfhmin simulator and vector
+memory configuration. FP32/FP64 vector and vector–scalar add, subtract, multiply,
 min/max, sign injection and fused multiply–add/subtract are supported,
 along with reverse subtract and class. The vector lanes reuse the existing
 scalar HardFloat arithmetic datapath at the in-order MEM stage. FP32 vector
@@ -1207,13 +1207,20 @@ uses its architectural NaN box.
 
 Vector instructions use `frm` for rounding. Only active lanes contribute
 to the sticky `fflags`, which are committed at instruction retirement.
-Both FS and VS must be enabled. The three directed ELFs pass with the
+Both FS and VS must be enabled. The four directed ELFs pass with the
 default and delayed RAM configurations. Spike and Sail also pass the
-arithmetic and flag ELFs. Tests cover all eight FMA forms, an operand
+arithmetic, flag and conversion ELFs. Tests cover all eight FMA forms, an operand
 combination that distinguishes fused arithmetic from separate operations,
 NaN boxing, signed zero, ties under RNE/RUP, masked invalid operations,
 sticky flags, FS dirtying and rejection of reserved configurations.
-This is an experimental subset and does not advertise V.
+
+The vector unit also shares the scalar conversion datapath for
+`vfwcvt.f.f.v` and `vfncvt.f.f.w`. At SEW=16 these are the binary16 ↔
+binary32 operations specified by Zvfhmin. At SEW=32 they convert
+binary32 ↔ binary64. Directed tests observe subnormals, quieting of
+signaling NaNs, signed zero, low-register narrowing overlap, and
+underflow/overflow/inexact flags under two rounding modes. Binary16
+arithmetic is not included. This is an experimental subset and does not advertise V.
 
 ```sh
 bash tools/setup-hardfloat.sh
