@@ -42,13 +42,14 @@ package corectrl;
 `endif
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
-	typedef enum logic [4:0] {
+	typedef enum logic [5:0] {
 		VINT_NONE, VINT_MOV, VINT_EXTRACT, VINT_INSERT, VINT_INDEX,
 		VINT_ADD, VINT_SUB, VINT_RSUB, VINT_AND, VINT_OR, VINT_XOR,
 		VINT_MIN, VINT_MINU, VINT_MAX, VINT_MAXU,
 		VINT_SLL, VINT_SRL, VINT_SRA, VINT_SLIDEDOWN,
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
-		VINT_ROL, VINT_ROR, VINT_WSLL
+		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
+		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
 `endif
@@ -95,8 +96,13 @@ package corectrl;
 			6'h09: if (vv || vx || vi) return VINT_AND;
 			6'h0a: if (vv || vx || vi) return VINT_OR;
 			6'h0b: if (vv || vx || vi) return VINT_XOR;
+			6'h0e: if (vx || vi) return VINT_SLIDEUP;
 			6'h0f: if (vx || vi) return VINT_SLIDEDOWN;
 			6'h10: begin
+				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)
+					return VINT_MASK_COUNT;
+				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd17)
+					return VINT_MASK_FIRST;
 				if (bits[25] && bits[14:12] == 3'b010 && bits[19:15] == 0)
 					return VINT_EXTRACT;
 				if (bits[25] && bits[14:12] == 3'b110 && bits[24:20] == 0)
@@ -121,6 +127,14 @@ package corectrl;
 			6'h15: if (vv || vx) return VINT_ROL;
 			6'h17: if (bits[25] && bits[24:20] == 0 && (vv || vx || vi))
 				return VINT_MOV;
+			6'h18, 6'h19, 6'h1a, 6'h1b, 6'h1c, 6'h1d, 6'h1e, 6'h1f: begin
+				if (bits[14:12] == 3'b010 && bits[25]) return VINT_MASK_LOGIC;
+				case (bits[28:26])
+					3'd2, 3'd3: if (vv || vx) return VINT_MASK_CMP;
+					3'd6, 3'd7: if (vx || vi) return VINT_MASK_CMP;
+					default: if (vv || vx || vi) return VINT_MASK_CMP;
+				endcase
+			end
 			6'h25: if (vv || vx || vi) return VINT_SLL;
 			6'h28: if (vv || vx || vi) return VINT_SRL;
 			6'h29: if (vv || vx || vi) return VINT_SRA;
@@ -144,6 +158,10 @@ package corectrl;
 `else
 		return 1'b0;
 `endif
+	endfunction
+
+	function automatic logic vector_writes_gpr(input VecIntOp op);
+		return op == VINT_EXTRACT || op == VINT_MASK_FIRST || op == VINT_MASK_COUNT;
 	endfunction
 
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);

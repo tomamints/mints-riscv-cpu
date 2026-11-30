@@ -490,7 +490,7 @@ module inst_decoder(
 			ctrl.itype = INST_R;
 			ctrl.rwb_en = vset
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
-				|| vector_int_op == VINT_EXTRACT
+				|| vector_writes_gpr(vector_int_op)
 `endif
 				;
 		end

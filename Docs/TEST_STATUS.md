@@ -960,8 +960,8 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 128-bit vector registers. The integer unit processes one element per cycle
 while the in-order MEM stage holds the instruction. Integer arithmetic,
 logic, shifts, comparisons that return values (min/max), moves, element
-indices and slide-down cover SEW 8/16/32/64 and the supported integer and
-fractional LMULs. Masked, tail and prestart elements keep their old values,
+indices and both slide directions cover SEW 8/16/32/64 and the supported
+integer and fractional LMULs. Masked, tail and prestart elements keep their old values,
 which is also a legal implementation of agnostic policies. A long addition
 test verifies that a timer interrupt taken at its next instruction sees
 the complete vector result.
@@ -1072,7 +1072,14 @@ steps, including a stride produced by a preceding scalar load. They
 also cover a masked store with nonzero `vstart` and page-fault restart
 for both load and store.
 
-Verilator passes **13/13** with the default RAM model and **13/13** with a
+The `mask_alu` and `mask_alu_policy` tests add the result-checking chain
+`vmsne.vv` / `vfirst.m` and exercise integer compares, all eight mask
+logic operations, `vcpop.m` and upward slides. They cover mask writes to
+`v0`, LMUL-aligned source groups, prestart preservation, the empty
+mask scan, index 127 and a count of 128. The policy test checks reserved
+encodings, disallowed overlap and nonzero `vstart` on a mask scan.
+
+Verilator passes **15/15** with the default RAM model and **15/15** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1080,15 +1087,16 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same ten ELFs listed in
+Spike 1.1.1-dev and Sail 0.16 both pass the same eleven ELFs listed in
 the reference commands below. MiNTs and Spike also pass `mask_source`
 and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
 `mask_source`; the specification's overlap rule applies to vector
 destinations, and this store only reads `v0`. With the current Sail
 configuration, `whole_empty` traps on the whole-register load with
 `vstart=2` and an effective length of two. MiNTs and Spike complete it
-without memory access. The `policy` case models MiNTs-specific behavior
-and is not scored against the reference models.
+without memory access. The `policy` and `mask_alu_policy` cases are
+MiNTs-directed negative and restart tests and are not scored against
+the reference models.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1097,7 +1105,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_OUT=build/vector-ldst/results
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
-stride strided_fault_load strided_fault_store"
+stride strided_fault_load strided_fault_store mask_alu"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
@@ -1117,14 +1125,17 @@ done
 reference-model and generator inputs. The DUT still does not advertise
 a complete V, Zve64x or Zvbb target.
 
-The experimental ACT4 suites produce **61** self-checking ELFs. The
-current instruction subset completes **0/61**. In all 61 traces the first
-exception is an illegal instruction on `vmsne.vv`, which ACT4 uses to
-compare observed and expected vector elements. The next helper in the
-comparison is `vfirst.m`. Neither helper is implemented yet. This
-probe identifies a gap in running the upstream checker, not 61 observed
-arithmetic mismatches. The separate directed and seeded Zvbb tests
-remain useful until the upstream checker can run to completion.
+The pinned suite passes **61/61** in Verilator, up from **0/61** on
+byte-identical ELFs. With the previous RTL, the checker in every test
+trapped on its first `vmsne.vv`. The simulator can now compare vector
+elements, use `vfirst.m` to find a mismatch and complete the checker.
+By element width the results are **16/16** for 8 bits, **16/16** for
+16 bits, **16/16** for 32 bits and **13/13** for 64 bits. The same ELFs
+also pass **61/61** with the 64-byte cache and delayed-memory configuration
+above. As a negative control, replacing the first computed element in a copy of a
+`vbrev.v` ELF with an incorrect value caused the comparison to report
+FAIL. The original ELF still passed. This result does not establish
+complete V/Zve64x support or full Zvkt timing conformance.
 
 ```sh
 ACT4_PROFILE=rv64zvbbprobe TEST_TIMEOUT=30 bash tools/run-act4.sh

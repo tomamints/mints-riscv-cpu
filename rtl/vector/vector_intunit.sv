@@ -44,7 +44,14 @@ module vector_intunit (
 	wire vv = !memory_op && bits[14:12] == 3'b000;
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
-	wire use_vs2 = !memory_op && op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
+	wire mask_cmp = op == VINT_MASK_CMP;
+	wire mask_logic = op == VINT_MASK_LOGIC;
+	wire mask_scan = op == VINT_MASK_FIRST || op == VINT_MASK_COUNT;
+	wire mask_write = mask_cmp || mask_logic;
+	wire use_vs2 = !memory_op && !mask_scan && !mask_logic &&
+		op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
+	logic [7:0] mask_scan_result; // 128 is both max count and the not-found sentinel.
+
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire strided_mem = vector_is_strided(op, bits);
 	wire whole_mem = memory_op && !strided_mem && bits[24:20] == 5'h08;
@@ -93,13 +100,21 @@ module vector_intunit (
 			(fractional || src != vd + group_size);
 	endfunction
 
+	function automatic logic overlaps_high_source(input logic [4:0] src);
+		return (vd & ~group_mask) == src && vd != src;
+	endfunction
+
 	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul ||
-		(!scalar_move && (((vd & dest_mask) != 0) ||
+		(!scalar_move && ((!mask_write && !mask_scan && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
-		(!bits[25] && vd == 0
+		(mask_scan && vstart != 0) ||
+		(mask_cmp && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
+			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
+		(op == VINT_SLIDEUP && vd == vs2) ||
+		(!bits[25] && vd == 0 && !mask_write && !mask_scan
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			&& op != VINT_STORE // A store can use v0 as both data and mask.
 `endif
@@ -137,7 +152,8 @@ module vector_intunit (
 	wire UIntX slide_offset = vi ? UIntX'(vs1) : scalar;
 	wire [7:0] slide_index = {1'b0, element} + 8'(slide_offset);
 	wire slide_in_range = slide_offset < UIntX'(vlmax) && slide_index < vlmax;
-	wire [6:0] source_element = op == VINT_SLIDEDOWN ? slide_index[6:0] : element;
+	wire [6:0] source_element = op == VINT_SLIDEDOWN ? slide_index[6:0] :
+		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
 	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, sew}));
 	wire [3:0] source_byte_offset = source_element[3:0] << sew;
 	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) & mask;
@@ -187,6 +203,7 @@ module vector_intunit (
 	always_comb begin
 		case (op)
 			VINT_MOV: elem_result = rhs;
+			VINT_SLIDEUP: elem_result = lhs;
 			VINT_INDEX: elem_result = UIntX'(element);
 			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
 			VINT_ADD: elem_result = lhs + rhs;
@@ -211,6 +228,35 @@ module vector_intunit (
 		endcase
 	end
 
+	wire src_mask_left = vregs[vs2][element];
+	wire src_mask_right = vregs[vs1][element];
+	logic mask_result;
+	always_comb begin
+		if (mask_cmp) begin
+			case (bits[28:26])
+				3'd0: mask_result = lhs == rhs;
+				3'd1: mask_result = lhs != rhs;
+				3'd2: mask_result = lhs < rhs;
+				3'd3: mask_result = signed_lhs < signed_rhs;
+				3'd4: mask_result = lhs <= rhs;
+				3'd5: mask_result = signed_lhs <= signed_rhs;
+				3'd6: mask_result = lhs > rhs;
+				3'd7: mask_result = signed_lhs > signed_rhs;
+			endcase
+		end else begin
+			case (bits[28:26])
+				3'd0: mask_result = src_mask_left & ~src_mask_right;
+				3'd1: mask_result = src_mask_left & src_mask_right;
+				3'd2: mask_result = src_mask_left | src_mask_right;
+				3'd3: mask_result = src_mask_left ^ src_mask_right;
+				3'd4: mask_result = src_mask_left | ~src_mask_right;
+				3'd5: mask_result = ~(src_mask_left & src_mask_right);
+				3'd6: mask_result = ~(src_mask_left | src_mask_right);
+				3'd7: mask_result = ~(src_mask_left ^ src_mask_right);
+			endcase
+		end
+	end
+
 	wire [4:0] write_reg = vd + dest_register_offset;
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
@@ -225,12 +271,14 @@ module vector_intunit (
 	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
 `endif
 	assign done = state == Done;
-	assign scalar_result = op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) : '0;
+	assign scalar_result = op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) :
+		(mask_scan ? ((op == VINT_MASK_FIRST && mask_scan_result[7]) ? '1 : UIntX'(mask_scan_result)) : '0);
 
 	always_ff @(posedge clk or negedge rst) begin
 		if (!rst) begin
 			state <= Idle;
 			element <= '0;
+			mask_scan_result <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			stride_addr <= '0;
 `endif
@@ -241,6 +289,7 @@ module vector_intunit (
 			case (state)
 				Idle: begin
 					element <= vstart;
+					mask_scan_result <= op == VINT_MASK_FIRST ? 8'd128 : 8'd0;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
 					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
@@ -261,8 +310,16 @@ module vector_intunit (
 					else begin
 `endif
 						// Keeping old values is legal even under an agnostic policy.
-						if (lane_enabled)
-							vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | write_bits;
+						if (lane_enabled) begin
+							if (mask_scan) begin
+								if (src_mask_left) begin
+									if (op == VINT_MASK_COUNT) mask_scan_result <= mask_scan_result + 8'd1;
+									else if (mask_scan_result[7]) mask_scan_result <= {1'b0, element};
+								end
+							end else if (mask_write) vregs[vd][element] <= mask_result;
+							else if (op != VINT_SLIDEUP || UIntX'(element) >= slide_offset)
+								vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | write_bits;
+						end
 						if (last_element) state <= Done;
 						else element <= element + 7'd1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
