@@ -60,11 +60,13 @@ package corectrl;
 		vx = bits[14:12] == 3'b100;
 		vi = bits[14:12] == 3'b011;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-		// Only unit-stride normal, whole-register, or packed mask transfers.
-		if (bits[28:26] == 0 &&
+		// Normal unit or constant stride, whole-register, and packed masks.
+		if (!bits[28] &&
 			(bits[6:0] == 7'h07 || bits[6:0] == 7'h27) &&
 			(bits[14:12] == 3'b000 || (bits[14] && bits[13:12] != 0))) begin
-			case (bits[24:20])
+			if (bits[27:26] == 2'b10 && bits[31:29] == 0)
+				return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
+			if (bits[27:26] == 0) case (bits[24:20])
 				5'h00: if (bits[31:29] == 0)
 					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
 				5'h08: if (bits[25] &&
@@ -131,6 +133,14 @@ package corectrl;
 	function automatic logic vector_is_memory(input VecIntOp op);
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		return op == VINT_LOAD || op == VINT_STORE;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
+	function automatic logic vector_is_strided(input VecIntOp op, input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		return vector_is_memory(op) && bits[27:26] == 2'b10;
 `else
 		return 1'b0;
 `endif

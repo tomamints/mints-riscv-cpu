@@ -351,7 +351,7 @@ module core (
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr =
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
-		inst_is_vint(exs_ctrl) ? 5'd0 :
+		(inst_is_vint(exs_ctrl) && !vector_is_strided(exs_ctrl.vector_int_op, exs_inst_bits)) ? 5'd0 :
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		(exs_ctrl.is_vset && exs_inst_bits[31:30] != 2'b10) ? 5'd0 :
@@ -987,6 +987,7 @@ module core (
 		.vl(vector_vl),
 		.vstart(vector_vstart),
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		.stride(memq_rdata.rs2_data),
 		.element_request(vector_element_request),
 		.element_start(vector_element_start),
 		.element_index(vector_element_index),

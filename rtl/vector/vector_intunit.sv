@@ -16,6 +16,7 @@ module vector_intunit (
 	input logic [7:0] vl,
 	input logic [6:0] vstart,
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	input UIntX stride,
 	output logic element_request,
 	output logic element_start,
 	output logic [6:0] element_index,
@@ -29,7 +30,7 @@ module vector_intunit (
 	output UIntX scalar_result
 );
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	typedef enum logic [2:0] {Idle, Run, MemIssue, MemWait, Done} State;
+	typedef enum logic [2:0] {Idle, Run, MemSeek, MemIssue, MemWait, Done} State;
 `else
 	typedef enum logic [1:0] {Idle, Run, Done} State;
 `endif
@@ -45,8 +46,11 @@ module vector_intunit (
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire use_vs2 = !memory_op && op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	wire whole_mem = memory_op && bits[24:20] == 5'h08;
-	wire mask_mem = memory_op && bits[24:20] == 5'h0b;
+	wire strided_mem = vector_is_strided(op, bits);
+	wire whole_mem = memory_op && !strided_mem && bits[24:20] == 5'h08;
+	wire mask_mem = memory_op && !strided_mem && bits[24:20] == 5'h0b;
+	Addr stride_addr;
+	wire Addr next_stride_addr = stride_addr + Addr'(stride);
 	wire [1:0] whole_log_regs = bits[31] ? 2'd3 : bits[30] ? 2'd2 : bits[29] ? 2'd1 : 2'd0;
 	wire [1:0] eew = bits[13:12];
 	wire [1:0] sew = memory_op ? eew : vtype[4:3];
@@ -216,7 +220,7 @@ module vector_intunit (
 	assign element_request = state == MemIssue || state == MemWait;
 	assign element_start = state == MemIssue;
 	assign element_index = element;
-	assign element_addr = Addr'(scalar) + (Addr'(element) << eew);
+	assign element_addr = strided_mem ? stride_addr : Addr'(scalar) + (Addr'(element) << eew);
 	assign element_wdata = UIntX'(vregs[vd + register_offset] >> bit_offset) & mask;
 	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
 `endif
@@ -227,6 +231,9 @@ module vector_intunit (
 		if (!rst) begin
 			state <= Idle;
 			element <= '0;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+			stride_addr <= '0;
+`endif
 			for (int r = 0; r < 32; r++) vregs[r] <= '0;
 		end else if (!valid) begin
 			state <= Idle;
@@ -237,6 +244,15 @@ module vector_intunit (
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
 					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+					else if (strided_mem) begin
+						stride_addr <= Addr'(scalar);
+						element <= '0;
+						// Walk prestart addresses without issuing requests. The
+						// same adder then serves the transfer, with no multiplier.
+						state <= vstart == 0 ? Run : MemSeek;
+					end
+`endif
 					else state <= Run;
 				end
 				Run: begin
@@ -250,10 +266,16 @@ module vector_intunit (
 						if (last_element) state <= Done;
 						else element <= element + 7'd1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+						if (strided_mem) stride_addr <= next_stride_addr;
 					end
 `endif
 				end
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+				MemSeek: begin
+					element <= element + 7'd1;
+					stride_addr <= next_stride_addr;
+					if (element + 7'd1 == vstart) state <= Run;
+				end
 				MemIssue: state <= MemWait;
 				MemWait: if (element_complete) begin
 					if (op == VINT_LOAD)
@@ -261,6 +283,7 @@ module vector_intunit (
 					if (last_element) state <= Done;
 					else begin
 						element <= element + 7'd1;
+						if (strided_mem) stride_addr <= next_stride_addr;
 						state <= Run;
 					end
 				end

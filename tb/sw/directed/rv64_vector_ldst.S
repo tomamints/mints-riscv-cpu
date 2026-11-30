@@ -119,6 +119,50 @@ _start:
     vse64.v v8, (a5)
     j pass
 
+#elif defined(TEST_stride)
+    la a1, input
+    la a2, output
+    la a3, stride_constant
+    vsetivli zero, 4, e16, m1, tu, mu
+
+    /* Exercise rs2 forwarding from a scalar load and from an ALU result. */
+    ld a4, 0(a3)
+    vlse16.v v8, (a1), a4
+    vse16.v v8, (a2)
+    fence rw, rw
+    integer_load t0, a2, 0, 0x0e0d0a0906050201
+    addi a1, a1, 12
+    neg a4, a4
+    vlse16.v v8, (a1), a4
+    vse16.v v8, (a2)
+    fence rw, rw
+    integer_load t0, a2, 0, 0x020106050a090e0d
+
+    li t0, -1
+    sd t0, 0(a2)
+    sd t0, 8(a2)
+    li t0, 5
+    vmv.s.x v0, t0
+    addi a1, a2, 12
+    csrwi vstart, 1
+    vsse16.v v8, (a1), a4, v0.t
+    csrr t0, vstart
+    check t0, 0
+    fence rw, rw
+    integer_load t0, a2, 0, 0xffff0605ffffffff
+    integer_load t0, a2, 8, -1
+
+    la a1, input
+    li a4, 0
+    vlse16.v v8, (a1), a4
+    vse16.v v8, (a2)
+    fence rw, rw
+    integer_load t0, a2, 0, 0x0201020102010201
+    vsse16.v v8, (a2), zero
+    fence rw, rw
+    integer_load t0, a2, 0, 0x0201020102010201
+    j pass
+
 #elif defined(TEST_mask_source)
     la a2, output
     /* A masked store may read v0 as both data and predicate. */
@@ -140,7 +184,7 @@ _start:
     csrw stvec, t0
     li t0, ((1 << 13) | (1 << 15) | (1 << 5) | (1 << 7))
     csrw medeleg, t0
-#if EXPECT_SVPBMT && !WHOLE_REGISTER
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
     li t0, (1 << 62)
     csrs menvcfg, t0                 /* PBMTE. */
 #endif
@@ -175,6 +219,9 @@ supervisor:
     la a2, prefix
     la a3, second_page
     vsetivli zero, 4, e64, m2, tu, mu
+#if STRIDED_ACCESS
+    li t3, 8
+#endif
 #if WHOLE_REGISTER
 #if defined(TEST_fault_store)
     vid.v v8
@@ -198,12 +245,20 @@ fault_vector:
     check t0, -1
     vmv.v.i v8, -1
 fault_vector:
+#if STRIDED_ACCESS
+    vlse64.v v8, (a1), t3
+#else
     vle64.v v8, (a1)
+#endif
 #else
     vid.v v8
     vadd.vi v8, v8, 9
 fault_vector:
+#if STRIDED_ACCESS
+    vsse64.v v8, (a1), t3
+#else
     vse64.v v8, (a1)
+#endif
 #endif
     check s8, 1
     csrr t0, vstart
@@ -228,7 +283,7 @@ fault_vector:
     integer_load t0, a3, 0, 11
     integer_load t0, a3, 8, 12
 #endif
-#if EXPECT_SVPBMT && !WHOLE_REGISTER
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
     /* NC RAM remains legal; IO-typed RAM must not receive a vector access. */
     write_pte first_page, (PTE_LEAF | (1 << 61)), 0, s7
     write_pte second_page, (PTE_LEAF | (2 << 61)), 8, s7
@@ -268,7 +323,7 @@ after_pbmt:
 
 .balign 4
 supervisor_trap:
-#if EXPECT_SVPBMT && !WHOLE_REGISTER
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
     bnez s8, pbmt_trap
 #endif
     check s8, 0
@@ -309,7 +364,7 @@ supervisor_trap:
     li s8, 1
     sret                              /* Same sepc, no write to vstart. */
 
-#if EXPECT_SVPBMT && !WHOLE_REGISTER
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
 pbmt_trap:
     check s8, 1
     csrr t0, sepc
@@ -457,6 +512,7 @@ input:
 .dword 0x0807060504030201, 0x100f0e0d0c0b0a09
 .dword 0x1817161514131211, 0x201f1e1d1c1b1a19
 output: .space 80
+stride_constant: .dword 4
 
 #if defined(TEST_policy)
 .balign 4096
