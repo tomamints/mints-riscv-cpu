@@ -26,6 +26,10 @@ module csrunit (
 	input logic vector_illegal,
 	input logic vector_commit,
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	input logic vector_mem_fault,
+	input logic [6:0] vector_fault_index,
+`endif
 	input  logic can_intr,
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
 	input  logic wrs_tw_timeout,
@@ -1018,6 +1022,14 @@ module csrunit (
 				end
 `endif
 				if (raise_trap) begin
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+					if (raise_expt && vector_mem_fault) begin
+						// Earlier elements are committed. Restart the same PC
+						// at the element whose translation/access failed.
+						vstart <= vector_fault_index;
+						mstatus[10:9] <= 2'b11;
+					end
+`endif
 `ifndef SYNTHESIS
 					if ($test$plusargs("TRACE_TRAP")) begin
 						$display("[TRAP] pc=%h inst=%h mode=%0d expt=%b intr=%b ret=%b cause=%h tval=%h vector=%h next_mode=%0d satp=%h stvec=%h mtvec=%h",

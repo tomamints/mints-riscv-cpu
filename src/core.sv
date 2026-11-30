@@ -957,6 +957,20 @@ module core (
 	logic [7:0] vector_vl;
 	logic [6:0] vector_vstart;
 	logic vector_illegal, vector_done;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	wire mems_vector_mem = vector_is_memory(mems_ctrl.vector_int_op);
+	logic vector_element_request, vector_element_start;
+	logic [6:0] vector_element_index;
+	Addr vector_element_addr;
+	UIntX vector_store_data;
+	InstCtrl vector_element_ctrl;
+	always_comb begin
+		vector_element_ctrl = '0;
+		vector_element_ctrl.funct3 = {1'b0, mems_inst_bits[13:12]};
+		vector_element_ctrl.is_load = mems_ctrl.vector_int_op == VINT_LOAD;
+		vector_element_ctrl.itype = vector_element_ctrl.is_load ? INST_I : INST_S;
+	end
+`endif
 	wire mems_vector_valid = mems_valid && inst_is_vint(mems_ctrl) && !csru_raise_trap;
 	wire mems_vector_commit = mems_vector_valid && vector_done && memq_rready;
 	wire mems_vector_wait = mems_vector_valid && !vector_done;
@@ -972,6 +986,15 @@ module core (
 		.vtype(vector_vtype),
 		.vl(vector_vl),
 		.vstart(vector_vstart),
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		.element_request(vector_element_request),
+		.element_start(vector_element_start),
+		.element_index(vector_element_index),
+		.element_addr(vector_element_addr),
+		.element_wdata(vector_store_data),
+		.element_rdata(memu_rdata),
+		.element_complete(!memu_stall),
+`endif
 		.illegal(vector_illegal),
 		.done(vector_done),
 		.scalar_result(vector_scalar_result)
@@ -1136,7 +1159,11 @@ module core (
 		assign memu_store_data = memq_rdata.rs2_data;
 `endif
 		Addr memu_addr_raw;
-		assign memu_addr_raw = (mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
+		assign memu_addr_raw =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+			mems_vector_mem ? vector_element_addr :
+`endif
+			(mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
 			memq_rdata.rs1_data : memq_rdata.alu_result;
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 		logic [1:0] mem_pointer_mask;
@@ -1158,9 +1185,19 @@ module core (
 		memunit memu (
 			.clk    (clk),
 			.rst    (rst),
-			.valid  (mems_valid && !csru_raise_trap && !mems_expt.valid),
+			.valid  (mems_valid && !csru_raise_trap && !mems_expt.valid
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+				&& (!mems_vector_mem || vector_element_request)
+`endif
+			),
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+			.is_new (mems_vector_mem ? vector_element_start : mems_is_new),
+			.ctrl   (mems_vector_mem ? vector_element_ctrl : mems_ctrl),
+			.vector_ram_only (mems_vector_mem),
+`else
 			.is_new (mems_is_new),
-				.ctrl   (mems_ctrl),
+			.ctrl   (mems_ctrl),
+`endif
 				.priv_mode(csru_mem_priv_mode),
 			.satp   (satp_value),
 			.sstatus_sum(sstatus_sum),
@@ -1178,7 +1215,11 @@ module core (
 			.dmem_quiescent(dmem_quiescent),
 			.cbo_invalidate(dcache_cbo_invalidate),
 `endif
-			.rs2    (memu_store_data),
+			.rs2    (
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+				mems_vector_mem ? vector_store_data :
+`endif
+				memu_store_data),
 			.rdata  (memu_rdata),
 			.paddr  (memu_paddr),
 			.stall  (memu_stall),
@@ -1226,6 +1267,10 @@ module core (
 		.vector_vstart(vector_vstart),
 		.vector_illegal(vector_illegal),
 		.vector_commit(mems_vector_commit),
+`endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		.vector_mem_fault(mems_vector_mem && vector_element_request && !mems_expt.valid && memu_expt.valid),
+		.vector_fault_index(vector_element_index),
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		.rvc_bits(memq_rdata.rvc_bits),

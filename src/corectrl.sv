@@ -49,6 +49,9 @@ package corectrl;
 		VINT_SLL, VINT_SRL, VINT_SRA, VINT_SLIDEDOWN,
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
 		VINT_ROL, VINT_ROR, VINT_WSLL
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		, VINT_LOAD, VINT_STORE
+`endif
 	} VecIntOp;
 
 	function automatic VecIntOp decode_vector_int(input Inst bits);
@@ -56,6 +59,14 @@ package corectrl;
 		vv = bits[14:12] == 3'b000;
 		vx = bits[14:12] == 3'b100;
 		vi = bits[14:12] == 3'b011;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		// Normal unit stride only: nf=mew=mop=0 and lumop/sumop=0.
+		if (bits[31:26] == 0 && bits[24:20] == 0 &&
+			(bits[14:12] == 3'b000 || (bits[14] && bits[13:12] != 0))) begin
+			if (bits[6:0] == 7'h07) return VINT_LOAD;
+			if (bits[6:0] == 7'h27) return VINT_STORE;
+		end
+`endif
 		if (bits[6:0] != OP_VECTOR) return VINT_NONE;
 		// vror.vi uses bit 26 as the high bit of its six-bit immediate.
 		if (vi && bits[31:27] == 5'h0a) return VINT_ROR;
@@ -106,8 +117,17 @@ package corectrl;
 		return VINT_NONE;
 	endfunction
 
+	function automatic logic vector_is_memory(input VecIntOp op);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		return op == VINT_LOAD || op == VINT_STORE;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
-		return op == VINT_INSERT || (op != VINT_NONE && bits[14:12] == 3'b100);
+		return vector_is_memory(op) || op == VINT_INSERT ||
+			(op != VINT_NONE && bits[14:12] == 3'b100);
 	endfunction
 `endif
 

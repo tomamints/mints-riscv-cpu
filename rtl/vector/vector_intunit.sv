@@ -1,8 +1,9 @@
 import eei::*;
 import corectrl::*;
 
-// One element per cycle. The in-order MEM stage holds the instruction and
-// configuration stable through done/accept, and defers interrupts after launch.
+// One ALU element per cycle, or one outstanding LSU element at a time.
+// The in-order MEM stage holds the instruction and configuration stable
+// through done/accept, and defers interrupts after launch.
 module vector_intunit (
 	input logic clk,
 	input logic rst,
@@ -14,28 +15,58 @@ module vector_intunit (
 	input UIntX vtype,
 	input logic [7:0] vl,
 	input logic [6:0] vstart,
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	output logic element_request,
+	output logic element_start,
+	output logic [6:0] element_index,
+	output Addr element_addr,
+	output UIntX element_wdata,
+	input UIntX element_rdata,
+	input logic element_complete,
+`endif
 	output logic illegal,
 	output logic done,
 	output UIntX scalar_result
 );
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	typedef enum logic [2:0] {Idle, Run, MemIssue, MemWait, Done} State;
+`else
 	typedef enum logic [1:0] {Idle, Run, Done} State;
+`endif
 	State state;
 	logic [VECTOR_VLEN-1:0] vregs [32];
 	logic [6:0] element;
 	wire [4:0] vd  = bits[11:7];
 	wire [4:0] vs1 = bits[19:15];
 	wire [4:0] vs2 = bits[24:20];
-	wire vv = bits[14:12] == 3'b000;
-	wire vi = bits[14:12] == 3'b011;
+	wire memory_op = vector_is_memory(op);
+	wire vv = !memory_op && bits[14:12] == 3'b000;
+	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
-	wire use_vs2 = op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
+	wire use_vs2 = !memory_op && op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	// For the memory register group, EMUL = LMUL * EEW/SEW.
+	wire [1:0] eew = bits[13:12];
+	wire [1:0] sew = memory_op ? eew : vtype[4:3];
+	logic signed [3:0] log_emul;
+	assign log_emul = 4'($signed(vtype[2:0])) +
+		(memory_op ? $signed({2'b00, eew}) - $signed({2'b00, vtype[4:3]}) : 4'sd0);
+	wire bad_emul = memory_op && (log_emul < -3 || log_emul > 3);
+`else
 	wire [1:0] sew = vtype[4:3];
+	wire bad_emul = 1'b0;
+`endif
 	wire widen = op == VINT_WSLL;
 	wire [1:0] dest_sew = sew + 2'(widen);
 	// Integer LMUL requires aligned groups. Fractional LMUL names one
 	// register and confines active elements to its low fraction.
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	wire fractional = log_emul < 0;
+	wire [4:0] group_size = fractional ? 5'd1 : (5'd1 << log_emul[1:0]);
+`else
 	wire fractional = vtype[2];
 	wire [4:0] group_size = fractional ? 5'd1 : (5'd1 << vtype[1:0]);
+`endif
 	wire [4:0] group_mask = group_size - 5'd1;
 	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
 	wire [4:0] dest_mask = dest_size - 5'd1;
@@ -48,13 +79,17 @@ module vector_intunit (
 			(fractional || src != vd + group_size);
 	endfunction
 
-	assign illegal = vtype[XLEN-1] ||
+	assign illegal = vtype[XLEN-1] || bad_emul ||
 		(!scalar_move && (((vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
-		(!bits[25] && vd == 0);
+		(!bits[25] && vd == 0
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+			&& op != VINT_STORE // A store can use v0 as both data and mask.
+`endif
+		);
 
 	function automatic UIntX element_mask(input logic [1:0] width);
 		case (width)
@@ -166,6 +201,15 @@ module vector_intunit (
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
 	wire lane_enabled = bits[25] || vregs[0][element];
+	wire last_element = ({1'b0, element} + 8'd1) == vl;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	assign element_request = state == MemIssue || state == MemWait;
+	assign element_start = state == MemIssue;
+	assign element_index = element;
+	assign element_addr = Addr'(scalar) + (Addr'(element) << eew);
+	assign element_wdata = UIntX'(vregs[vd + register_offset] >> bit_offset) & mask;
+	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
+`endif
 	assign done = state == Done;
 	assign scalar_result = op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) : '0;
 
@@ -186,12 +230,31 @@ module vector_intunit (
 					else state <= Run;
 				end
 				Run: begin
-					// Keeping old values is legal even under an agnostic policy.
-					if (lane_enabled)
-						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | write_bits;
-					if (({1'b0, element} + 8'd1) == vl) state <= Done;
-					else element <= element + 7'd1;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+					if (memory_op && lane_enabled) state <= MemIssue;
+					else begin
+`endif
+						// Keeping old values is legal even under an agnostic policy.
+						if (lane_enabled)
+							vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | write_bits;
+						if (last_element) state <= Done;
+						else element <= element + 7'd1;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+					end
+`endif
 				end
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+				MemIssue: state <= MemWait;
+				MemWait: if (element_complete) begin
+					if (op == VINT_LOAD)
+						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | load_bits;
+					if (last_element) state <= Done;
+					else begin
+						element <= element + 7'd1;
+						state <= Run;
+					end
+				end
+`endif
 				Done: if (accept) state <= Idle;
 				default: state <= Idle;
 			endcase

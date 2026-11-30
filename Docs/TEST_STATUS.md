@@ -971,8 +971,9 @@ instruction families are decoded, including the widening shift
 `vwsll` and the six-bit immediate form of `vror`. Widening uses a
 separately checked destination group and permits only the specified
 high-group overlap for an overlapping narrow source. This does not
-advertise V, Zve64x or Zvbb. Vector memory operations, other RVV
-instructions and vector floating point are not implemented.
+advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
+the separate option below. Other RVV instructions and vector floating
+point remain incomplete.
 
 The vector integer tests pass **7/7** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
@@ -1016,6 +1017,70 @@ for case in integer layout resume zvbb seeded; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
+done
+```
+
+## Experimental vector loads and stores
+
+`EXPERIMENTAL_VECTOR_LDST=1` also enables vector configuration and integer
+execution. It implements the normal unit-stride `vle{8,16,32,64}.v` and
+`vse{8,16,32,64}.v` forms from the [RISC-V V specification](https://docs.riscv.org/reference/isa/v20240411/unpriv/v-st-ext.html).
+The memory element width supplies the register grouping (EMUL) together
+with SEW and LMUL. Masked-off, tail and prestart elements do not request
+memory. The sequencer issues one active element at a time through the
+existing LSU, DTLB, PMP and cache/store paths.
+
+This implementation is limited to naturally aligned elements in normal
+main memory. It raises an access fault for MMIO, unmapped physical
+addresses and Svpbmt I/O mappings. Noncacheable RAM remains accessible.
+On a synchronous memory fault, the trap records the faulting element in
+`vstart`. A return to the same instruction resumes there and successful
+completion clears `vstart`. Interrupts are deferred after launch.
+Strided, indexed, segment, fault-only-first, whole-register and mask
+transfers are outside this slice. The defaults and FPGA profiles are
+unchanged. This does not advertise V or Zve64x, and per-element vector
+memory events are not yet included in the scalar lockstep trace.
+
+The directed suite covers the four memory widths, mixed and fractional
+EMUL, masking, register-group legality, empty transfers, PMP, alignment
+and MMIO. The Sv39 cases independently test a missing load page and a
+read-only store page. Each handler checks the fault index and address,
+changes the first two elements in RAM, repairs the page table and
+returns to the same instruction. Final register and memory checks detect
+if the prefix was transferred twice. With Svpbmt enabled the same tests
+exercise an NC prefix followed by an I/O access fault.
+
+Verilator passes **5/5** with the default RAM model and **5/5** with a
+64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
+and variable response delays (seed 23). The latter configuration also
+passes the existing vector configuration (**1/1**), vector integer
+(**7/7**), scalar directed (**24/24**) and sampled vector timing tests.
+With vector memory disabled, identical scalar ACT4 ELFs remain at
+**848/851**, with no changed case outcomes.
+
+Spike 1.1.1-dev and Sail 0.16 both pass the same `geometry`,
+`fault_load` and `fault_store` ELFs built without Svpbmt. The separate
+`mask_source` test passes on MiNTs and Spike but Sail 0.16 raises an
+illegal-instruction trap on `vse8.v v0, (rs1), v0.t`. The V specification
+limits mask overlap for vector **destinations**, and this store only reads
+`v0`. The `policy` case models MiNTs-specific memory behavior and is not
+scored against the reference models.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-vector-ldst EXPERIMENTAL_VECTOR_LDST=1 \
+  OBJ_DIR=build/vector-ldst/obj TEST_BUILD_DIR=build/vector-ldst/test \
+  TEST_OUT=build/vector-ldst/results
+
+for case in geometry fault_load fault_store mask_source; do
+  "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
+    "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
+done
+
+for case in geometry fault_load fault_store; do
+  sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
+    --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
+    "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
 done
 ```
 

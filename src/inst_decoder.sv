@@ -365,6 +365,9 @@ module inst_decoder(
 		endcase
 
 		valid = (valid_pre
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+			|| vector_is_memory(vector_int_op)
+`endif
 `ifdef SVCPU_EXPERIMENTAL_BITMANIP
 			|| bit_op != BIT_NONE
 `endif
@@ -519,5 +522,13 @@ module inst_decoder(
 			ctrl.itype = INST_X;
 		end
 	endcase
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		if (vector_is_memory(vector_int_op)) begin
+			// The vector sequencer supplies its own per-element LSU control.
+			ctrl.itype = INST_R;
+			ctrl.is_load = F;
+			ctrl.rwb_en = F;
+		end
+`endif
 end
 endmodule :inst_decoder

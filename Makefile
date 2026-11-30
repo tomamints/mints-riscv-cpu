@@ -61,6 +61,10 @@ EXPERIMENTAL_SSCOFPMF ?= 0
 EXPERIMENTAL_ZICCLSM ?= 0
 EXPERIMENTAL_VECTOR_CFG ?= 0
 EXPERIMENTAL_VECTOR_INT ?= 0
+EXPERIMENTAL_VECTOR_LDST ?= 0
+ifeq ($(EXPERIMENTAL_VECTOR_LDST),1)
+override EXPERIMENTAL_VECTOR_INT = 1
+endif
 ifeq ($(EXPERIMENTAL_VECTOR_INT),1)
 override EXPERIMENTAL_VECTOR_CFG = 1
 endif
@@ -68,7 +72,7 @@ EXPERIMENTAL_ZAWRS ?= 0
 EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -477,6 +481,21 @@ test-rv64-vector-int: $(SIM) bootrom-build
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-int/seeded.bin > $(TEST_BUILD_DIR)/rv64-vector-int/seeded.elf.bin.hex
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-int --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-int -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-vector-ldst
+test-rv64-vector-ldst: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_VECTOR_LDST)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-ldst
+	set -e; for name in geometry fault_load fault_store policy mask_source; do \
+		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
+			tb/sw/directed/rv64_vector_ldst.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-ldst --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-ldst -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-zvkt-slice-timing
 test-zvkt-slice-timing: $(SIM) bootrom-build

@@ -12,6 +12,9 @@ module memunit (
 	input logic valid,
 	input logic is_new,
 	input InstCtrl ctrl,
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	input logic vector_ram_only,
+`endif
 	input PrivMode priv_mode,
 	input UIntX satp,
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -508,6 +511,11 @@ module memunit (
 	assign data_pma_split_fault = data_pma_mapped && data_crosses_word &&
 		!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat));
 	assign data_pma_allow =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		vector_ram_only ? (mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM &&
+			data_pmp_addr < MMAP_RAM_LIMIT &&
+			!(state == TranslateWait && translated_io)) :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_CMO
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 		cbo_maint ? mmap_decode(access_pa, mmap_dbg_addr) != MMAP_UNKNOWN :
@@ -946,6 +954,14 @@ module memunit (
 										state <= CboZero;
 `endif
 									end
+								end else
+`endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+								if (vector_ram_only && access_misaligned(ctrl.funct3, addr)) begin
+									fault_detail <= SV39_FAULT_NONE;
+									fault_cause <= ctrl.is_load ? LOAD_ADDRESS_MISALIGNED : STORE_AMO_ADDRESS_MISALIGNED;
+									fault_value <= addr;
+									state <= Fault;
 								end else
 `endif
 								if (ctrl.is_amo && amo_misaligned(ctrl.funct3, addr)) begin
