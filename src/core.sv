@@ -331,6 +331,9 @@ module core (
 	//レジスタ番号
 	logic [4:0] exs_rs1_addr;
 	assign exs_rs1_addr =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		(inst_is_vint(exs_ctrl) && !vector_reads_gpr(exs_ctrl.vector_int_op, exs_inst_bits)) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		(exs_ctrl.is_vset && (&exs_inst_bits[31:30])) ? 5'd0 :
 `endif
@@ -347,6 +350,9 @@ module core (
 		exs_inst_bits[19:15];
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		inst_is_vint(exs_ctrl) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		(exs_ctrl.is_vset && exs_inst_bits[31:30] != 2'b10) ? 5'd0 :
 `endif
@@ -396,7 +402,7 @@ module core (
 		!csru_raise_trap &&
 		!mems_ctrl.is_load &&
 		!mems_ctrl.is_amo &&
-		!mems_ctrl.is_csr && !inst_is_vset(mems_ctrl);
+		!mems_ctrl.is_csr && !inst_is_vset(mems_ctrl) && !inst_is_vint(mems_ctrl);
 	assign wbs_forward_valid =
 		wbs_valid &&
 		wbs_ctrl.rwb_en &&
@@ -946,6 +952,34 @@ module core (
 	wire mems_wrs_wait = 1'b0;
 `endif
 
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+	UIntX vector_vtype, vector_scalar_result;
+	logic [7:0] vector_vl;
+	logic [6:0] vector_vstart;
+	logic vector_illegal, vector_done;
+	wire mems_vector_valid = mems_valid && inst_is_vint(mems_ctrl) && !csru_raise_trap;
+	wire mems_vector_commit = mems_vector_valid && vector_done && memq_rready;
+	wire mems_vector_wait = mems_vector_valid && !vector_done;
+
+	vector_intunit vint(
+		.clk(clk),
+		.rst(rst),
+		.valid(mems_vector_valid),
+		.accept(mems_vector_commit),
+		.op(mems_ctrl.vector_int_op),
+		.bits(mems_inst_bits),
+		.scalar(memq_rdata.rs1_data),
+		.vtype(vector_vtype),
+		.vl(vector_vl),
+		.vstart(vector_vstart),
+		.illegal(vector_illegal),
+		.done(vector_done),
+		.scalar_result(vector_scalar_result)
+	);
+`else
+	wire mems_vector_wait = 1'b0;
+`endif
+
 	logic mems_translation_hazard;
 	logic mems_translation_flush_wait;
 	assign mems_satp_access =
@@ -1186,6 +1220,13 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		.vector_rs2_data(memq_rdata.rs2_data),
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		.vector_vtype(vector_vtype),
+		.vector_vl(vector_vl),
+		.vector_vstart(vector_vstart),
+		.vector_illegal(vector_illegal),
+		.vector_commit(mems_vector_commit),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		.rvc_bits(memq_rdata.rvc_bits),
 		.fp_fpr_write_commit(mems_fp_write_commit),
@@ -1262,9 +1303,9 @@ module core (
 	always_comb begin
 		//MEM -> WB
 		memq_rready = wbq_wready && !memu_stall && !mems_translation_flush_wait &&
-			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait;
+			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait && !mems_vector_wait;
 		wbq_wvalid = memq_rvalid && !memu_stall && !mems_translation_flush_wait &&
-			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait;
+			!mems_fence_wait && !mems_fp_iter_wait && !mems_wrs_wait && !mems_vector_wait;
 		wbq_wdata.addr = memq_rdata.addr;
 		wbq_wdata.bits = memq_rdata.bits;
 		wbq_wdata.ctrl = memq_rdata.ctrl;
@@ -1275,7 +1316,11 @@ module core (
 		wbq_wdata.alu_result = memq_rdata.alu_result;
 `endif
 		wbq_wdata.mem_rdata = memu_rdata;
-		wbq_wdata.csr_rdata = csru_rdata;
+		wbq_wdata.csr_rdata =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+			inst_is_vint(mems_ctrl) ? vector_scalar_result :
+`endif
+			csru_rdata;
 		wbq_wdata.raise_trap = csru_raise_trap && !csru_trap_return;
 		wbq_wdata.writes_minstret = minstret_wen;
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
@@ -1676,7 +1721,7 @@ module core (
 			wbs_wb_data = wbs_pc + (wbs_ctrl.is_rvc ? 2 : 4); // XLEN 64 前提
 		end else if (wbs_ctrl.is_load || wbs_ctrl.is_amo) begin
 			wbs_wb_data = wbq_rdata.mem_rdata;
-		end else if (wbs_ctrl.is_csr || inst_is_vset(wbs_ctrl)) begin
+		end else if (wbs_ctrl.is_csr || inst_is_vset(wbs_ctrl) || inst_is_vint(wbs_ctrl)) begin
 			wbs_wb_data = wbq_rdata.csr_rdata;
 		end else begin
 			wbs_wb_data = wbq_rdata.alu_result;

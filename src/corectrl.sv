@@ -26,6 +26,89 @@ package corectrl;
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 	localparam logic [6:0] OP_VECTOR   = 7'h57;
+
+	localparam int VECTOR_VLEN = 128, VECTOR_ELEN = 64;
+
+	function automatic logic [7:0] vector_vlmax(input UIntX vt);
+		int lmul, sew, exponent;
+		// LMUL is a signed log2. -4 is reserved. SEW=8<<vsew.
+		lmul = int'($signed(vt[2:0]));
+		sew = int'(vt[5:3]);
+		exponent = ($clog2(VECTOR_VLEN)-3) + lmul - sew;
+		if (vt[XLEN-1:8] != '0 || lmul == -4 || sew > ($clog2(VECTOR_ELEN)-3) ||
+			(lmul < 0 && sew > ($clog2(VECTOR_ELEN)-3)+lmul)) return '0;
+		return 8'(1 << exponent);
+	endfunction
+`endif
+
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+	typedef enum logic [4:0] {
+		VINT_NONE, VINT_MOV, VINT_EXTRACT, VINT_INSERT, VINT_INDEX,
+		VINT_ADD, VINT_SUB, VINT_RSUB, VINT_AND, VINT_OR, VINT_XOR,
+		VINT_MIN, VINT_MINU, VINT_MAX, VINT_MAXU,
+		VINT_SLL, VINT_SRL, VINT_SRA, VINT_SLIDEDOWN,
+		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
+		VINT_ROL, VINT_ROR, VINT_WSLL
+	} VecIntOp;
+
+	function automatic VecIntOp decode_vector_int(input Inst bits);
+		logic vv, vx, vi;
+		vv = bits[14:12] == 3'b000;
+		vx = bits[14:12] == 3'b100;
+		vi = bits[14:12] == 3'b011;
+		if (bits[6:0] != OP_VECTOR) return VINT_NONE;
+		// vror.vi uses bit 26 as the high bit of its six-bit immediate.
+		if (vi && bits[31:27] == 5'h0a) return VINT_ROR;
+		case (bits[31:26])
+			6'h00: if (vv || vx || vi) return VINT_ADD;
+			6'h01: if (vv || vx) return VINT_ANDN;
+			6'h02: if (vv || vx) return VINT_SUB;
+			6'h03: if (vx || vi) return VINT_RSUB;
+			6'h04: if (vv || vx) return VINT_MINU;
+			6'h05: if (vv || vx) return VINT_MIN;
+			6'h06: if (vv || vx) return VINT_MAXU;
+			6'h07: if (vv || vx) return VINT_MAX;
+			6'h09: if (vv || vx || vi) return VINT_AND;
+			6'h0a: if (vv || vx || vi) return VINT_OR;
+			6'h0b: if (vv || vx || vi) return VINT_XOR;
+			6'h0f: if (vx || vi) return VINT_SLIDEDOWN;
+			6'h10: begin
+				if (bits[25] && bits[14:12] == 3'b010 && bits[19:15] == 0)
+					return VINT_EXTRACT;
+				if (bits[25] && bits[14:12] == 3'b110 && bits[24:20] == 0)
+					return VINT_INSERT;
+			end
+			6'h12: if (bits[14:12] == 3'b010) begin
+				case (bits[19:15])
+					5'h08: return VINT_BREV8;
+					5'h09: return VINT_REV8;
+					5'h0a: return VINT_BREV;
+					5'h0c: return VINT_CLZ;
+					5'h0d: return VINT_CTZ;
+					5'h0e: return VINT_CPOP;
+					default: ;
+				endcase
+			end
+			6'h14: begin
+				if (vv || vx) return VINT_ROR;
+				if (bits[14:12] == 3'b010 && bits[24:20] == 0 && bits[19:15] == 5'd17)
+					return VINT_INDEX;
+			end
+			6'h15: if (vv || vx) return VINT_ROL;
+			6'h17: if (bits[25] && bits[24:20] == 0 && (vv || vx || vi))
+				return VINT_MOV;
+			6'h25: if (vv || vx || vi) return VINT_SLL;
+			6'h28: if (vv || vx || vi) return VINT_SRL;
+			6'h29: if (vv || vx || vi) return VINT_SRA;
+			6'h35: if (vv || vx || vi) return VINT_WSLL;
+			default: ;
+		endcase
+		return VINT_NONE;
+	endfunction
+
+	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
+		return op == VINT_INSERT || (op != VINT_NONE && bits[14:12] == 3'b100);
+	endfunction
 `endif
 
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
@@ -237,6 +320,9 @@ package corectrl;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		logic is_vset;
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		VecIntOp vector_int_op;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_BITMANIP
 		BitOp bit_op;
 `endif
@@ -253,6 +339,14 @@ package corectrl;
 	function automatic logic inst_is_vset(input InstCtrl ctrl);
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		return ctrl.is_vset;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
+	function automatic logic inst_is_vint(input InstCtrl ctrl);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		return ctrl.vector_int_op != VINT_NONE;
 `else
 		return 1'b0;
 `endif

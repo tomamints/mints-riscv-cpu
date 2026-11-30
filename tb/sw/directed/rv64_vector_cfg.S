@@ -112,7 +112,11 @@ after_vl_write:
     vsetivli t0, 1, e8, m1, ta, ma
     illegal vector_add, after_vector_add
 vector_add:
+#if EXPECT_VECTOR_INT
+    vmul.vv v1, v2, v3
+#else
     vadd.vv v1, v2, v3
+#endif
     j fail
 after_vector_add:
     check s3, 1

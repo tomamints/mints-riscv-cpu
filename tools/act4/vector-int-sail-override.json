@@ -1,0 +1,13 @@
+{
+  "extensions": {
+    "V": {
+      "vlen_exp": 7,
+      "vstart": {
+        "zero_required": {
+          "arith": false,
+          "scalar_move": false
+        }
+      }
+    }
+  }
+}

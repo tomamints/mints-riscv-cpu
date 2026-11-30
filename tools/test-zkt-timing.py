@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare scalar Zkt retirement timing for two deterministic operand streams."""
+"""Compare sampled Zkt or Zvkt retirement timing for two operand streams."""
 
 import argparse
 import os
@@ -27,6 +27,13 @@ BITMANIP = (
     [f"{op} t0,s0,s1" for op in "ror rol rorw rolw andn orn xnor".split()]
     + ["rori t0,s0,17", "roriw t0,s0,17", "rev8 t0,s0", "zext.h t0,s0"]
 )
+VECTOR = (
+    [f"{op}.vv v24,v8,v16" for op in "vadd vsub vand vor vxor vsll vsrl vsra".split()]
+    + ["vrsub.vx v24,v8,s1", "vslidedown.vi v24,v8,1"]
+    + [f"{op}.vv v24,v8,v16" for op in "vandn vrol vror vwsll".split()]
+    + [f"{op}.v v24,v8" for op in "vbrev vbrev8 vrev8 vclz vctz vcpop".split()]
+    + ["vror.vi v24,v8,37"]
+)
 ITERATIONS = 64
 MASK = (1 << 64) - 1
 
@@ -42,18 +49,35 @@ def operands(varied: bool):
                     for _ in range(ITERATIONS - len(pairs))]
 
 
-def program(ops, varied):
+def program(ops, varied, vector_int):
     lines = [
         ".option norvc", ".option norelax", '.section .text.init,"ax"',
         ".globl _start", "_start:", "la t0, failed", "csrw mtvec,t0",
-        "la a2,inputs", f"li a3,{ITERATIONS}", "loop:",
-        "ld a0,0(a2)", "ld s1,8(a2)",
+        "la a2,inputs", f"li a3,{ITERATIONS}",
     ]
+    if vector_int:
+        lines += [
+            "li t0,0x200", "csrs mstatus,t0",
+            "vsetivli zero,2,e64,m1,tu,mu", "li t0,0x5555555555555555", "vmv.v.x v0,t0",
+            "vsetvli t0,zero,e8,m4,tu,mu",
+        ]
+    lines += ["loop:", "ld a0,0(a2)", "ld s1,8(a2)"]
+    if vector_int:
+        lines += ["vmv.v.x v8,a0", "vmv.v.x v16,s1"]
     for i, op in enumerate(ops):
         # Keep the encoded registers and control flow identical in the two runs.
-        lines += ["addi s0,a0,0", ".option push",
-                  ".option rvc" if op.startswith("c.") else ".option norvc",
-                  f"check_{i}:", op, ".option pop"]
+        if vector_int:
+            widen = op.startswith("vwsll")
+            lines += [f"check_{i}:", op]
+            if widen:
+                lines += ["vsetvli t0,zero,e16,m8,tu,mu"]
+            lines += [f"result_{i}:", "vmv.x.s t0,v24"]
+            if widen:
+                lines += ["vsetvli t0,zero,e8,m4,tu,mu"]
+        else:
+            lines += ["addi s0,a0,0", ".option push",
+                      ".option rvc" if op.startswith("c.") else ".option norvc",
+                      f"check_{i}:", op, ".option pop"]
     lines += [
         "addi a2,a2,16", "addi a3,a3,-1", "bnez a3,loop",
         "li a0,1", "j report", ".balign 4", "failed:", "li a0,3",
@@ -69,15 +93,17 @@ def run(args, ops, name, varied):
     base = args.output / name
     asm, elf, binary, mem, log = (base.with_suffix(s)
                                   for s in (".S", ".elf", ".bin", ".hex", ".log"))
-    asm.write_text(program(ops, varied))
+    asm.write_text(program(ops, varied, args.vector_int))
     march = "rv64imac_zicsr" + ("_zbb" if args.bitmanip else "")
+    if args.vector_int:
+        march += "_zve64x_zvbb"
     subprocess.run([args.prefix + "gcc", f"-march={march}", "-mabi=lp64",
                     "-nostdlib", "-mno-relax", "-T", "tb/sw/directed/rv64_arch.ld",
                     asm, "-o", elf], check=True)
     subprocess.run([args.prefix + "objcopy", "-O", "binary", elf, binary], check=True)
     names = subprocess.check_output([args.prefix + "nm", elf], text=True)
     symbols = {sym: int(pc, 16) for pc, _, sym in map(str.split, names.splitlines())
-               if sym == "tohost" or sym.startswith("check_")}
+               if sym == "tohost" or sym.startswith(("check_", "result_"))}
     with mem.open("w") as out:
         subprocess.run(["python3", "tools/bin2hex.py", "8", binary], stdout=out, check=True)
     with log.open("w") as out:
@@ -104,29 +130,35 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--prefix", default="riscv64-unknown-elf-")
     parser.add_argument("--bitmanip", action="store_true")
+    parser.add_argument("--vector-int", action="store_true")
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    ops = BASE + COMPRESSED + (BITMANIP if args.bitmanip else [])
+    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR]) if args.vector_int else (
+        BASE + COMPRESSED + (BITMANIP if args.bitmanip else []))
     symbols, fixed = run(args, ops, "fixed", False)
     varied_symbols, varied = run(args, ops, "varied", True)
     if symbols != varied_symbols or not fixed:
         raise SystemExit("Symbol map changed or no retirement trace")
     hits, changed = Counter(), Counter()
     target = {symbols[f"check_{i}"]: op for i, op in enumerate(ops)}
+    observed_pc = {symbols[f"result_{i}"]: pc for i, pc in enumerate(target)} if args.vector_int else {
+        pc: pc for pc in target}
     for a, b in zip_longest(fixed, varied):
         if a is None or b is None or a[:3] != b[:3]:
             raise SystemExit(f"Retirement timing or instruction sequence changed: {a} vs {b}")
         pc = a[0]
         if pc in target:
             hits[pc] += 1
-            changed[pc] += a[3] != b[3]
+        if pc in observed_pc:
+            changed[observed_pc[pc]] += a[3] != b[3]
     for pc, op in target.items():
         if hits[pc] != ITERATIONS:
             raise SystemExit(f"{op} retired {hits[pc]} rather than {ITERATIONS} times")
         if op.split()[0] not in ("lui", "auipc", "c.lui", "c.nop") and not changed[pc]:
             raise SystemExit(f"Test did not exercise differing results for {op}")
-    print(f"ZKT_TIMING_PASS: {len(ops)} encodings × {ITERATIONS} pairs, "
+    label = "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS"
+    print(f"{label}: {len(ops)} encodings × {ITERATIONS} pairs, "
           f"{len(fixed)} identical retirement timestamps")
 
 

@@ -60,11 +60,15 @@ EXPERIMENTAL_SVPBMT ?= 0
 EXPERIMENTAL_SSCOFPMF ?= 0
 EXPERIMENTAL_ZICCLSM ?= 0
 EXPERIMENTAL_VECTOR_CFG ?= 0
+EXPERIMENTAL_VECTOR_INT ?= 0
+ifeq ($(EXPERIMENTAL_VECTOR_INT),1)
+override EXPERIMENTAL_VECTOR_CFG = 1
+endif
 EXPERIMENTAL_ZAWRS ?= 0
 EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -195,6 +199,11 @@ else ifneq ($(PHYSICAL_UART),0)
 $(error PHYSICAL_UART must be 0 or 1)
 endif
 
+ifeq ($(EXPERIMENTAL_VECTOR_INT),1)
+VECTOR_INT_RTL = rtl/vector/vector_intunit.sv
+RTL_SRCS += $(VECTOR_INT_RTL)
+endif
+
 # Verilator-only experimental FP arithmetic, independent of the default SoC.
 ifeq ($(EXPERIMENTAL_FP_ARITH),1)
 HARDFLOAT_SRC = build/external/HardFloat-1/source
@@ -236,6 +245,8 @@ TEST ?= rv32ui-p-simple
 SUITE ?= rv32ui-p
 TEST_OUT ?= results
 TEST_TIMEOUT ?= 10
+# The seeded vector workload stresses instruction fetch under RAM backpressure.
+VECTOR_INT_TEST_TIMEOUT ?= 45
 RAM_BASE ?= 0x80000000
 TEST_ARGS ?=
 TEST_RUNNER ?= tools/run_riscv_tests.py
@@ -440,12 +451,38 @@ test-rv64-vector-cfg: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_CFG)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-cfg
 	$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
-		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_vector_cfg.S \
+		-T tb/sw/directed/rv64_arch.ld -DEXPECT_VECTOR_INT=$(EXPERIMENTAL_VECTOR_INT) tb/sw/directed/rv64_vector_cfg.S \
 		-o $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf
 	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin > $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf.bin.hex
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-cfg --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-cfg -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-vector-int
+test-rv64-vector-int: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_VECTOR_INT)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-int
+	set -e; for name in integer layout resume traps interrupt zvbb; do \
+		elf=$(TEST_BUILD_DIR)/rv64-vector-int/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x_zvbb -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_vector_int.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) tools/gen-vector-int-test.py $(TEST_BUILD_DIR)/rv64-vector-int/seeded.S
+	$(RISCV_GCC) -march=rv64imac_zicsr_zve64x_zvbb -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld $(TEST_BUILD_DIR)/rv64-vector-int/seeded.S \
+		-o $(TEST_BUILD_DIR)/rv64-vector-int/seeded.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vector-int/seeded.elf $(TEST_BUILD_DIR)/rv64-vector-int/seeded.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-int/seeded.bin > $(TEST_BUILD_DIR)/rv64-vector-int/seeded.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-int --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-int -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-zvkt-slice-timing
+test-zvkt-slice-timing: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_VECTOR_INT)" = 1
+	$(PYTHON) tools/test-zkt-timing.py $(SIM) $(BOOTROM) $(TEST_OUT)/zvkt-slice-timing \
+		--prefix $(RISCV_PREFIX) --vector-int $(TEST_ARGS)
 
 .PHONY: test-zkt-timing
 test-zkt-timing: $(SIM) bootrom-build
@@ -852,13 +889,13 @@ clean:
 	rm -rf $(LOCKSTEP_OBJ_DIR)
 	rm -rf build
 sim:
-	verilator --cc $(VERILATOR_FLAGS) $(VERILATOR_DEFINES) -f $(FILELIST) --exe $(TB_PROGRAM) --top-module $(TOP_MODULE) --Mdir $(OBJ_DIR)
+	verilator --cc $(VERILATOR_FLAGS) $(VERILATOR_DEFINES) -f $(FILELIST) $(VECTOR_INT_RTL) --exe $(TB_PROGRAM) --top-module $(TOP_MODULE) --Mdir $(OBJ_DIR)
 	make -C $(OBJ_DIR) -f V$(TOP_MODULE).mk
 	mv $(OBJ_DIR)/V$(TOP_MODULE) $(OBJ_DIR)/$(SIM_NAME)
 
 build:
 	mkdir -p $(OBJ_DIR)
-	$(VERILATOR) --cc $(VERILATOR_DEFINES) -f $(FILELIST) --exe $(TB) --top-module $(TOP) --Mdir $(OBJ_DIR)
+	$(VERILATOR) --cc $(VERILATOR_DEFINES) -f $(FILELIST) $(VECTOR_INT_RTL) --exe $(TB) --top-module $(TOP) --Mdir $(OBJ_DIR)
 	make -C $(OBJ_DIR) -f V$(TOP).mk
 	mv $(OBJ_DIR)/V$(TOP) $(OBJ_DIR)/$(SIM_NAME)
 	$(call sim_cfg_record,$(OBJ_DIR),plain)
@@ -867,7 +904,7 @@ build:
 
 build-input:
 	mkdir -p $(INPUT_OBJ_DIR)
-	$(VERILATOR) --cc $(VERILATOR_DEFINES) -DENABLE_DEBUG_INPUT -CFLAGS -DENABLE_DEBUG_INPUT -f $(FILELIST) --exe $(TB) --top-module $(TOP) --Mdir $(INPUT_OBJ_DIR)
+	$(VERILATOR) --cc $(VERILATOR_DEFINES) -DENABLE_DEBUG_INPUT -CFLAGS -DENABLE_DEBUG_INPUT -f $(FILELIST) $(VECTOR_INT_RTL) --exe $(TB) --top-module $(TOP) --Mdir $(INPUT_OBJ_DIR)
 	make -C $(INPUT_OBJ_DIR) -f V$(TOP).mk
 	mv $(INPUT_OBJ_DIR)/V$(TOP) $(INPUT_OBJ_DIR)/$(SIM_NAME)
 	$(call sim_cfg_record,$(INPUT_OBJ_DIR),input)
@@ -875,7 +912,7 @@ build-input:
 
 build-trace:
 	mkdir -p $(TRACE_OBJ_DIR)
-	$(VERILATOR) --trace --cc $(VERILATOR_DEFINES) -CFLAGS -DTRACE -f $(FILELIST) --exe $(TB) --top-module $(TOP) --Mdir $(TRACE_OBJ_DIR)
+	$(VERILATOR) --trace --cc $(VERILATOR_DEFINES) -CFLAGS -DTRACE -f $(FILELIST) $(VECTOR_INT_RTL) --exe $(TB) --top-module $(TOP) --Mdir $(TRACE_OBJ_DIR)
 	make -C $(TRACE_OBJ_DIR) -f V$(TOP).mk
 	mv $(TRACE_OBJ_DIR)/V$(TOP) $(TRACE_OBJ_DIR)/$(SIM_NAME)
 	$(call sim_cfg_record,$(TRACE_OBJ_DIR),trace)
@@ -889,7 +926,7 @@ build-lockstep:
 		-DSVCPU_WHISPER_LOCKSTEP \
 		-CFLAGS "-DSVCPU_WHISPER_LOCKSTEP -std=c++20 $(LOCKSTEP_CPPFLAGS)" \
 		-LDFLAGS "$(LOCKSTEP_LDFLAGS)" \
-		-f $(FILELIST) \
+		-f $(FILELIST) $(VECTOR_INT_RTL) \
 		--exe $(abspath $(TB)) $(abspath $(LOCKSTEP_CPP_SRCS)) \
 		--top-module $(TOP) \
 		--Mdir $(LOCKSTEP_OBJ_DIR)

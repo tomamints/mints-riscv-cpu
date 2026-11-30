@@ -943,15 +943,80 @@ overlap with implemented Zbb encodings.
 configuration CSRs and `mstatus.VS` with a proposed VLEN of 128 and ELEN of
 64. The directed test covers legal and unsupported `vtype` values,
 length selection, scalar result forwarding, CSR permissions and sticky
-state aliases. It checks that `misa.V` is clear and that `vadd.vv` still
-traps. This simulator mode does not implement the vector register file,
-arithmetic, vector memory access or OS context switching.
+state aliases. With the configuration-only option it checks that `misa.V`
+is clear and that `vadd.vv` traps. The integer option below adds execution
+without changing the advertised ISA.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 test-rv64-vector-cfg EXPERIMENTAL_VECTOR_CFG=1 \
   OBJ_DIR=build/vector-cfg/obj TEST_BUILD_DIR=build/vector-cfg/test \
   TEST_OUT=build/vector-cfg/results
+```
+
+## Experimental vector integer execution
+
+`EXPERIMENTAL_VECTOR_INT=1` includes vector configuration and adds 32
+128-bit vector registers. The integer unit processes one element per cycle
+while the in-order MEM stage holds the instruction. Integer arithmetic,
+logic, shifts, comparisons that return values (min/max), moves, element
+indices and slide-down cover SEW 8/16/32/64 and the supported integer and
+fractional LMULs. Masked, tail and prestart elements keep their old values,
+which is also a legal implementation of agnostic policies. A long addition
+test verifies that a timer interrupt taken at its next instruction sees
+the complete vector result.
+
+All ten [Zvbb](https://docs.riscv.org/reference/isa/v20250508/unpriv/vector-crypto.html)
+instruction families are decoded, including the widening shift
+`vwsll` and the six-bit immediate form of `vror`. Widening uses a
+separately checked destination group and permits only the specified
+high-group overlap for an overlapping narrow source. This does not
+advertise V, Zve64x or Zvbb. Vector memory operations, other RVV
+instructions and vector floating point are not implemented.
+
+The vector integer tests pass **7/7** in Verilator, including **10,130**
+element checks over **22** SEW/LMUL combinations with seed **20261130**.
+The configuration test passes **1/1** and the scalar directed suite
+passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
+passes these suites with RAM request backpressure and variable response
+delay. The long seeded workload has a separate **45 s** per-ELF timeout
+(`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
+passes `integer`, `layout`, `traps`, `zvbb` and `seeded`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb` and `seeded`. Its override selects
+VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
+policy can legally reject a software-set nonzero `vstart`, so it is not
+used as the reference for the resume test. The vector-disabled scalar
+ACT4 replay stays at **848/851**, with no changed case outcomes.
+
+The Zvkt timing test holds instruction flow, geometry and mask fixed and
+changes the data operands. **42 masked/unmasked encodings × 64 operand
+pairs** match across **6,108** retirement timestamps both with and
+without the RAM latency shim. This covers a sample of the implemented integer/Zvbb instructions and
+does not establish Zvkt conformance.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 EXPERIMENTAL_VECTOR_INT=1 \
+  test-rv64-vector-cfg test-rv64-vector-int test-rv64-directed test-zvkt-slice-timing \
+  OBJ_DIR=build/rvv/obj TEST_BUILD_DIR=build/rvv/test TEST_OUT=build/rvv/results
+```
+
+The reference simulators can run the generated ELFs without rebuilding
+them. In a shell with the corresponding RISC-V reference installed,
+set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
+[pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
+
+```sh
+for case in integer layout traps zvbb seeded; do
+  "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
+    "build/rvv/test/rv64-vector-int/$case.elf" || exit
+done
+
+for case in integer layout resume zvbb seeded; do
+  sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
+    --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
+    "build/rvv/test/rv64-vector-int/$case.elf" || exit
+done
 ```
 
 ## Main-memory and trap-value audit

@@ -19,6 +19,13 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 	input  UIntX vector_rs2_data,
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+	output UIntX vector_vtype,
+	output logic [7:0] vector_vl,
+	output logic [6:0] vector_vstart,
+	input logic vector_illegal,
+	input logic vector_commit,
+`endif
 	input  logic can_intr,
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
 	input  logic wrs_tw_timeout,
@@ -293,19 +300,17 @@ module csrunit (
 			addr == VCSR_ADDR || addr == VL_ADDR || addr == VTYPE_ADDR || addr == VLENB_ADDR;
 	endfunction
 
-	wire expt_vector_off = mstatus[10:9] == 2'b00 &&
-		(inst_is_vset(ctrl) || (ctrl.is_csr && csr_is_vector(csr_addr)));
-
-	function automatic logic [7:0] vlmax_of(input UIntX vt);
-		int lmul, sew, exponent;
-		// LMUL is a signed log2. -4 is reserved. SEW=8<<vsew.
-		lmul = int'($signed(vt[2:0]));
-		sew = int'(vt[5:3]);
-		exponent = 4 + lmul - sew;
-		if (vt[XLEN-1:8] != '0 || lmul == -4 || sew > 3 ||
-			(lmul < 0 && sew > 3+lmul)) return '0;
-		return 8'(1 << exponent);
-	endfunction
+	wire expt_vector_state = mstatus[10:9] == 2'b00 &&
+		(inst_is_vset(ctrl) || inst_is_vint(ctrl) || (ctrl.is_csr && csr_is_vector(csr_addr)));
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+	assign vector_vtype = vtype;
+	assign vector_vl = vl;
+	assign vector_vstart = vstart;
+	wire expt_vector_illegal = inst_is_vint(ctrl) && vector_illegal;
+`else
+	wire expt_vector_illegal = 1'b0;
+`endif
+	wire expt_vector_instruction = expt_vector_state || expt_vector_illegal;
 
 	always_comb begin
 		logic [7:0] max_vl;
@@ -319,8 +324,8 @@ module csrunit (
 			keep_vl = rs1_addr == '0 && rd_addr == '0;
 			avl = rs1_addr != '0 ? rs1_data : (keep_vl ? UIntX'(vl) : '1);
 		end
-		max_vl = vlmax_of(vtype_request);
-		if (max_vl == '0 || (keep_vl && max_vl != vlmax_of(vtype))) begin
+		max_vl = vector_vlmax(vtype_request);
+		if (max_vl == '0 || (keep_vl && max_vl != vector_vlmax(vtype))) begin
 			next_vtype = VILL;
 			next_vl = '0;
 		end else begin
@@ -329,7 +334,7 @@ module csrunit (
 		end
 	end
 `else
-	wire expt_vector_off = 1'b0;
+	wire expt_vector_instruction = 1'b0;
 `endif
 	// expt_write_readonly_csr: 書き込み系で、書き込み禁止CSRにアクセスしたとき
 	logic expt_write_readonly_csr;
@@ -550,12 +555,12 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_off || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_instruction || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr || expt_vector_off || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
+		end else if (expt_unimplemented_csr || expt_vector_instruction || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -702,7 +707,7 @@ module csrunit (
 			VCSR_ADDR : rdata = UIntX'(vcsr);
 			VL_ADDR : rdata = UIntX'(vl);
 			VTYPE_ADDR : rdata = vtype;
-			VLENB_ADDR : rdata = UIntX'(16);
+			VLENB_ADDR : rdata = UIntX'(VECTOR_VLEN) / UIntX'(8);
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 			SCOUNTOVF_ADDR: rdata = scountovf;
@@ -1144,6 +1149,11 @@ module csrunit (
 						vtype <= next_vtype;
 						vstart <= '0;
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+					end else if (vector_commit) begin
+						vstart <= '0;
+						mstatus[10:9] <= 2'b11;
+`endif
 					end else if (csr_write_en && csr_is_vector(csr_addr)) begin
 						mstatus[10:9] <= 2'b11;
 						case (csr_addr)

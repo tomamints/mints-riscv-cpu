@@ -56,8 +56,10 @@ for which a related facility exists but the profile guarantee is unproven.
 | Zicond | Present | `czero.eqz` and `czero.nez` use full-width operands and existing forwarding. Directed tests and the two ACT4 Zicond cases pass in Verilator |
 | F, D | Experimental | The RV64GC simulator advertises F/D and passes [204/204 ACT4 cases](TEST_STATUS.md#experimental-rv64gc-act4) across F, D and Zcd. Seeded results and flags match Spike. The [Linux LP64D call and two-task FP context test](TEST_STATUS.md#linux-lp64d-context-switching) pass. Full conformance is not established |
 | B (Zba, Zbb, Zbs); Zcb | Experimental | The opt-in simulator passes [52/52 ACT4 cases](TEST_STATUS.md#experimental-bit-manipulation-and-zcb). This does not change the default RV64IMAC build and has not been tested on FPGA |
-| V | Partial | Opt-in [vector configuration instructions and CSRs](TEST_STATUS.md#experimental-vector-configuration). The vector register file, execution, and restartable memory operations are not implemented |
-| Zvfhmin, Zvbb, Zvkt | Missing | Require vector execution, including independent timing checks for Zvkt |
+| V | Partial | Opt-in [integer execution](TEST_STATUS.md#experimental-vector-integer-execution) uses 32 vector registers and implements selected arithmetic, shifts, moves and slide-down. Vector memory operations, other integer instructions and vector floating point remain unimplemented |
+| Zvbb | Experimental | All ten instruction families have RTL in the integer simulator, including widening shift. Directed results and a seeded element workload pass in Verilator, Spike and Sail. No extension is advertised |
+| Zvkt | Review | Selected RVV and Zvbb encodings match retirement timing across sampled data operands. No full data-independent timing or physical guarantee |
+| Zvfhmin | Missing | Requires vector floating-point execution and binary16 conversion tests |
 | Zfhmin | Experimental | Binary16 loads, stores, moves and conversions to and from binary32 and binary64 pass [14/14 ACT4 cases](TEST_STATUS.md#experimental-zfhmin). Native half-precision arithmetic is not included |
 | Zfa | Experimental | RV64 F/D immediate constants, rounding, NaN-propagating min/max, quiet comparisons and modular conversion pass [26/26 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |
 | Zimop, Zcmop | Experimental | 40 zero-writing MOPs and 8 compressed MOPs pass [48/48 ACT4 cases](TEST_STATUS.md#additional-scalar-instructions-and-hints) |

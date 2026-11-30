@@ -45,6 +45,10 @@ module inst_decoder(
 	wire vset = op == OP_VECTOR && f3 == 3'b111 &&
 		(!bits[31] || bits[30] || f7 == 7'b1000000);
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+	VecIntOp vector_int_op;
+	assign vector_int_op = decode_vector_int(bits);
+`endif
 	localparam T = 1'b1;
 	localparam F = 1'b0;
 
@@ -316,7 +320,11 @@ module inst_decoder(
 			OP_FP, OP_LOAD_FP, OP_STORE_FP: valid_pre = fp_op != FP_NONE;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
-			OP_VECTOR: valid_pre = vset;
+			OP_VECTOR: valid_pre = vset
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+				|| vector_int_op != VINT_NONE
+`endif
+				;
 `endif
 			OP_SYSTEM: begin
 				valid_pre =
@@ -394,6 +402,9 @@ module inst_decoder(
 		ctrl.is_csr = F;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		ctrl.is_vset = vset;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+		ctrl.vector_int_op = vector_int_op;
 `endif
 
 		ctrl.is_amo = F;
@@ -474,7 +485,11 @@ module inst_decoder(
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		OP_VECTOR: begin
 			ctrl.itype = INST_R;
-			ctrl.rwb_en = vset;
+			ctrl.rwb_en = vset
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+				|| vector_int_op == VINT_EXTRACT
+`endif
+				;
 		end
 `endif
 		OP_SYSTEM:begin

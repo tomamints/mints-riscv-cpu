@@ -1,0 +1,403 @@
+/* RVV integer slice. Observe vector elements through architectural instructions. */
+.option norvc
+.option norelax
+.macro check reg, value
+    li t6, \value
+    bne \reg, t6, fail
+.endm
+
+.macro first vec, value
+    vmv.x.s t5, \vec
+    check t5, \value
+.endm
+
+/* v24 is aligned for any supported LMUL. */
+.macro element vec, index, value
+    li t4, \index
+    vslidedown.vx v24, \vec, t4
+    first v24, \value
+.endm
+
+.macro illegal pc, next
+    la s0, \pc
+    la s1, \next
+    lwu s2, 0(s0)
+.endm
+
+.section .text.init,"ax"
+.globl _start
+_start:
+    la t0, trap
+    csrw mtvec, t0
+    li t0, 0x200
+    csrs mstatus, t0
+
+#if defined(TEST_integer)
+    vsetivli zero, 2, e64, m1, tu, mu
+    li t0, -10
+    vmv.v.x v8, t0
+    vmv.v.i v9, 3
+    vmv.v.v v10, v8
+    first v10, -10
+    vadd.vv v10, v8, v9
+    first v10, -7
+    vadd.vx v10, v9, t0
+    first v10, -7
+    vadd.vi v10, v9, -2
+    first v10, 1
+    vsub.vv v10, v8, v9
+    first v10, -13
+    vsub.vx v10, v9, t0
+    first v10, 13
+    vrsub.vx v10, v9, t0
+    first v10, -13
+    vrsub.vi v10, v8, -2
+    first v10, 8
+
+    vand.vv v10, v8, v9
+    first v10, 2
+    vand.vx v10, v9, t0
+    first v10, 2
+    vand.vi v10, v8, 7
+    first v10, 6
+    vor.vv v10, v8, v9
+    first v10, -9
+    vor.vx v10, v9, t0
+    first v10, -9
+    vor.vi v10, v8, 7
+    first v10, -9
+    vxor.vv v10, v8, v9
+    first v10, -11
+    vxor.vx v10, v9, t0
+    first v10, -11
+    vxor.vi v10, v8, 7
+    first v10, -15
+
+    vmin.vv v10, v8, v9
+    first v10, -10
+    vmin.vx v10, v9, t0
+    first v10, -10
+    vminu.vv v10, v8, v9
+    first v10, 3
+    vminu.vx v10, v9, t0
+    first v10, 3
+    vmax.vv v10, v8, v9
+    first v10, 3
+    vmax.vx v10, v9, t0
+    first v10, 3
+    vmaxu.vv v10, v8, v9
+    first v10, -10
+    vmaxu.vx v10, v9, t0
+    first v10, -10
+
+    li t0, 67                         /* SEW=64, take low 6 bits. */
+    vsll.vv v10, v8, v9
+    first v10, -80
+    vsll.vx v10, v8, t0
+    first v10, -80
+    vsll.vi v10, v9, 31
+    first v10, 0x180000000
+    vsrl.vv v10, v8, v9
+    first v10, 0x1ffffffffffffffe
+    vsrl.vx v10, v8, t0
+    first v10, 0x1ffffffffffffffe
+    vsrl.vi v10, v8, 31
+    first v10, 0x1ffffffff
+    vsra.vv v10, v8, v9
+    first v10, -2
+    vsra.vx v10, v8, t0
+    first v10, -2
+    vsra.vi v10, v8, 31
+    first v10, -1
+
+    vsetivli zero, 4, e32, m1, tu, mu
+    li t0, 0x80000000
+    vmv.v.x v8, t0
+    vsra.vi v10, v8, 31
+    first v10, -1
+    vsrl.vi v10, v8, 31
+    first v10, 1
+    vadd.vv v10, v8, v8
+    first v10, 0
+    vmv.x.s t1, v8
+    addi t1, t1, 1                   /* Immediately consume the scalar result. */
+    check t1, -2147483647
+    j pass
+
+#elif defined(TEST_layout)
+    vsetivli zero, 2, e64, m1, tu, mu
+    vmv.v.i v0, -1
+    li t0, 0x5555555555555555
+    vmv.s.x v0, t0                   /* Low 64 mask bits alternate; high 64 stay one. */
+
+    vsetvli t0, zero, e8, m8, tu, mu
+    check t0, 128
+    vid.v v8
+    vmv.v.i v16, -1
+    vadd.vi v16, v8, 1, v0.t
+    element v16, 0, 1
+    element v16, 1, -1
+    element v16, 62, 63
+    element v16, 63, -1
+    element v16, 64, 65
+    element v16, 127, -128
+
+    vsetivli zero, 1, e8, m8, tu, mu
+    element v16, 127, -128          /* Slide reads elements < VLMAX even if >= VL. */
+    element v16, 128, 0
+    element v16, -1, 0
+
+    vsetivli zero, 0, e8, m8, tu, mu
+    li t0, 42
+    vmv.s.x v16, t0                 /* VL=0 suppresses the write, not the read. */
+    first v16, 1
+
+    vsetvli t0, zero, e16, m2, tu, mu
+    check t0, 16
+    vid.v v8
+    vadd.vi v8, v8, -3              /* In-place arithmetic across v8 and v9. */
+    element v8, 0, -3
+    element v8, 8, 5
+    vslidedown.vi v8, v8, 7         /* In-place slide: read above each write. */
+    element v8, 0, 4
+    element v8, 8, 12
+    element v8, 9, 0
+
+    vsetvli t0, zero, e16, mf2, tu, mu
+    check t0, 4
+    vid.v v8
+    vadd.vi v16, v8, -1
+    element v16, 0, -1
+    element v16, 3, 2
+    element v16, 4, 0
+    vsetvli t0, zero, e8, mf8, tu, mu
+    check t0, 2
+    vid.v v9
+    element v9, 1, 1
+
+    vsetvli t0, zero, e64, m2, tu, mu
+    li t0, -44
+    vmv.s.x v9, t0                 /* These scalar moves ignore group alignment. */
+    first v9, -44
+    j pass
+
+#elif defined(TEST_resume)
+    vsetvli t0, zero, e8, m8, tu, mu
+    vid.v v8
+    vmv.v.i v16, 0
+    li t0, 31
+    csrw vstart, t0
+    vadd.vi v16, v8, 2
+    csrr t1, vstart
+    check t1, 0
+    element v16, 30, 0             /* Prestart element is untouched. */
+    element v16, 31, 33
+    element v16, 127, -127
+
+    vsetivli zero, 32-1, e8, m8, tu, mu
+    li t0, 31
+    csrw vstart, t0
+    vadd.vi v16, v8, 5              /* vstart >= vl, no body. */
+    csrr t1, vstart
+    check t1, 0
+    first v16, 0
+    element v16, 127, -127          /* Slide-down reads an element < VLMAX, not just < VL. */
+    element v16, 128, 0
+    element v16, -1, 0
+
+    j pass
+
+#elif defined(TEST_interrupt)
+    vsetvli t0, zero, e8, m8, tu, mu
+    vid.v v8
+    vmv.v.i v16, 0
+    li s5, 0x02004000                /* ACLINT mtimecmp */
+    li t0, 128
+    csrs mie, t0
+    csrsi mstatus, 8
+    la s0, after_long
+    li s4, 0
+    .balign 32
+    rdtime t0
+    addi t0, t0, 96
+    sd t0, 0(s5)
+    vadd.vi v16, v8, 1               /* 128 lanes, expires with the unit active. */
+after_long:
+    nop
+    check s4, 1
+    j pass
+
+#elif defined(TEST_zvbb)
+    vsetivli zero, 1, e64, m1, tu, mu
+    vmv.v.i v8, 1
+    vror.vi v10, v8, 37              /* The immediate includes bit 26. */
+    first v10, 0x8000000
+    li t0, 63
+    vrol.vx v10, v8, t0
+    first v10, (1 << 63)
+    li t0, 65
+    vror.vx v10, v8, t0
+    first v10, (1 << 63)
+    li t0, -1
+    vandn.vx v10, v8, t0
+    first v10, 0
+
+    vsetivli zero, 1, e16, m1, tu, mu
+    li t0, 0x1201
+    vmv.v.x v8, t0
+    vbrev.v v10, v8
+    first v10, -32696
+    vbrev8.v v10, v8
+    first v10, 0x4880
+    vrev8.v v10, v8
+    first v10, 0x0112
+    vclz.v v10, v8
+    first v10, 3
+    vctz.v v10, v8
+    first v10, 0
+    vcpop.v v10, v8
+    first v10, 3
+    vmv.v.i v8, 0
+    vclz.v v10, v8
+    first v10, 16
+    vctz.v v10, v8
+    first v10, 16
+
+    vsetvli t0, zero, e8, m1, tu, mu
+    vid.v v9
+    li t0, 17
+    vwsll.vx v10, v9, t0             /* Low log2(2*SEW) bits of the shift count. */
+    vwsll.vi v8, v9, 9               /* Legal overlap with the high register only. */
+    vsetivli zero, 1, e16, m2, tu, mu
+    element v8, 8, 4096
+    element v8, 15, 7680
+    element v10, 15, 30
+
+    vsetivli zero, 2, e64, m1, tu, mu
+    vmv.v.i v0, 1
+    vsetivli zero, 16, e16, m2, tu, mu
+    vmv.v.i v10, -1
+    vsetvli t0, zero, e8, m1, tu, mu
+    vmv.v.i v8, 3
+    vwsll.vi v10, v8, 5, v0.t
+    vsetivli zero, 1, e16, m2, tu, mu
+    first v10, 96
+    element v10, 1, -1
+    j pass
+
+#elif defined(TEST_traps)
+    vsetivli zero, 4, e32, m1, tu, mu
+    vmv.v.i v8, 9
+    vmv.v.i v0, -1
+    illegal masked_v0, after_masked_v0
+masked_v0:
+    .insn r 0x57, 3, 0, x0, x1, x8  /* vadd.vi v0,v8,1,v0.t, assembler rejects it. */
+    j fail
+after_masked_v0:
+    first v0, -1
+
+    vsetvli t0, zero, e8, m2, tu, mu
+    illegal vd_align, after_vd_align
+vd_align:
+    vadd.vi v9, v8, 1
+    j fail
+after_vd_align:
+    illegal vs2_align, after_vs2_align
+vs2_align:
+    vadd.vi v8, v9, 1
+    j fail
+after_vs2_align:
+    illegal vs1_align, after_vs1_align
+vs1_align:
+    vadd.vv v8, v8, v9
+    j fail
+after_vs1_align:
+
+    vsetvli t0, zero, e8, m1, tu, mu
+    illegal widen_overlap, after_overlap
+widen_overlap:
+    .insn r 0x57, 3, 0x6b, x8, x3, x8 /* vwsll.vi v8,v8,3, low overlap. */
+    j fail
+after_overlap:
+    vsetvli t0, zero, e64, m1, tu, mu
+    illegal widen_elen, after_elen
+widen_elen:
+    vwsll.vi v8, v16, 3
+    j fail
+after_elen:
+    vsetvli t0, zero, e8, m8, tu, mu
+    illegal widen_group, after_widen_group
+widen_group:
+    vwsll.vi v8, v16, 3
+    j fail
+after_widen_group:
+
+    li t0, 0x100
+    vsetvl t1, zero, t0
+    illegal vill_add, after_vill
+vill_add:
+    vadd.vi v8, v8, 1
+    j fail
+after_vill:
+    vsetivli zero, 4, e32, m1, tu, mu
+    first v8, 9
+
+    li t0, 0x600
+    csrc mstatus, t0
+    illegal vs_off, after_vs_off
+vs_off:
+    vadd.vi v8, v8, 1
+    j fail
+after_vs_off:
+    li t0, 0x200
+    csrs mstatus, t0
+    first v8, 9
+    j pass
+#endif
+
+.balign 4
+trap:
+#if defined(TEST_traps)
+    csrr t0, mcause
+    check t0, 2
+    csrr t0, mepc
+    bne t0, s0, fail
+    csrr t0, mtval
+    bne t0, s2, fail
+    csrw mepc, s1
+    mret
+#elif defined(TEST_interrupt)
+    csrr t0, mcause
+    check t0, ((1 << 63) | 7)
+    csrr t0, mepc
+    bne t0, s0, fail                 /* Interrupt belongs to the following PC. */
+    li t0, -1
+    sd t0, 0(s5)
+    csrr t0, vstart
+    check t0, 0
+    /* The handler must see the last lane, not a partly written result. */
+    vsetivli zero, 1, e8, m1, tu, mu
+    element v23, 15, -128
+    li s4, 1
+    mret
+#else
+    j fail
+#endif
+
+fail:
+    li a0, 3
+    j report
+pass:
+    li a0, 1
+report:
+    la t0, tohost
+    sw a0, 0(t0)
+    j report
+
+.section .tohost,"aw"
+.balign 8
+.globl tohost
+tohost: .dword 0
+.balign 8
+.globl fromhost
+fromhost: .dword 0

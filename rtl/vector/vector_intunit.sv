@@ -1,0 +1,200 @@
+import eei::*;
+import corectrl::*;
+
+// One element per cycle. The in-order MEM stage holds the instruction and
+// configuration stable through done/accept, and defers interrupts after launch.
+module vector_intunit (
+	input logic clk,
+	input logic rst,
+	input logic valid,
+	input logic accept,
+	input VecIntOp op,
+	input Inst bits,
+	input UIntX scalar,
+	input UIntX vtype,
+	input logic [7:0] vl,
+	input logic [6:0] vstart,
+	output logic illegal,
+	output logic done,
+	output UIntX scalar_result
+);
+	typedef enum logic [1:0] {Idle, Run, Done} State;
+	State state;
+	logic [VECTOR_VLEN-1:0] vregs [32];
+	logic [6:0] element;
+	wire [4:0] vd  = bits[11:7];
+	wire [4:0] vs1 = bits[19:15];
+	wire [4:0] vs2 = bits[24:20];
+	wire vv = bits[14:12] == 3'b000;
+	wire vi = bits[14:12] == 3'b011;
+	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
+	wire use_vs2 = op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
+	wire [1:0] sew = vtype[4:3];
+	wire widen = op == VINT_WSLL;
+	wire [1:0] dest_sew = sew + 2'(widen);
+	// Integer LMUL requires aligned groups. Fractional LMUL names one
+	// register and confines active elements to its low fraction.
+	wire fractional = vtype[2];
+	wire [4:0] group_size = fractional ? 5'd1 : (5'd1 << vtype[1:0]);
+	wire [4:0] group_mask = group_size - 5'd1;
+	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
+	wire [4:0] dest_mask = dest_size - 5'd1;
+
+	// A narrower, integer-EMUL source may overlap only the high part
+	// of a widening destination. Forward iteration consumes that source
+	// before overwriting it, including when resumed with nonzero vstart.
+	function automatic logic bad_widen_overlap(input logic [4:0] src);
+		return ((src & ~dest_mask) == vd) &&
+			(fractional || src != vd + group_size);
+	endfunction
+
+	assign illegal = vtype[XLEN-1] ||
+		(!scalar_move && (((vd & dest_mask) != 0) ||
+			(use_vs2 && ((vs2 & group_mask) != 0)) ||
+			(vv && ((vs1 & group_mask) != 0)))) ||
+		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
+			(vv && bad_widen_overlap(vs1)))) ||
+		(!bits[25] && vd == 0);
+
+	function automatic UIntX element_mask(input logic [1:0] width);
+		case (width)
+			2'd0: return 64'hff;
+			2'd1: return 64'hffff;
+			2'd2: return 64'hffff_ffff;
+			default: return '1;
+		endcase
+	endfunction
+
+	function automatic UIntX sign_extend_element(input UIntX data, input logic [1:0] width);
+		case (width)
+			2'd0: return UIntX'($signed(data[7:0]));
+			2'd1: return UIntX'($signed(data[15:0]));
+			2'd2: return UIntX'($signed(data[31:0]));
+			default: return data;
+		endcase
+	endfunction
+
+	wire [4:0] register_offset = 5'(element >> (3'd4 - {1'b0, sew}));
+	wire [3:0] byte_offset = element[3:0] << sew;
+	wire [6:0] bit_offset = {byte_offset, 3'b0};
+	wire [4:0] dest_register_offset = 5'(element >> (3'd4 - {1'b0, dest_sew}));
+	wire [3:0] dest_byte_offset = element[3:0] << dest_sew;
+	wire [6:0] dest_bit_offset = {dest_byte_offset, 3'b0};
+	wire UIntX mask = element_mask(sew);
+	wire UIntX dest_elem_mask = element_mask(dest_sew);
+	// Slide-down can read a tail element within VLMAX. Check the full
+	// scalar index before truncating or adding it to the element index.
+	wire [7:0] vlmax = vector_vlmax(vtype);
+	wire UIntX slide_offset = vi ? UIntX'(vs1) : scalar;
+	wire [7:0] slide_index = {1'b0, element} + 8'(slide_offset);
+	wire slide_in_range = slide_offset < UIntX'(vlmax) && slide_index < vlmax;
+	wire [6:0] source_element = op == VINT_SLIDEDOWN ? slide_index[6:0] : element;
+	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, sew}));
+	wire [3:0] source_byte_offset = source_element[3:0] << sew;
+	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) & mask;
+	wire UIntX rhs = (vv ? UIntX'(vregs[vs1 + register_offset] >> bit_offset) :
+		(vi ? UIntX'($signed(vs1)) : scalar)) & mask;
+	wire signed [XLEN-1:0] signed_lhs = $signed(sign_extend_element(lhs, sew));
+	wire signed [XLEN-1:0] signed_rhs = $signed(sign_extend_element(rhs, sew));
+	wire [6:0] elem_bits = 7'd8 << sew;
+	wire [5:0] shift_mask = (6'd8 << dest_sew) - 6'd1;
+	// VI shift counts are zero-extended unlike ordinary signed immediates.
+	wire [5:0] shift_amount = (vi ? {(op == VINT_ROR && bits[26]), vs1} : rhs[5:0]) & shift_mask;
+	wire [6:0] opposite_shift = elem_bits - {1'b0, shift_amount};
+
+	function automatic UIntX bit_manip(input VecIntOp operation, input UIntX value, input logic [1:0] width);
+		UIntX result;
+		int num_bits, count;
+		logic leading, trailing;
+		num_bits = 8 << width;
+		result = '0;
+		count = 0;
+		leading = 1'b1;
+		trailing = 1'b1;
+		for (int i = 0; i < 64; i++) begin
+			if (i < num_bits) begin
+				case (operation)
+					VINT_BREV: result[i] = value[num_bits-1-i];
+					VINT_BREV8: result[i] = value[i ^ 7];
+					VINT_REV8: result[i] = value[num_bits-8-(i & ~7)+(i & 7)];
+					VINT_CLZ: begin
+						leading &= !value[num_bits-1-i];
+						count += int'(leading);
+					end
+					VINT_CTZ: begin
+						trailing &= !value[i];
+						count += int'(trailing);
+					end
+					VINT_CPOP: count += int'(value[i]);
+					default: ;
+				endcase
+			end
+		end
+		if (operation == VINT_CLZ || operation == VINT_CTZ || operation == VINT_CPOP)
+			return UIntX'(count);
+		return result;
+	endfunction
+	logic [XLEN-1:0] elem_result;
+	always_comb begin
+		case (op)
+			VINT_MOV: elem_result = rhs;
+			VINT_INDEX: elem_result = UIntX'(element);
+			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
+			VINT_ADD: elem_result = lhs + rhs;
+			VINT_SUB: elem_result = lhs - rhs;
+			VINT_RSUB: elem_result = rhs - lhs;
+			VINT_AND: elem_result = lhs & rhs;
+			VINT_ANDN: elem_result = lhs & ~rhs;
+			VINT_OR: elem_result = lhs | rhs;
+			VINT_XOR: elem_result = lhs ^ rhs;
+			VINT_MIN: elem_result = (signed_lhs < signed_rhs) ? lhs : rhs;
+			VINT_MINU: elem_result = (lhs < rhs) ? lhs : rhs;
+			VINT_MAX: elem_result = (signed_lhs > signed_rhs) ? lhs : rhs;
+			VINT_MAXU: elem_result = (lhs > rhs) ? lhs : rhs;
+			VINT_SLL, VINT_WSLL: elem_result = lhs << shift_amount;
+			VINT_SRL: elem_result = lhs >> shift_amount;
+			VINT_SRA: elem_result = UIntX'(signed_lhs >>> shift_amount);
+			VINT_ROL: elem_result = (lhs << shift_amount) | (lhs >> opposite_shift);
+			VINT_ROR: elem_result = (lhs >> shift_amount) | (lhs << opposite_shift);
+			VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP:
+				elem_result = bit_manip(op, lhs, sew);
+			default: elem_result = '0;
+		endcase
+	end
+
+	wire [4:0] write_reg = vd + dest_register_offset;
+	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
+	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
+	wire lane_enabled = bits[25] || vregs[0][element];
+	assign done = state == Done;
+	assign scalar_result = op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) : '0;
+
+	always_ff @(posedge clk or negedge rst) begin
+		if (!rst) begin
+			state <= Idle;
+			element <= '0;
+			for (int r = 0; r < 32; r++) vregs[r] <= '0;
+		end else if (!valid) begin
+			state <= Idle;
+		end else begin
+			case (state)
+				Idle: begin
+					element <= vstart;
+					if (op == VINT_INSERT && {1'b0, vstart} < vl)
+						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
+					if (scalar_move || {1'b0, vstart} >= vl) state <= Done;
+					else state <= Run;
+				end
+				Run: begin
+					// Keeping old values is legal even under an agnostic policy.
+					if (lane_enabled)
+						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | write_bits;
+					if (({1'b0, element} + 8'd1) == vl) state <= Done;
+					else element <= element + 7'd1;
+				end
+				Done: if (accept) state <= Idle;
+				default: state <= Idle;
+			endcase
+		end
+	end
+endmodule
