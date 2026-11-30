@@ -1110,6 +1110,26 @@ for case in $common_cases; do
 done
 ```
 
+### Upstream Zvbb probe
+
+`ACT4_PROFILE=rv64zvbbprobe` builds the pinned upstream Zvbb suites for
+8-, 16-, 32- and 64-bit elements. The profile's vector dependencies are
+reference-model and generator inputs. The DUT still does not advertise
+a complete V, Zve64x or Zvbb target.
+
+The experimental ACT4 suites produce **61** self-checking ELFs. The
+current instruction subset completes **0/61**. In all 61 traces the first
+exception is an illegal instruction on `vmsne.vv`, which ACT4 uses to
+compare observed and expected vector elements. The next helper in the
+comparison is `vfirst.m`. Neither helper is implemented yet. This
+probe identifies a gap in running the upstream checker, not 61 observed
+arithmetic mismatches. The separate directed and seeded Zvbb tests
+remain useful until the upstream checker can run to completion.
+
+```sh
+ACT4_PROFILE=rv64zvbbprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
+```
+
 ## Main-memory and trap-value audit
 
 `ACT4_PROFILE=rv64pma` checks a bounded 128 MiB RV64IMAC simulator

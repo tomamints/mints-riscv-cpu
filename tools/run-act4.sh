@@ -76,6 +76,7 @@ case "$cache_block_bytes" in
 esac
 case "$profile" in
     rv64imac) default_suites=all ;;
+    rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
@@ -96,11 +97,17 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, or rv64rva23scalar" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, or rv64zvbbprobe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
 if [[ $zicclsm == 1 && $default_suites != all ]]; then default_suites+=,Zicclsm; fi
+if [[ $profile == rv64zvbbprobe ]]; then
+    if [[ ! ${ACT4_SUITES:-$default_suites} =~ ^Zvbb(8|16|32|64)(,Zvbb(8|16|32|64))*$ ]]; then
+        echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
+        exit 2
+    fi
+fi
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
@@ -154,9 +161,11 @@ if [[ -z $replay ]]; then
                 make_args+=(EXTENSIONS="$suites")
             fi
             make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"
+            act_args=()
+            if [[ $3 == rv64zvbbprobe ]]; then act_args+=(--enable-experimental-extensions); fi
             mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
-                --jobs "$1" --extensions "$suites" --keep-going
-        ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" 2>&1 | tee "$out/generate.log" || generation_status=$?
+                --jobs "$1" --extensions "$suites" --keep-going "${act_args[@]}"
+        ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" "$profile" 2>&1 | tee "$out/generate.log" || generation_status=$?
 else
     echo "Reusing verified ACT4 ELFs from $replay"
 fi

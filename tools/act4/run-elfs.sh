@@ -14,7 +14,7 @@ while IFS= read -r elf; do
     python3 tools/bin2hex.py 8 "$elf.bin" > "$elf.bin.hex"
 done < "$out/elf-list" > "$out/elf.sha256"
 if [[ -z ${ACT4_SIM:-} ]]; then
-    fp=0 bitmanip=0 zfhmin=0 zfa=0 mop=0 rva23dev=0 rva23extra=0 pma=0
+    fp=0 bitmanip=0 zfhmin=0 zfa=0 mop=0 rva23dev=0 rva23extra=0 pma=0 vector_ldst=0
     case ${ACT4_PROFILE:-rv64imac} in
         rv64gc) fp=1 ;;
         rv64zfhmin) zfhmin=1 ;;
@@ -25,13 +25,14 @@ if [[ -z ${ACT4_SIM:-} ]]; then
         rv64rva23dev) rva23dev=1 ;;
         rv64rva23scalar) fp=1; bitmanip=1; zfhmin=1; zfa=1; mop=1; rva23dev=1; rva23extra=1 ;;
         rv64pma) pma=1 ;;
+        rv64zvbbprobe) vector_ldst=1 ;;
         rv64imac) ;;
         *) echo "Unknown ACT4_PROFILE=$ACT4_PROFILE" >&2; exit 2 ;;
     esac
     svpbmt=${ACT4_SVPBMT:-0}
     bounded=$rva23extra
     if [[ $svpbmt == 1 || $pma == 1 ]]; then bounded=1; fi
-    make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" \
+    make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" EXPERIMENTAL_VECTOR_LDST="$vector_ldst" \
         EXPERIMENTAL_BITMANIP="$bitmanip" EXPERIMENTAL_ZFHMIN="$zfhmin" EXPERIMENTAL_ZFA="$zfa" \
         EXPERIMENTAL_MOP="$mop" EXPERIMENTAL_ZICBOZ="$rva23dev" EXPERIMENTAL_SSTC="$rva23dev" \
         EXPERIMENTAL_SVINVAL="$rva23dev" EXPERIMENTAL_ZICBOM="$rva23dev" \
