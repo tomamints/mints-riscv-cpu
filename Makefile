@@ -471,7 +471,7 @@ test-rv64-vector-cfg: $(SIM) bootrom-build
 test-rv64-vector-int: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_INT)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-int
-	set -e; for name in integer layout resume traps interrupt zvbb gather pack; do \
+	set -e; for name in integer layout resume traps interrupt zvbb gather pack fixed clip; do \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-int/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x_zvbb -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_vector_int.S -o "$$elf"; \

@@ -51,7 +51,8 @@ package corectrl;
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
 		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
 		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16,
-		VINT_COMPRESS, VINT_IOTA
+		VINT_COMPRESS, VINT_IOTA,
+		VINT_FX_ADD, VINT_FX_AVG, VINT_FX_MUL, VINT_FX_SHIFT, VINT_FX_CLIP, VINT_NSHIFT
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE
 `endif
@@ -123,6 +124,7 @@ package corectrl;
 		if (vv && (bits[31:26] == 6'h30 || bits[31:26] == 6'h31)) return VINT_WREDUCE;
 		if (bits[14:12] == 3'b010 || bits[14:12] == 3'b110) begin
 			case (bits[31:26])
+				6'h08, 6'h09, 6'h0a, 6'h0b: return VINT_FX_AVG;
 				6'h24, 6'h25, 6'h26, 6'h27: return VINT_MUL;
 				6'h29, 6'h2b, 6'h2d, 6'h2f: return VINT_MAC;
 				6'h38, 6'h3a, 6'h3b: return VINT_WMUL;
@@ -192,11 +194,17 @@ package corectrl;
 					default: if (vv || vx || vi) return VINT_MASK_CMP;
 				endcase
 			end
-			6'h20, 6'h21, 6'h22, 6'h23:
+			6'h20, 6'h21, 6'h22, 6'h23: begin
 				if (bits[14:12] == 3'b010 || bits[14:12] == 3'b110) return VINT_DIVREM;
+				if (vv || vx || (vi && !bits[27])) return VINT_FX_ADD;
+			end
 			6'h25: if (vv || vx || vi) return VINT_SLL;
+			6'h27: if (vv || vx) return VINT_FX_MUL;
 			6'h28: if (vv || vx || vi) return VINT_SRL;
 			6'h29: if (vv || vx || vi) return VINT_SRA;
+			6'h2a, 6'h2b: if (vv || vx || vi) return VINT_FX_SHIFT;
+			6'h2c, 6'h2d: if (vv || vx || vi) return VINT_NSHIFT;
+			6'h2e, 6'h2f: if (vv || vx || vi) return VINT_FX_CLIP;
 			6'h35: if (vv || vx || vi) return VINT_WSLL;
 			default: ;
 		endcase
@@ -236,7 +244,7 @@ package corectrl;
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
 		return vector_is_memory(op) || op == VINT_INSERT ||
 			((op == VINT_DIVREM || op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL ||
-			  op == VINT_WMAC) && bits[14:12] == 3'b110) ||
+			  op == VINT_WMAC || op == VINT_FX_AVG) && bits[14:12] == 3'b110) ||
 			(op != VINT_NONE && bits[14:12] == 3'b100);
 	endfunction
 `endif

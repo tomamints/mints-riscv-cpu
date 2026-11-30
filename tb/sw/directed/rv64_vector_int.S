@@ -18,6 +18,11 @@
     first v24, \value
 .endm
 
+.macro saturation expected
+    csrr t5, vxsat
+    check t5, \expected
+.endm
+
 .macro illegal pc, next
     la s0, \pc
     la s1, \next
@@ -387,7 +392,214 @@ after_long:
     element v20, 7, 17
     j pass
 
+#elif defined(TEST_fixed)
+    vsetivli zero, 4, e8, m1, tu, mu
+    csrwi vcsr, 0
+    li t0, 127
+    vmv.v.x v8, t0
+    vmv.v.i v16, -7
+    vmv.s.x v0, zero
+    vsadd.vi v16, v8, 1, v0.t
+    first v16, -7
+    saturation 0
+    li t0, 2
+    vmv.s.x v0, t0
+    vsadd.vi v16, v8, 1, v0.t
+    first v16, -7
+    element v16, 1, 127
+    saturation 1
+    vadd.vi v16, v8, 0
+    saturation 1
+    csrwi vxsat, 0
+    saturation 0
+
+    # The unsigned operation sign-extends its immediate before adding.
+    vmv.v.i v8, 1
+    vsaddu.vi v16, v8, -1
+    first v16, -1
+    saturation 1
+    csrwi vxsat, 0
+    li t0, 2
+    vssubu.vx v16, v8, t0
+    first v16, 0
+    saturation 1
+    csrwi vxsat, 0
+    li t0, -128
+    vmv.v.x v8, t0
+    vmv.v.i v4, 1
+    vssub.vv v16, v8, v4
+    first v16, -128
+    saturation 1
+
+    # The average wraps, rather than saturating, when RNU rounds up.
+    csrwi vcsr, 0
+    li t0, 127
+    vmv.v.x v8, t0
+    li t0, -128
+    vasub.vx v16, v8, t0
+    first v16, -128
+    saturation 0
+    csrwi vxrm, 2
+    vmv.v.i v8, 0
+    vmv.v.i v4, 1
+    vasubu.vv v16, v8, v4
+    first v16, -1
+    saturation 0
+
+    # One tie across all four modes, plus a nonzero sticky bit and a
+    # negative arithmetic shift. Neither scaling shift may set vxsat.
+    vmv.v.i v8, 5
+    csrwi vxrm, 0
+    vssrl.vi v16, v8, 1
+    first v16, 3
+    csrwi vxrm, 1
+    vssrl.vi v16, v8, 1
+    first v16, 2
+    li t0, 21
+    vmv.v.x v4, t0
+    vssrl.vi v16, v4, 3
+    first v16, 3
+    csrwi vxrm, 2
+    vssrl.vi v16, v8, 1
+    first v16, 2
+    csrwi vxrm, 3
+    vssrl.vi v16, v8, 1
+    first v16, 3
+    vmv.v.i v8, -5
+    csrwi vxrm, 0
+    vssra.vi v16, v8, 1
+    first v16, -2
+    csrwi vxrm, 2
+    vssra.vi v16, v8, 1
+    first v16, -3
+    saturation 0
+
+    # Fractional multiplying rounds a full signed product. A masked-off
+    # lane would saturate for -128 * -128, but must leave vxsat unchanged.
+    vmv.v.i v8, -3
+    li t0, 64
+    vsmul.vx v16, v8, t0
+    first v16, -2
+    csrwi vxrm, 0
+    vsmul.vx v16, v8, t0
+    first v16, -1
+    li t0, -128
+    vmv.v.x v8, t0
+    vmv.s.x v0, zero
+    vsmul.vv v16, v8, v8, v0.t
+    first v16, -1
+    saturation 0
+    vsmul.vv v16, v8, v8
+    first v16, 127
+    saturation 1
+
+    # SEW=64 exercises unsigned carry, a signed sum wider than XLEN,
+    # and signed product bits above the low 64.
+    vsetivli zero, 2, e64, m1, tu, mu
+    csrwi vcsr, 0
+    vmv.v.i v8, -1
+    vaaddu.vv v16, v8, v8
+    first v16, -1
+    vsaddu.vi v16, v8, 1
+    first v16, -1
+    saturation 1
+    csrwi vxsat, 0
+    li t0, 0x7fffffffffffffff
+    vmv.v.x v8, t0
+    vaadd.vv v16, v8, v8
+    first v16, 0x7fffffffffffffff
+    vsadd.vi v16, v8, 1
+    first v16, 0x7fffffffffffffff
+    saturation 1
+    csrwi vxsat, 0
+    li t0, 0x8000000000000000
+    vmv.v.x v8, t0
+    li t0, 0x4000000000000000
+    vsmul.vx v16, v8, t0
+    first v16, 0xc000000000000000
+    saturation 0
+    vsmul.vv v16, v8, v8
+    first v16, 0x7fffffffffffffff
+    saturation 1
+
+    csrwi vxsat, 0
+    vsetivli zero, 0, e64, m1, tu, mu
+    vsmul.vv v16, v8, v8
+    saturation 0
+    j pass
+
+#elif defined(TEST_clip)
+    vsetivli zero, 4, e64, m2, tu, mu
+    li t0, 0xffffffff
+    vmv.v.x v8, t0
+    vsetivli zero, 4, e32, m1, tu, mu
+    csrwi vcsr, 0
+    vmv.v.i v4, 1
+    vnclip.wv v16, v8, v4
+    first v16, 0x7fffffff
+    saturation 1
+    # With RDN the rounded result fits exactly. The same wide input
+    # is also legal when the narrow destination overlaps its low register.
+    csrwi vcsr, 4
+    vnclip.wi v8, v8, 1
+    first v8, 0x7fffffff
+    element v8, 3, 0x7fffffff
+    saturation 0
+
+    vsetivli zero, 4, e64, m2, tu, mu
+    li t0, -4294967297
+    vmv.v.x v8, t0
+    vsetivli zero, 4, e32, m1, tu, mu
+    csrwi vcsr, 0
+    vnclip.wi v16, v8, 1
+    first v16, -2147483648
+    saturation 0
+    csrwi vxrm, 2
+    vnclip.wi v16, v8, 1
+    first v16, -2147483648
+    saturation 1
+    csrwi vxsat, 0
+    vnsra.wi v16, v8, 1
+    first v16, 2147483647
+    saturation 0
+
+    vsetivli zero, 4, e64, m2, tu, mu
+    li t0, 0x8000000000000000
+    vmv.v.x v8, t0
+    vsetivli zero, 4, e32, m1, tu, mu
+    li t0, 127
+    vnclipu.wx v16, v8, t0
+    first v16, 1
+    element v16, 3, 1
+    vnsrl.wx v16, v8, t0
+    first v16, 1
+    saturation 0
+    vmv.s.x v0, zero
+    vnclipu.wi v16, v8, 0, v0.t
+    saturation 0
+    vnclipu.wi v16, v8, 0
+    first v16, -1
+    saturation 1
+    j pass
+
 #elif defined(TEST_traps)
+    vsetivli zero, 4, e32, m1, tu, mu
+    illegal clip_high_overlap, after_clip_high_overlap
+clip_high_overlap:
+    .insn r 0x57, 3, 0x5f, x9, x1, x8 /* vnclip.wi in the high half of the source */
+    j fail
+after_clip_high_overlap:
+    illegal clip_mixed_source, after_clip_mixed_source
+clip_mixed_source:
+    .insn r 0x57, 0, 0x5f, x16, x9, x8 /* v9 is a shift count and part of the wide source */
+    j fail
+after_clip_mixed_source:
+    vsetivli zero, 1, e64, m1, tu, mu
+    illegal clip_source_e128, after_clip_source_e128
+clip_source_e128:
+    vnclipu.wi v16, v8, 1
+    j fail
+after_clip_source_e128:
     vsetivli zero, 4, e32, m2, tu, mu
     illegal compress_dest_overlap, after_compress_dest_overlap
 compress_dest_overlap:

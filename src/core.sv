@@ -1074,6 +1074,8 @@ module core (
 	UIntX vector_vtype, vector_scalar_result;
 	logic [7:0] vector_vl;
 	logic [6:0] vector_vstart;
+	logic [1:0] vector_vxrm;
+	logic vector_sat_acc;
 	logic vector_illegal, vector_done;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire mems_vector_mem = vector_is_memory(mems_ctrl.vector_int_op);
@@ -1106,6 +1108,8 @@ module core (
 		.vtype(vector_vtype),
 		.vl(vector_vl),
 		.vstart(vector_vstart),
+		.vxrm(vector_vxrm),
+		.sat_acc(vector_sat_acc),
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_sew16),
 		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
@@ -1411,6 +1415,8 @@ module core (
 		.vector_vtype(vector_vtype),
 		.vector_vl(vector_vl),
 		.vector_vstart(vector_vstart),
+		.vector_vxrm(vector_vxrm),
+		.vector_sat_acc(vector_sat_acc),
 		.vector_illegal(vector_illegal),
 		.vector_commit(mems_vector_commit),
 `endif

@@ -33,6 +33,9 @@ VECTOR = (
     + [f"{op}.vv v24,v8,v16" for op in "vandn vrol vror vwsll".split()]
     + [f"{op}.v v24,v8" for op in "vbrev vbrev8 vrev8 vclz vctz vcpop".split()]
     + ["vror.vi v24,v8,37"]
+    # e8,m4 uses v8-v15 for the twice-wide source and v16-v19 for WV counts.
+    + [f"{op}.{form} v24,v8,{count}" for op in ("vnsrl", "vnsra")
+       for form, count in (("wv", "v16"), ("wx", "s1"), ("wi", "7"))]
 )
 ITERATIONS = 64
 MASK = (1 << 64) - 1

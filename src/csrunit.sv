@@ -23,6 +23,8 @@ module csrunit (
 	output UIntX vector_vtype,
 	output logic [7:0] vector_vl,
 	output logic [6:0] vector_vstart,
+	output logic [1:0] vector_vxrm,
+	input logic vector_sat_acc,
 	input logic vector_illegal,
 	input logic vector_commit,
 `endif
@@ -316,6 +318,7 @@ module csrunit (
 	assign vector_vtype = vtype;
 	assign vector_vl = vl;
 	assign vector_vstart = vstart;
+	assign vector_vxrm = vcsr[2:1];
 	wire expt_vector_illegal = inst_is_vint(ctrl) && vector_illegal;
 `else
 	wire expt_vector_illegal = 1'b0;
@@ -1170,6 +1173,7 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
 					end else if (vector_commit) begin
 						vstart <= '0;
+						if (vector_sat_acc) vcsr[0] <= 1'b1;
 						mstatus[10:9] <= 2'b11;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 						if (vector_trim_pending) vl <= {1'b0, vector_fault_index};

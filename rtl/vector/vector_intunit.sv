@@ -15,6 +15,8 @@ module vector_intunit (
 	input UIntX vtype,
 	input logic [7:0] vl,
 	input logic [6:0] vstart,
+	input logic [1:0] vxrm,
+	output logic sat_acc,
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	output logic fp_single, fp_cvt_half,
 	output UInt64 fp_lhs, fp_rhs, fp_old_dest, fp_accumulator,
@@ -54,7 +56,13 @@ module vector_intunit (
 	wire [4:0] vs2 = bits[24:20];
 	wire memory_op = vector_is_memory(op);
 	wire divrem = op == VINT_DIVREM;
-	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC;
+	wire fx_mul = op == VINT_FX_MUL;
+	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC || fx_mul;
+	wire fx_add = op == VINT_FX_ADD;
+	wire fx_avg = op == VINT_FX_AVG;
+	wire fx_clip = op == VINT_FX_CLIP;
+	wire fx_shift = op == VINT_FX_SHIFT;
+	wire narrow_shift = op == VINT_NSHIFT;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire fp_cvt = op == VINT_FP_CVT;
 	wire fp_iter = op == VINT_FP_ITER;
@@ -84,8 +92,9 @@ module vector_intunit (
 `endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE || fp_reduce;
 	wire red_widen = op == VINT_WREDUCE || fp_red_wide;
+	wire opm_rhs = divrem || (multiply && !fx_mul) || fx_avg;
 	wire vv = !memory_op && !reduction &&
-		(vec_fp ? fp_vector_rhs : (divrem || multiply) ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
+		(vec_fp ? fp_vector_rhs : opm_rhs ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
 	wire gather16 = op == VINT_GATHER16;
 	wire gather = op == VINT_GATHER || gather16;
 	wire vi = !memory_op && bits[14:12] == 3'b011;
@@ -154,8 +163,10 @@ module vector_intunit (
 	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
 	wire [4:0] dest_mask = dest_size - 5'd1;
 	wire [4:0] narrow_src_mask = (fractional ? 5'd1 : (group_size << 1)) - 5'd1;
-	wire bad_fp_narrow = fp_narrow && (group_size == 5'd8 ||
-		(vs2 & narrow_src_mask) != 0 || ((vd & ~narrow_src_mask) == vs2 && vd != vs2));
+	wire narrow = fp_narrow || fx_clip || narrow_shift;
+	wire bad_narrow = narrow && (sew == 2'd3 || group_size == 5'd8 ||
+		(vs2 & narrow_src_mask) != 0 || ((vd & ~narrow_src_mask) == vs2 && vd != vs2) ||
+		(vv && (vs1 & ~narrow_src_mask) == vs2));
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire [1:0] group_shift = fractional ? 2'd0 : log_emul[1:0];
@@ -220,7 +231,9 @@ module vector_intunit (
 			(vv && bad_widen_overlap(vs1)))) ||
 		((mask_scan || reduction || compress || iota) && vstart != 0) ||
 		bad_compress || bad_iota || (red_widen && sew == 2'd3) ||
-		bad_fp_narrow || bad_fp_width || (fp_cvt && !bits[25] && vs2 == 0) ||
+		bad_narrow || bad_fp_width ||
+		((fp_cvt || fx_add || fx_avg || fx_mul || fx_clip || fx_shift || narrow_shift) &&
+			!bits[25] && (vs2 == 0 || (vv && vs1 == 0))) ||
 		(fp_red_wide && ((vs1 & ~group_mask) == vs2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		((mask_cmp || fp_cmp) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
@@ -269,7 +282,7 @@ module vector_intunit (
 	wire [6:0] source_element = gather ? gather_index[6:0] :
 		op == VINT_SLIDEDOWN ? slide_index[6:0] :
 		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
-	wire [1:0] source_sew = sew + 2'(fp_narrow);
+	wire [1:0] source_sew = sew + 2'(narrow);
 	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, source_sew}));
 	wire [3:0] source_byte_offset = source_element[3:0] << source_sew;
 	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) &
@@ -286,6 +299,51 @@ module vector_intunit (
 	// VI shift counts are zero-extended unlike ordinary signed immediates.
 	wire [5:0] shift_amount = (vi ? {(op == VINT_ROR && bits[26]), vs1} : rhs[5:0]) & shift_mask;
 	wire [6:0] opposite_shift = elem_bits - {1'b0, shift_amount};
+
+	// Put the discarded bits at the top so the guard and sticky tests use
+	// a single window, including when some of the discarded bits are zero.
+	function automatic logic round_increment(input UIntX value, input logic [5:0] drop,
+			input logic kept_lsb, input logic [1:0] rounding);
+		UIntX window;
+		window = value << (6'd0 - drop);
+		if (drop == 0) return 1'b0;
+		case (rounding)
+			2'd0: return window[63];                                 // rnu
+			2'd1: return window[63] && (kept_lsb || (|window[62:0])); // rne
+			2'd2: return 1'b0;                                       // rdn
+			2'd3: return !kept_lsb && (|window);                      // rod
+		endcase
+	endfunction
+
+	wire fx_signed = bits[26];
+	wire signed [64:0] fx_lhs = fx_signed ? 65'(signed_lhs) : $signed({1'b0, lhs});
+	wire signed [64:0] fx_rhs = fx_signed ? 65'(signed_rhs) : $signed({1'b0, rhs});
+	// Keep the extra bit for unsigned carry/borrow and signed extended sums.
+	wire signed [64:0] fx_sum = bits[27] ? fx_lhs - fx_rhs : fx_lhs + fx_rhs;
+	wire signed [64:0] avg_down = fx_signed ? (fx_sum >>> 1) : $signed({1'b0, fx_sum[64:1]});
+	wire UIntX avg_result = UIntX'(avg_down) + UIntX'(round_increment(UIntX'(fx_sum), 6'd1, avg_down[0], vxrm));
+	wire UIntX fx_min_bits = mask ^ (mask >> 1);
+	wire UIntX fx_max_bits = fx_signed ? (mask >> 1) : mask;
+	wire signed [64:0] fx_min = fx_signed ? 65'($signed(sign_extend_element(fx_min_bits, sew))) : 65'sd0;
+	wire signed [64:0] fx_max = $signed({1'b0, fx_max_bits});
+	wire sum_too_low = fx_signed ? fx_sum < fx_min : bits[27] && fx_sum[64];
+	wire sum_too_high = fx_signed ? fx_sum > fx_max : !bits[27] && $unsigned(fx_sum) > {1'b0, mask};
+	wire UIntX sat_sum = sum_too_low ? (fx_signed ? fx_min_bits : '0) :
+		sum_too_high ? fx_max_bits : UIntX'(fx_sum);
+
+	wire [5:0] fx_shift_mask = (6'd8 << source_sew) - 6'd1;
+	wire [5:0] fx_shift_amount = (vi ? {1'b0, vs1} : rhs[5:0]) & fx_shift_mask;
+	wire signed [64:0] shift_down = fx_signed ?
+		(65'($signed(sign_extend_element(lhs, source_sew))) >>> fx_shift_amount) :
+		$signed({1'b0, lhs >> fx_shift_amount});
+	wire signed [64:0] rounded_shift = shift_down +
+		$signed({64'b0, round_increment(lhs, fx_shift_amount, shift_down[0], vxrm)});
+	wire clip_too_low = rounded_shift < fx_min;
+	wire clip_too_high = rounded_shift > fx_max;
+	wire UIntX clip_result = clip_too_low ? (fx_signed ? fx_min_bits : '0) :
+		clip_too_high ? fx_max_bits : UIntX'(rounded_shift);
+	wire sat_lane = (fx_add && (sum_too_low || sum_too_high)) ||
+		(fx_clip && (clip_too_low || clip_too_high));
 
 	function automatic UIntX bit_manip(input VecIntOp operation, input UIntX value, input logic [1:0] width);
 		UIntX result;
@@ -333,6 +391,11 @@ module vector_intunit (
 			VINT_GATHER, VINT_GATHER16: elem_result = gather_index < UIntX'(vlmax) ? lhs : '0;
 			VINT_ADD: elem_result = lhs + rhs;
 			VINT_SUB: elem_result = lhs - rhs;
+			VINT_FX_ADD: elem_result = sat_sum;
+			VINT_FX_AVG: elem_result = avg_result;
+			VINT_FX_SHIFT: elem_result = UIntX'(rounded_shift);
+			VINT_NSHIFT: elem_result = UIntX'(shift_down);
+			VINT_FX_CLIP: elem_result = clip_result;
 			VINT_RSUB: elem_result = rhs - lhs;
 			VINT_AND: elem_result = lhs & rhs;
 			VINT_ANDN: elem_result = lhs & ~rhs;
@@ -418,10 +481,10 @@ module vector_intunit (
 	wire [5:0] funct6 = bits[31:26];
 	wire mac_uses_dest_as_factor = op == VINT_MAC && (funct6 == 6'h29 || funct6 == 6'h2b);
 	wire mac_neg_product = op == VINT_MAC && (funct6 == 6'h2b || funct6 == 6'h2f);
-	wire mul_signed_lhs = (op == VINT_MUL && (funct6 == 6'h26 || funct6 == 6'h27)) ||
+	wire mul_signed_lhs = fx_mul || (op == VINT_MUL && (funct6 == 6'h26 || funct6 == 6'h27)) ||
 		(op == VINT_WMUL && (funct6 == 6'h3a || funct6 == 6'h3b)) ||
 		(op == VINT_WMAC && (funct6 == 6'h3d || funct6 == 6'h3e));
-	wire mul_signed_rhs = (op == VINT_MUL && funct6 == 6'h27) ||
+	wire mul_signed_rhs = fx_mul || (op == VINT_MUL && funct6 == 6'h27) ||
 		(op == VINT_WMUL && funct6 == 6'h3b) ||
 		(op == VINT_WMAC && (funct6 == 6'h3d || funct6 == 6'h3f));
 	wire mul_lhs_negative = mul_signed_lhs && signed_lhs[XLEN-1];
@@ -454,7 +517,15 @@ module vector_intunit (
 	wire [127:0] mul_product = (mul_lhs_negative != mul_rhs_negative || mac_neg_product) ?
 		-mul_magnitude : mul_magnitude;
 	wire UIntX mul_addend = mac_uses_dest_as_factor ? lhs : lane_old_dest;
-	wire UIntX mul_result = (op == VINT_MAC || op == VINT_WMAC) ? UIntX'(mul_product) + mul_addend :
+	// The only positive overflow is min * min. Preserve the full signed
+	// product while extracting the integer part and deciding how to round.
+	wire [5:0] frac_drop = 6'(elem_bits - 7'd1);
+	wire UIntX frac_down = UIntX'($signed(mul_product) >>> frac_drop);
+	wire frac_sat = lhs == fx_min_bits && rhs == fx_min_bits;
+	wire UIntX frac_result = frac_sat ? (mask >> 1) :
+		frac_down + UIntX'(round_increment(UIntX'(mul_product), frac_drop, frac_down[0], vxrm));
+	wire UIntX mul_result = fx_mul ? frac_result :
+		(op == VINT_MAC || op == VINT_WMAC) ? UIntX'(mul_product) + mul_addend :
 		(op == VINT_MUL && funct6 != 6'h25 ? UIntX'(mul_product >> elem_bits) : UIntX'(mul_product));
 	wire [127:0] mul_bits = 128'(mul_result & dest_elem_mask) << dest_bit_offset;
 
@@ -512,6 +583,7 @@ module vector_intunit (
 			element <= '0;
 			mask_scan_result <= '0;
 			select_count <= '0;
+			sat_acc <= 1'b0;
 			red_acc <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 			fp_flags_acc <= '0;
@@ -529,6 +601,7 @@ module vector_intunit (
 				Idle: begin
 					element <= vstart;
 					select_count <= '0;
+					sat_acc <= 1'b0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 					fp_flags_acc <= '0;
 `endif
@@ -570,6 +643,7 @@ module vector_intunit (
 					end else begin
 						// Keeping old values is legal even under an agnostic policy.
 						if (lane_enabled) begin
+							if (sat_lane) sat_acc <= 1'b1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 							if (vec_fp) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
 `endif
@@ -598,6 +672,7 @@ module vector_intunit (
 						|| fp_iter_consume
 `endif
 					) begin
+					if (state == MulWait && fx_mul && frac_sat) sat_acc <= 1'b1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 					if (fp_iter) begin
 						fp_flags_acc <= fp_flags_acc | fp_lane_flags;

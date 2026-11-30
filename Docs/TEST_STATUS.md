@@ -983,25 +983,26 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **9/9** in Verilator, including **10,130**
+The vector integer tests pass **11/11** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded`, `gather` and `pack`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather` and `pack`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed` and `clip`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed` and `clip`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
 ACT4 replay stays at **848/851**, with no changed case outcomes.
 
 The Zvkt timing test holds instruction flow, geometry and mask fixed and
-changes the data operands. **42 masked/unmasked encodings × 64 operand
-pairs** match across **6,108** retirement timestamps both with and
-without the RAM latency shim. This covers a sample of the implemented integer/Zvbb instructions and
-does not establish Zvkt conformance.
+changes the data operands. **54 masked/unmasked encodings × 64 operand
+pairs** match across **7,644** retirement timestamps both with and
+without the RAM latency shim. This includes all six narrowing shift forms
+and samples the implemented integer/Zvbb instructions. It does not
+establish Zvkt conformance.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1016,16 +1017,49 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather pack; do
+for case in integer layout zvbb seeded gather pack fixed clip; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather pack; do
+for case in integer layout resume zvbb seeded gather pack fixed clip; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
+```
+
+## Experimental vector fixed-point arithmetic
+
+The integer vector simulator supports signed and unsigned saturating add
+and subtract, averaging add and subtract, fractional multiply, rounded
+right shifts and narrowing clip. It also implements nonrounding narrow
+right shifts. Single-width forms cover SEW 8/16/32/64. Narrowing forms
+take a twice-wide source (up to EEW 64) and check both register-group
+alignment and legal overlap.
+
+All four `vxrm` modes apply to the instructions that round. Narrowing clip
+rounds before it checks the destination bounds. Fractional multiply keeps
+the full signed product until rounding. An active saturated lane sets
+the sticky `vxsat` at instruction retirement. Inactive lanes and instructions
+with no body elements leave it unchanged. Averaging subtraction wraps
+rather than setting `vxsat`.
+
+The fixed-point and narrowing directed ELFs pass in Verilator, Sail 0.16
+and Spike. They check multi-register narrowing, signed and unsigned
+bounds, rounding ties, and masked saturation. The Verilator trap test
+also checks high-half overlap, a conflicting shift-count register, and
+a reserved 128-bit source width.
+
+The pinned ACT4 profile passes **171/171** selected fixed-point and
+narrowing-shift cases from Vx8/Vx16/Vx32/Vx64. The embedded-vector reference
+configuration does not select SEW=64 `vsmul`. That form is covered by the
+Verilator/Spike/Sail directed test. A separate run with a full-V Sail
+reference also passes the three SEW=64 `vsmul` ACT4 payloads. Neither run
+establishes full V conformance.
+
+```sh
+ACT4_PROFILE=rv64vfixedprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 ```
 
 ## Experimental vector loads and stores
