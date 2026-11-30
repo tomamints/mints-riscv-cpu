@@ -24,8 +24,8 @@ is not evidence of complete profile compliance.
 
 | Area | Notes |
 |---|---|
-| F/D floating point | partial, simulation-only [scalar FP slice](TEST_STATUS.md#experimental-scalar-fp); neither extension is advertised |
-| vector extension | not implemented |
+| F/D floating point | [Experimental RV64GC simulation](TEST_STATUS.md#experimental-rv64gc-act4) advertises F/D, but the validated board profile does not |
+| vector extension | [Partial simulator-only support](TEST_STATUS.md#experimental-vector-configuration). Full V is not advertised |
 | full RVA23 profile | not claimed |
 | SMP/cache coherence | not implemented |
 | complete architectural certification | not claimed |

@@ -21,6 +21,8 @@ module vector_intunit (
 	input UInt64 fp_result,
 	input logic [4:0] fp_lane_flags,
 	output logic [4:0] fp_flags_acc,
+	output logic fp_iter_req, fp_iter_consume,
+	input logic fp_iter_done,
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	input UIntX stride,
@@ -55,7 +57,8 @@ module vector_intunit (
 	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire fp_cvt = op == VINT_FP_CVT;
-	wire vec_fp = op == VINT_FP || fp_cvt;
+	wire fp_iter = op == VINT_FP_ITER;
+	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter;
 	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
 	wire fp_widen = fp_cvt && bits[19:15] == 5'h0c;
 	wire fp_narrow = fp_cvt && !fp_widen;
@@ -65,6 +68,7 @@ module vector_intunit (
 	wire fp_vector_rhs = 1'b0;
 	wire fp_widen = 1'b0;
 	wire fp_narrow = 1'b0;
+	wire fp_iter = 1'b0;
 `endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE;
 	wire red_widen = op == VINT_WREDUCE;
@@ -381,6 +385,11 @@ module vector_intunit (
 		source_sew == 2'd2 ? {32'hffff_ffff, lhs[31:0]} : lhs;
 	assign fp_rhs = fp_single ? {32'hffff_ffff, rhs[31:0]} : rhs;
 	assign fp_old_dest = fp_single ? {32'hffff_ffff, lane_old_dest[31:0]} : lane_old_dest;
+	// Retry if the shared iterative unit is still draining an older
+	// canceled operation. It accepts only one outstanding request.
+	assign fp_iter_req = valid && fp_iter && ((state == Run && lane_enabled) || state == DivWait);
+	assign fp_iter_consume = valid && fp_iter && state == DivWait && fp_iter_done;
+
 `endif
 
 	wire UIntX mul_op1 = mac_uses_dest_as_factor ? lane_old_dest :
@@ -487,7 +496,7 @@ module vector_intunit (
 					else state <= Run;
 				end
 				Run: begin
-					if (divrem && lane_enabled) state <= DivWait;
+					if ((divrem || fp_iter) && lane_enabled) state <= DivWait;
 					else if (multiply && lane_enabled) state <= MulWait;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					else if (memory_op && lane_enabled) state <= MemIssue;
@@ -520,8 +529,20 @@ module vector_intunit (
 `endif
 					end
 				end
-				DivWait, MulWait: if ((state == DivWait && div_reply) || (state == MulWait && mul_reply)) begin
-					vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | (state == MulWait ? mul_bits : div_bits);
+				DivWait, MulWait: if ((state == DivWait && !fp_iter && div_reply) ||
+						(state == MulWait && mul_reply)
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+						|| fp_iter_consume
+`endif
+					) begin
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+					if (fp_iter) begin
+						fp_flags_acc <= fp_flags_acc | fp_lane_flags;
+						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) |
+							(128'(fp_result & dest_elem_mask) << dest_bit_offset);
+					end else
+`endif
+						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | (state == MulWait ? mul_bits : div_bits);
 					if (last_element) state <= Done;
 					else begin
 						element <= element + 7'd1;

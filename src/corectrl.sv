@@ -52,7 +52,7 @@ package corectrl;
 		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
 		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		, VINT_FP, VINT_FP_CVT
+		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
@@ -97,8 +97,12 @@ package corectrl;
 				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
 				6'h12: if (bits[14:12] == 3'b001 && (bits[19:15] == 5'h0c || bits[19:15] == 5'h14))
 					return VINT_FP_CVT; // vfwcvt.f.f.v / vfncvt.f.f.w
-				6'h13: if (bits[14:12] == 3'b001 && bits[19:15] == 5'd16)
-					return VINT_FP; // vfclass.v
+				6'h20: return VINT_FP_ITER; // vfdiv
+				6'h21: if (bits[14:12] == 3'b101) return VINT_FP_ITER; // vfrdiv.vf
+				6'h13: if (bits[14:12] == 3'b001) begin
+					if (bits[19:15] == 5'd16) return VINT_FP;      // vfclass.v
+					if (bits[19:15] == 5'd0) return VINT_FP_ITER;  // vfsqrt.v
+				end
 				default: ;
 			endcase
 		end

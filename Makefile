@@ -521,7 +521,7 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 test-rv64-vector-fp: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_FP)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-fp
-	set -e; for name in arith flags convert policy; do \
+	set -e; for name in arith flags convert iterative policy; do \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-fp/$$name.elf; \
 		$(RISCV_GCC) -march=rv64gcv_zvfhmin -mabi=lp64d -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_vector_fp.S -o "$$elf"; \

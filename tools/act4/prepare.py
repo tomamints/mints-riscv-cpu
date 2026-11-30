@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64zvfhminprobe"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     parser.add_argument("--svpbmt", action="store_true")
@@ -24,9 +24,10 @@ def main():
     rva23extra = args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
-    vector_probe = vls_probe or args.profile == "rv64zvbbprobe"
-    fp_enabled = scalar_enabled or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
-    zfhmin_enabled = scalar_enabled or args.profile == "rv64zfhmin"
+    zvfhmin_probe = args.profile == "rv64zvfhminprobe"
+    vector_probe = vls_probe or zvfhmin_probe or args.profile == "rv64zvbbprobe"
+    fp_enabled = scalar_enabled or zvfhmin_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
+    zfhmin_enabled = scalar_enabled or zvfhmin_probe or args.profile == "rv64zfhmin"
     zfa_enabled = scalar_enabled or args.profile == "rv64zfa"
     mop_enabled = scalar_enabled or args.profile == "rv64mop"
     mop_suites = {"Zimop": "1.0.0", "Zcmop": "1.0.0", "Zihintntl": "1.0.0",
@@ -140,7 +141,8 @@ def main():
         # These dependences and policy values configure ACT4's reference and
         # generator. They do not declare RTL conformance or enable misa.V.
         config_path = output / "mints-rv64.yaml"
-        dependencies = ("Zvbb", "Zvkb", "Zve32x", "Zve64x", "Zvl32b", "Zvl64b", "Zvl128b")
+        dependencies = ("Zve32x", "Zve64x", "Zvl32b", "Zvl64b", "Zvl128b")
+        dependencies += ("Zve32f", "Zve64f", "Zve64d", "Zvfhmin") if zvfhmin_probe else ("Zvbb", "Zvkb")
         declarations = "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in dependencies)
         vector_params = (here / "vector-probe-params.inc").read_text()
         text = config_path.read_text().replace("implemented_extensions:\n", "implemented_extensions:\n" + declarations)
@@ -223,10 +225,13 @@ def main():
     if vector_probe:
         base["mstatus"]["vs_legal_states"] = "ExtContext_FourState"
         vector = extensions["V"]
-        vector.update(support_level="Integer", vlen_exp=7, elen_exp=6)
+        vector.update(support_level="Float_double" if zvfhmin_probe else "Integer", vlen_exp=7, elen_exp=6)
         vector["vstart"]["zero_required"].update(arith=False, scalar_move=False)
-        extensions["Zvbb"]["supported"] = True
-        extensions["Zvkb"]["supported"] = True
+        if zvfhmin_probe:
+            extensions["Zvfhmin"]["supported"] = True
+        else:
+            extensions["Zvbb"]["supported"] = True
+            extensions["Zvkb"]["supported"] = True
     for name in ("S", "U", "Svbare", "Sv39", "Zicond"):
         extensions[name]["supported"] = True
     (output / "sail.json").write_text(json.dumps(config, indent=2) + "\n")

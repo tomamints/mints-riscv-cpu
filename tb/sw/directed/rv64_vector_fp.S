@@ -246,6 +246,70 @@ _start:
     check t0, 0
     j pass
 
+#elif defined(TEST_iterative)
+    csrwi fcsr, 0
+    la a1, div_a
+    la a2, div_b
+    vsetivli zero, 4, e32, m1, tu, mu
+    vle32.v v8, (a1)
+    vle32.v v16, (a2)
+    vfdiv.vv v24, v8, v16
+    four 0x40400000, 0x7f800000, 0, 0x80000000
+    csrr t0, fflags
+    check t0, 8
+
+    la a1, sqrt_a
+    vle32.v v8, (a1)
+    splat v24, -1
+    li t0, 11
+    vmv.s.x v0, t0
+    csrwi fcsr, 0
+    vfsqrt.v v24, v8, v0.t
+    four 0x40400000, 0x40000000, 0xffffffff, 0x80000000
+    csrr t0, fflags
+    check t0, 0
+    vfsqrt.v v24, v8
+    four 0x40400000, 0x40000000, 0x7fc00000, 0x80000000
+    csrr t0, fflags
+    check t0, 16
+
+    la a1, reverse_a
+    vle32.v v8, (a1)
+    li t0, 0x41400000
+    fmv.w.x ft0, t0                 /* 12 divided by each vector lane. */
+    vfrdiv.vf v24, v8, ft0
+    four 0x40800000, 0x40400000, 0xc0c00000, 0x40000000
+
+    /* Back-to-back scalar/vector uses of the same iterative unit. */
+    csrwi fcsr, 0
+    vsetivli zero, 4, e64, m2, tu, mu
+    la a1, float64_a
+    vle64.v v8, (a1)
+    li t0, 0x4020000000000000
+    fmv.d.x ft0, t0
+    li t0, 0x4000000000000000
+    fmv.d.x ft1, t0
+    fdiv.d ft2, ft0, ft1
+    vfdiv.vf v24, v8, ft1
+    fsqrt.d ft3, ft2
+    fmv.x.d t0, ft2
+    check t0, 0x4010000000000000
+    fmv.x.d t0, ft3
+    check t0, 0x4000000000000000
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x3fe8000000000000
+    ld t0, 8(a3)
+    check t0, 0xbff0000000000000
+    ld t0, 16(a3)
+    check t0, 0x4000000000000000
+    ld t0, 24(a3)
+    check t0, 0
+    csrr t0, fflags
+    check t0, 0
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000
@@ -320,6 +384,10 @@ flag_b: .word 0, 0x40000000, 0x3f800000, 0
 half_edges: .word 0x3f801000, 0x33000000, 0x47800000, 0x80000000
 single_edges: .word 0x3fc00000, 0x80000000, 1, 0x7f800000
 half_a: .half 0x3e00, 0xc000, 1, 0x7c01
+div_a: .word 0x41100000, 0x40800000, 0, 0x80000000
+div_b: .word 0x40400000, 0, 0x40000000, 0x40400000
+sqrt_a: .word 0x41100000, 0x40800000, 0xbf800000, 0x80000000
+reverse_a: .word 0x40400000, 0x40800000, 0xc0000000, 0x40c00000
 output: .space 32
 
 .section .tohost,"aw"

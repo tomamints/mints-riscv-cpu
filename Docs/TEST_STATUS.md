@@ -1200,19 +1200,23 @@ ACT4_PROFILE=rv64vls32probe TEST_TIMEOUT=30 bash tools/run-act4.sh
 `EXPERIMENTAL_VECTOR_FP=1` enables the RV64GC/Zfhmin simulator and vector
 memory configuration. FP32/FP64 vector and vector–scalar add, subtract, multiply,
 min/max, sign injection and fused multiply–add/subtract are supported,
-along with reverse subtract and class. The vector lanes reuse the existing
-scalar HardFloat arithmetic datapath at the in-order MEM stage. FP32 vector
+along with reverse subtract and class. Divide, reverse divide and square
+root share the scalar iterative datapath, with one request outstanding.
+The vector lanes reuse the existing scalar HardFloat datapaths at the
+in-order MEM stage. FP32 vector
 elements are boxed internally only at that interface. A scalar FPR operand
 uses its architectural NaN box.
 
 Vector instructions use `frm` for rounding. Only active lanes contribute
 to the sticky `fflags`, which are committed at instruction retirement.
-Both FS and VS must be enabled. The four directed ELFs pass with the
+Both FS and VS must be enabled. The five directed ELFs pass with the
 default and delayed RAM configurations. Spike and Sail also pass the
-arithmetic, flag and conversion ELFs. Tests cover all eight FMA forms, an operand
+arithmetic, flag, conversion and iterative ELFs. Tests cover all eight FMA forms, an operand
 combination that distinguishes fused arithmetic from separate operations,
 NaN boxing, signed zero, ties under RNE/RUP, masked invalid operations,
 sticky flags, FS dirtying and rejection of reserved configurations.
+The iterative case also checks masked square root and back-to-back
+scalar/vector/scalar use of the shared FP divider.
 
 The vector unit also shares the scalar conversion datapath for
 `vfwcvt.f.f.v` and `vfncvt.f.f.w`. At SEW=16 these are the binary16 ↔
@@ -1220,7 +1224,12 @@ binary32 operations specified by Zvfhmin. At SEW=32 they convert
 binary32 ↔ binary64. Directed tests observe subnormals, quieting of
 signaling NaNs, signed zero, low-register narrowing overlap, and
 underflow/overflow/inexact flags under two rounding modes. Binary16
-arithmetic is not included. This is an experimental subset and does not advertise V.
+arithmetic is not included. Both pinned upstream Zvfhmin ACT4 cases
+pass (**2/2**). A selected upstream Vf32 check passes all six fixtures
+(`vfadd.vv`, `vfsub.vf`, `vfmacc.vv`, `vfdiv.vv`, `vfsqrt.v`,
+`vfclass.v`). Replaying byte-identical scalar F/D/Zcd and Zfhmin ELFs
+with vector FP enabled still gives **204/204** and **14/14**. This is an
+experimental subset and does not advertise V.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -1228,6 +1237,8 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 test-rv64-vector-fp EXPERIMENTAL_VECTOR_FP=1 \
   OBJ_DIR=build/vector-fp/obj TEST_BUILD_DIR=build/vector-fp/test \
   TEST_OUT=build/vector-fp/results
+
+ACT4_PROFILE=rv64zvfhminprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
 ```
 
 ## Main-memory and trap-value audit

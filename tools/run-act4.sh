@@ -78,6 +78,10 @@ case "$profile" in
     rv64imac) default_suites=all ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
+    rv64zvfhminprobe)
+        default_suites=Zvfhmin
+        bash tools/setup-hardfloat.sh
+        ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
@@ -98,7 +102,7 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, or rv64vls32probe" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, or rv64zvfhminprobe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -111,6 +115,10 @@ if [[ $profile == rv64zvbbprobe ]]; then
 fi
 if [[ $profile == rv64vls32probe && ${ACT4_SUITES:-$default_suites} != Vls32 ]]; then
     echo "rv64vls32probe only selects the fixed Vls32 subset" >&2
+    exit 2
+fi
+if [[ $profile == rv64zvfhminprobe && ${ACT4_SUITES:-$default_suites} != Zvfhmin ]]; then
+    echo "rv64zvfhminprobe only selects the Zvfhmin suite" >&2
     exit 2
 fi
 mkdir -p build/act4
@@ -177,7 +185,7 @@ if [[ -z $replay ]]; then
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             else
                 make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"
-                if [[ $3 == rv64zvbbprobe ]]; then act_args+=(--enable-experimental-extensions); fi
+                if [[ $3 == rv64zvbbprobe || $3 == rv64zvfhminprobe ]]; then act_args+=(--enable-experimental-extensions); fi
             fi
             mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
                 --jobs "$1" --extensions "$suites" --keep-going "${act_args[@]}"
