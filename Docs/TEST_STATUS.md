@@ -1045,8 +1045,15 @@ addresses and Svpbmt I/O mappings. Noncacheable RAM remains accessible.
 On a synchronous memory fault, the trap records the faulting element in
 `vstart`. A return to the same instruction resumes there and successful
 completion clears `vstart`. Interrupts are deferred after launch.
-Indexed, segment and fault-only-first transfers are outside this slice. The defaults and FPGA profiles are
-unchanged. This does not advertise V or Zve64x, and per-element vector
+Ordered and unordered indexed loads and stores take byte offsets of
+8/16/32/64 bits from a vector group. The data width and group come from
+SEW and LMUL, independent of the index width and group. Both variants
+issue elements in increasing index order here. Unit-stride
+`vle{8,16,32,64}ff.v` traps normally for an element-zero fault. A
+later synchronous memory fault retires with `vl` shortened to the
+faulting index and does not update the faulting destination lane.
+Segment operations remain outside this slice. The defaults and FPGA
+profiles are unchanged. This does not advertise V or Zve64x, and per-element vector
 memory events are not yet included in the scalar lockstep trace.
 
 The directed suite covers the four memory widths, mixed and fractional
@@ -1079,7 +1086,14 @@ logic operations, `vcpop.m` and upward slides. They cover mask writes to
 mask scan, index 127 and a count of 128. The policy test checks reserved
 encodings, disallowed overlap and nonzero `vstart` on a mask scan.
 
-Verilator passes **15/15** with the default RAM model and **15/15** with a
+The indexed tests cover discontiguous accesses, masked and prestart
+lanes, repeated destinations in ordered stores, legal mixed-width
+overlap and Sv39 restart without replaying completed elements.
+The fault-only-first case checks first-element traps, later trimming,
+zero length, masking and prestart. It finds a string terminator in the
+valid prefix using `vmseq.vi` and `vfirst.m`.
+
+Verilator passes **19/19** with the default RAM model and **19/19** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1087,7 +1101,7 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same eleven ELFs listed in
+Spike 1.1.1-dev and Sail 0.16 both pass the same fifteen ELFs listed in
 the reference commands below. MiNTs and Spike also pass `mask_source`
 and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
 `mask_source`; the specification's overlap rule applies to vector
@@ -1105,7 +1119,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_OUT=build/vector-ldst/results
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
-stride strided_fault_load strided_fault_store mask_alu"
+stride strided_fault_load strided_fault_store mask_alu indexed first_fault indexed_fault_load indexed_fault_store"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit

@@ -961,12 +961,14 @@ module core (
 	wire mems_vector_mem = vector_is_memory(mems_ctrl.vector_int_op);
 	logic vector_element_request, vector_element_start;
 	logic [6:0] vector_element_index;
+	logic [1:0] vector_element_width;
+	logic vector_trim_pending, vector_element_trim;
 	Addr vector_element_addr;
 	UIntX vector_store_data;
 	InstCtrl vector_element_ctrl;
 	always_comb begin
 		vector_element_ctrl = '0;
-		vector_element_ctrl.funct3 = {1'b0, mems_inst_bits[13:12]};
+		vector_element_ctrl.funct3 = {1'b0, vector_element_width};
 		vector_element_ctrl.is_load = mems_ctrl.vector_int_op == VINT_LOAD;
 		vector_element_ctrl.itype = vector_element_ctrl.is_load ? INST_I : INST_S;
 	end
@@ -992,9 +994,12 @@ module core (
 		.element_start(vector_element_start),
 		.element_index(vector_element_index),
 		.element_addr(vector_element_addr),
+		.element_width(vector_element_width),
 		.element_wdata(vector_store_data),
 		.element_rdata(memu_rdata),
 		.element_complete(!memu_stall),
+		.element_trim(vector_element_trim),
+		.trim_pending(vector_trim_pending),
 `endif
 		.illegal(vector_illegal),
 		.done(vector_done),
@@ -1181,7 +1186,16 @@ module core (
 `else
 		assign memu_addr = memu_addr_raw;
 `endif
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		// A later synchronous element fault ends a fault-only-first load
+		// normally. The sequencer consumes the fault without writing a lane.
+		assign vector_element_trim = mems_vector_mem && vector_element_request &&
+			vector_is_fof(mems_ctrl.vector_int_op, mems_inst_bits) && vector_element_index != 0 &&
+			!mems_expt.valid && memu_expt.valid && memu_expt.cause != BREAKPOINT;
+		assign csru_expt_info = mems_expt.valid ? mems_expt : (vector_element_trim ? '0 : memu_expt);
+`else
 		assign csru_expt_info = mems_expt.valid ? mems_expt : memu_expt;
+`endif
 
 		memunit memu (
 			.clk    (clk),
@@ -1270,8 +1284,10 @@ module core (
 		.vector_commit(mems_vector_commit),
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-		.vector_mem_fault(mems_vector_mem && vector_element_request && !mems_expt.valid && memu_expt.valid),
+		.vector_mem_fault(mems_vector_mem && vector_element_request && !mems_expt.valid &&
+			memu_expt.valid && !vector_element_trim),
 		.vector_fault_index(vector_element_index),
+		.vector_trim_pending(vector_trim_pending),
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 		.rvc_bits(memq_rdata.rvc_bits),

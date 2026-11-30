@@ -21,9 +21,12 @@ module vector_intunit (
 	output logic element_start,
 	output logic [6:0] element_index,
 	output Addr element_addr,
+	output logic [1:0] element_width,
 	output UIntX element_wdata,
 	input UIntX element_rdata,
 	input logic element_complete,
+	input logic element_trim,
+	output logic trim_pending,
 `endif
 	output logic illegal,
 	output logic done,
@@ -54,20 +57,27 @@ module vector_intunit (
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire strided_mem = vector_is_strided(op, bits);
-	wire whole_mem = memory_op && !strided_mem && bits[24:20] == 5'h08;
-	wire mask_mem = memory_op && !strided_mem && bits[24:20] == 5'h0b;
+	wire indexed_mem = vector_is_indexed(op, bits);
+	wire unit_stride_mem = memory_op && bits[27:26] == 0;
+	wire whole_mem = unit_stride_mem && bits[24:20] == 5'h08;
+	wire mask_mem = unit_stride_mem && bits[24:20] == 5'h0b;
 	Addr stride_addr;
 	wire Addr next_stride_addr = stride_addr + Addr'(stride);
 	wire [1:0] whole_log_regs = bits[31] ? 2'd3 : bits[30] ? 2'd2 : bits[29] ? 2'd1 : 2'd0;
 	wire [1:0] eew = bits[13:12];
-	wire [1:0] sew = memory_op ? eew : vtype[4:3];
-	// Normal memory uses EMUL=LMUL*EEW/SEW. Mask transfers use one
-	// register, and whole-register transfers use NFIELDS (not LMUL).
-	logic signed [3:0] log_emul;
-	assign log_emul = whole_mem ? $signed({2'b00, whole_log_regs}) : mask_mem ? 4'sd0 :
-		4'($signed(vtype[2:0])) +
-		(memory_op ? $signed({2'b00, eew}) - $signed({2'b00, vtype[4:3]}) : 4'sd0);
-	wire bad_emul = memory_op && (log_emul < -3 || log_emul > 3);
+	wire [1:0] sew = memory_op && !indexed_mem ? eew : vtype[4:3];
+	// For indexed operations the encoding describes the index group, not
+	// the data group. Only the former uses the EEW/SEW EMUL adjustment.
+	wire signed [3:0] log_lmul = 4'($signed(vtype[2:0]));
+	wire signed [3:0] log_scaled_emul =
+		log_lmul + $signed({2'b00, eew}) - $signed({2'b00, vtype[4:3]});
+	wire signed [3:0] log_emul =
+		whole_mem ? $signed({2'b00, whole_log_regs}) : mask_mem ? 4'sd0 :
+		(memory_op && !indexed_mem) ? log_scaled_emul : log_lmul;
+	wire bad_emul = memory_op && (log_emul < -3 || log_emul > 3 ||
+		(indexed_mem && (log_scaled_emul < -3 || log_scaled_emul > 3)));
+	wire [4:0] index_size = log_scaled_emul < 0 ? 5'd1 : 5'd1 << log_scaled_emul[1:0];
+	wire [4:0] index_mask = index_size - 5'd1;
 	wire [7:0] effective_vl =
 		whole_mem ? ((8'(VECTOR_VLEN/8) << whole_log_regs) >> eew) :
 		mask_mem  ? (8'(vl[7:3]) + 8'(|vl[2:0])) : vl;
@@ -91,6 +101,19 @@ module vector_intunit (
 	wire [4:0] group_mask = group_size - 5'd1;
 	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
 	wire [4:0] dest_mask = dest_size - 5'd1;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	wire index_data_overlap = ((vd & ~index_mask) == vs2) || ((vs2 & ~group_mask) == vd);
+	// Equal EEWs may overlap. For a narrowing destination only its
+	// low part may overlap; for a widening destination the index must
+	// occupy its high part and contain at least one whole register.
+	wire bad_index_overlap = index_data_overlap && eew != sew &&
+		(op == VINT_STORE || (sew < eew ? vd != vs2 :
+			(log_scaled_emul < 0 || vs2 != vd + group_size - index_size)));
+	wire bad_index = indexed_mem && (((vs2 & index_mask) != 0) || bad_index_overlap ||
+		(!bits[25] && (vs2 == 0 || (op == VINT_STORE && vd == 0))));
+`else
+	wire bad_index = 1'b0;
+`endif
 
 	// A narrower, integer-EMUL source may overlap only the high part
 	// of a widening destination. Forward iteration consumes that source
@@ -104,7 +127,7 @@ module vector_intunit (
 		return (vd & ~group_mask) == src && vd != src;
 	endfunction
 
-	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul ||
+	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index ||
 		(!scalar_move && ((!mask_write && !mask_scan && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
@@ -266,7 +289,12 @@ module vector_intunit (
 	assign element_request = state == MemIssue || state == MemWait;
 	assign element_start = state == MemIssue;
 	assign element_index = element;
-	assign element_addr = strided_mem ? stride_addr : Addr'(scalar) + (Addr'(element) << eew);
+	wire [4:0] index_reg = vs2 + 5'(element >> (3'd4 - {1'b0, eew}));
+	wire [3:0] index_byte_offset = element[3:0] << eew;
+	wire UIntX index_offset = UIntX'(vregs[index_reg] >> {index_byte_offset, 3'b0}) & element_mask(eew);
+	assign element_width = sew;
+	assign element_addr = strided_mem ? stride_addr :
+		Addr'(scalar) + (indexed_mem ? Addr'(index_offset) : (Addr'(element) << eew));
 	assign element_wdata = UIntX'(vregs[vd + register_offset] >> bit_offset) & mask;
 	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
 `endif
@@ -281,6 +309,7 @@ module vector_intunit (
 			mask_scan_result <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			stride_addr <= '0;
+			trim_pending <= 1'b0;
 `endif
 			for (int r = 0; r < 32; r++) vregs[r] <= '0;
 		end else if (!valid) begin
@@ -289,6 +318,9 @@ module vector_intunit (
 			case (state)
 				Idle: begin
 					element <= vstart;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+					trim_pending <= 1'b0;
+`endif
 					mask_scan_result <= op == VINT_MASK_FIRST ? 8'd128 : 8'd0;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
@@ -335,13 +367,19 @@ module vector_intunit (
 				end
 				MemIssue: state <= MemWait;
 				MemWait: if (element_complete) begin
-					if (op == VINT_LOAD)
-						vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | load_bits;
-					if (last_element) state <= Done;
-					else begin
-						element <= element + 7'd1;
-						if (strided_mem) stride_addr <= next_stride_addr;
-						state <= Run;
+					if (element_trim) begin
+						// Keep the faulting index for the CSR update at retire.
+						trim_pending <= 1'b1;
+						state <= Done;
+					end else begin
+						if (op == VINT_LOAD)
+							vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | load_bits;
+						if (last_element) state <= Done;
+						else begin
+							element <= element + 7'd1;
+							if (strided_mem) stride_addr <= next_stride_addr;
+							state <= Run;
+						end
 					end
 				end
 `endif

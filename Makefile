@@ -487,18 +487,21 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_LDST)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-ldst
 	set -e; for name in geometry fault_load fault_store policy mask_source context mask_state whole_empty \
-		whole_fault_load whole_fault_store stride strided_fault_load strided_fault_store mask_alu mask_alu_policy; do \
-		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; strided=0; \
+		whole_fault_load whole_fault_store stride strided_fault_load strided_fault_store mask_alu mask_alu_policy \
+		indexed first_fault indexed_fault_load indexed_fault_store; do \
+		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; strided=0; indexed=0; \
 		case $$name in \
 			context|mask_state|whole_empty) src=tb/sw/directed/rv64_vector_state.S;; \
 			mask_alu*) src=tb/sw/directed/rv64_vector_mask_alu.S;; \
+			indexed|first_fault) src=tb/sw/directed/rv64_vector_extra_mem.S;; \
 			whole_*) test_name=$${name#whole_}; whole=1;; \
 			strided_*) test_name=$${name#strided_}; strided=1;; \
+			indexed_*) test_name=$${name#indexed_}; indexed=1;; \
 		esac; \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$test_name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
-			-DWHOLE_REGISTER=$$whole -DSTRIDED_ACCESS=$$strided "$$src" -o "$$elf"; \
+			-DWHOLE_REGISTER=$$whole -DSTRIDED_ACCESS=$$strided -DINDEXED_ACCESS=$$indexed "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done

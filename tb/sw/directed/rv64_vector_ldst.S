@@ -184,7 +184,7 @@ _start:
     csrw stvec, t0
     li t0, ((1 << 13) | (1 << 15) | (1 << 5) | (1 << 7))
     csrw medeleg, t0
-#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS && !INDEXED_ACCESS
     li t0, (1 << 62)
     csrs menvcfg, t0                 /* PBMTE. */
 #endif
@@ -221,6 +221,9 @@ supervisor:
     vsetivli zero, 4, e64, m2, tu, mu
 #if STRIDED_ACCESS
     li t3, 8
+#elif INDEXED_ACCESS
+    la t3, index_offsets
+    vle64.v v16, (t3)
 #endif
 #if WHOLE_REGISTER
 #if defined(TEST_fault_store)
@@ -247,6 +250,8 @@ fault_vector:
 fault_vector:
 #if STRIDED_ACCESS
     vlse64.v v8, (a1), t3
+#elif INDEXED_ACCESS
+    vloxei64.v v8, (a1), v16
 #else
     vle64.v v8, (a1)
 #endif
@@ -256,6 +261,8 @@ fault_vector:
 fault_vector:
 #if STRIDED_ACCESS
     vsse64.v v8, (a1), t3
+#elif INDEXED_ACCESS
+    vsuxei64.v v8, (a1), v16
 #else
     vse64.v v8, (a1)
 #endif
@@ -275,15 +282,20 @@ fault_vector:
     vse64.v v8, (a4)
 #endif
     fence rw, rw
+#if INDEXED_ACCESS
+    integer_load t0, a4, 0, 22
+    integer_load t0, a4, 8, 11
+#else
     integer_load t0, a4, 0, 11
     integer_load t0, a4, 8, 22
+#endif
     integer_load t0, a4, 16, 33
     integer_load t0, a4, 24, 44
 #else
     integer_load t0, a3, 0, 11
     integer_load t0, a3, 8, 12
 #endif
-#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS && !INDEXED_ACCESS
     /* NC RAM remains legal; IO-typed RAM must not receive a vector access. */
     write_pte first_page, (PTE_LEAF | (1 << 61)), 0, s7
     write_pte second_page, (PTE_LEAF | (2 << 61)), 8, s7
@@ -323,7 +335,7 @@ after_pbmt:
 
 .balign 4
 supervisor_trap:
-#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS && !INDEXED_ACCESS
     bnez s8, pbmt_trap
 #endif
     check s8, 0
@@ -348,6 +360,9 @@ supervisor_trap:
 #if defined(TEST_fault_load)
     integer_load t0, a2, 0, 11
     integer_load t0, a2, 8, 22
+#elif INDEXED_ACCESS
+    integer_load t0, a2, 0, 10
+    integer_load t0, a2, 8, 9
 #else
     integer_load t0, a2, 0, 9
     integer_load t0, a2, 8, 10
@@ -364,7 +379,7 @@ supervisor_trap:
     li s8, 1
     sret                              /* Same sepc, no write to vstart. */
 
-#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS
+#if EXPECT_SVPBMT && !WHOLE_REGISTER && !STRIDED_ACCESS && !INDEXED_ACCESS
 pbmt_trap:
     check s8, 1
     csrr t0, sepc
@@ -513,6 +528,7 @@ input:
 .dword 0x1817161514131211, 0x201f1e1d1c1b1a19
 output: .space 80
 stride_constant: .dword 4
+index_offsets: .dword 8, 0, 16, 24
 
 #if defined(TEST_policy)
 .balign 4096

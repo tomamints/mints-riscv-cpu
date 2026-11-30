@@ -61,15 +61,17 @@ package corectrl;
 		vx = bits[14:12] == 3'b100;
 		vi = bits[14:12] == 3'b011;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-		// Normal unit or constant stride, whole-register, and packed masks.
+		// Single-field transfers plus whole-register and packed mask forms.
 		if (!bits[28] &&
 			(bits[6:0] == 7'h07 || bits[6:0] == 7'h27) &&
 			(bits[14:12] == 3'b000 || (bits[14] && bits[13:12] != 0))) begin
-			if (bits[27:26] == 2'b10 && bits[31:29] == 0)
+			if (bits[27:26] != 0 && bits[31:29] == 0)
 				return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
 			if (bits[27:26] == 0) case (bits[24:20])
 				5'h00: if (bits[31:29] == 0)
 					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
+				5'h10: if (bits[31:29] == 0 && bits[6:0] == 7'h07)
+					return VINT_LOAD;
 				5'h08: if (bits[25] &&
 					(bits[31:29] == 0 || bits[31:29] == 1 ||
 					 bits[31:29] == 3 || bits[31:29] == 7) &&
@@ -151,6 +153,16 @@ package corectrl;
 		return 1'b0;
 `endif
 	endfunction
+
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+	function automatic logic vector_is_indexed(input VecIntOp op, input Inst bits);
+		return vector_is_memory(op) && bits[26];
+	endfunction
+
+	function automatic logic vector_is_fof(input VecIntOp op, input Inst bits);
+		return op == VINT_LOAD && bits[27:26] == 0 && bits[24:20] == 5'h10;
+	endfunction
+`endif
 
 	function automatic logic vector_is_strided(input VecIntOp op, input Inst bits);
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST

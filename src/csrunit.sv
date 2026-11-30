@@ -29,6 +29,7 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	input logic vector_mem_fault,
 	input logic [6:0] vector_fault_index,
+	input logic vector_trim_pending,
 `endif
 	input  logic can_intr,
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
@@ -1165,6 +1166,9 @@ module csrunit (
 					end else if (vector_commit) begin
 						vstart <= '0;
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+						if (vector_trim_pending) vl <= {1'b0, vector_fault_index};
+`endif
 `endif
 					end else if (csr_write_en && csr_is_vector(csr_addr)) begin
 						mstatus[10:9] <= 2'b11;
