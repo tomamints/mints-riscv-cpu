@@ -1110,7 +1110,13 @@ remainder at SEW 8/16/32/64, including zero divisors, the minimum signed
 integer divided by -1, masking and forwarding a scalar divisor.
 The vector unit uses an instance of the existing iterative divider.
 
-Verilator passes **24/24** with the default RAM model and **24/24** with a
+`vector_mul` covers low/high products, signedness combinations, widening,
+destructive multiply-add/subtract, masked scalar operands and a 64-bit
+high product. `vector_reduce` covers all eight single-width reductions,
+both widening sums, odd scalar registers under LMUL=2, destination/source
+overlap, masking and zero-length behavior.
+
+Verilator passes **26/26** with the default RAM model and **26/26** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1118,7 +1124,7 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same nineteen ELFs listed in
+Spike 1.1.1-dev and Sail 0.16 both pass the same twenty-one ELFs listed in
 the reference commands below. MiNTs and Spike also pass `mask_source`
 and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
 `mask_source`; the specification's overlap rule applies to vector
@@ -1137,7 +1143,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
 stride strided_fault_load strided_fault_store mask_alu indexed first_fault indexed_fault_load indexed_fault_store
-segment segment_fault_load segment_fault_store vector_div"
+segment segment_fault_load segment_fault_store vector_div vector_mul vector_reduce"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit

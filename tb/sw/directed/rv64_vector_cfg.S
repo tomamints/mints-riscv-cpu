@@ -113,7 +113,7 @@ after_vl_write:
     illegal vector_add, after_vector_add
 vector_add:
 #if EXPECT_VECTOR_INT
-    vmul.vv v1, v2, v3
+    .word 0x5e10b0d7                /* vmv.v.i requires the reserved vs2 field to be zero. */
 #else
     vadd.vv v1, v2, v3
 #endif

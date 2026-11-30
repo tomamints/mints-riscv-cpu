@@ -33,9 +33,9 @@ module vector_intunit (
 	output UIntX scalar_result
 );
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	typedef enum logic [2:0] {Idle, Run, MemSeek, MemIssue, MemWait, DivWait, Done} State;
+	typedef enum logic [2:0] {Idle, Run, MemSeek, MemIssue, MemWait, DivWait, MulWait, Done} State;
 `else
-	typedef enum logic [1:0] {Idle, Run, DivWait, Done} State;
+	typedef enum logic [2:0] {Idle, Run, DivWait, MulWait, Done} State;
 `endif
 	State state;
 	logic [VECTOR_VLEN-1:0] vregs [32];
@@ -45,7 +45,11 @@ module vector_intunit (
 	wire [4:0] vs2 = bits[24:20];
 	wire memory_op = vector_is_memory(op);
 	wire divrem = op == VINT_DIVREM;
-	wire vv = !memory_op && (divrem ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
+	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC;
+	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE;
+	wire red_widen = op == VINT_WREDUCE;
+	wire vv = !memory_op && !reduction &&
+		((divrem || multiply) ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire mask_cmp = op == VINT_MASK_CMP;
@@ -94,7 +98,7 @@ module vector_intunit (
 	wire bad_emul = 1'b0;
 	wire [7:0] effective_vl = vl;
 `endif
-	wire widen = op == VINT_WSLL;
+	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC;
 	wire [1:0] dest_sew = sew + 2'(widen);
 	// Integer LMUL requires aligned groups. Fractional LMUL names one
 	// register and confines active elements to its low fraction.
@@ -146,16 +150,18 @@ module vector_intunit (
 	endfunction
 
 	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment ||
-		(!scalar_move && ((!mask_write && !mask_scan && (vd & dest_mask) != 0) ||
+		(!scalar_move && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
-		(mask_scan && vstart != 0) ||
+		((mask_scan || reduction) && vstart != 0) ||
+		(red_widen && sew == 2'd3) ||
+		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		(mask_cmp && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
 		(op == VINT_SLIDEUP && vd == vs2) ||
-		(!bits[25] && vd == 0 && !mask_write && !mask_scan
+		(!bits[25] && vd == 0 && !mask_write && !mask_scan && !reduction
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			&& op != VINT_STORE // A store can use v0 as both data and mask.
 `endif
@@ -324,6 +330,61 @@ module vector_intunit (
 	wire UIntX div_result = div_negate ? -div_magnitude : div_magnitude;
 	wire [127:0] div_bits = 128'(div_result & dest_elem_mask) << dest_bit_offset;
 
+	// Retain the full product until selecting its low/high half or adding
+	// the destination accumulator. This reuses the scalar iterative primitive.
+	wire [5:0] funct6 = bits[31:26];
+	wire mac_uses_dest_as_factor = op == VINT_MAC && (funct6 == 6'h29 || funct6 == 6'h2b);
+	wire mac_neg_product = op == VINT_MAC && (funct6 == 6'h2b || funct6 == 6'h2f);
+	wire mul_signed_lhs = (op == VINT_MUL && (funct6 == 6'h26 || funct6 == 6'h27)) ||
+		(op == VINT_WMUL && (funct6 == 6'h3a || funct6 == 6'h3b)) ||
+		(op == VINT_WMAC && (funct6 == 6'h3d || funct6 == 6'h3e));
+	wire mul_signed_rhs = (op == VINT_MUL && funct6 == 6'h27) ||
+		(op == VINT_WMUL && funct6 == 6'h3b) ||
+		(op == VINT_WMAC && (funct6 == 6'h3d || funct6 == 6'h3f));
+	wire mul_lhs_negative = mul_signed_lhs && signed_lhs[XLEN-1];
+	wire mul_rhs_negative = mul_signed_rhs && signed_rhs[XLEN-1];
+	wire UIntX lane_old_dest = UIntX'(vregs[write_reg] >> dest_bit_offset) & dest_elem_mask;
+	wire UIntX mul_op1 = mac_uses_dest_as_factor ? lane_old_dest :
+		(mul_lhs_negative ? -UIntX'(signed_lhs) : lhs);
+	wire UIntX mul_op2 = mul_rhs_negative ? -UIntX'(signed_rhs) : rhs;
+	logic mul_reply;
+	logic [127:0] mul_magnitude;
+	mulunit #(.WIDTH(XLEN)) lane_multiplier (
+		.clk(clk), .rst(rst), .valid(valid && state == Run && multiply && lane_enabled),
+		.op1(mul_op1), .op2(mul_op2), .rvalid(mul_reply), .result(mul_magnitude)
+	);
+	wire [127:0] mul_product = (mul_lhs_negative != mul_rhs_negative || mac_neg_product) ?
+		-mul_magnitude : mul_magnitude;
+	wire UIntX mul_addend = mac_uses_dest_as_factor ? lhs : lane_old_dest;
+	wire UIntX mul_result = (op == VINT_MAC || op == VINT_WMAC) ? UIntX'(mul_product) + mul_addend :
+		(op == VINT_MUL && funct6 != 6'h25 ? UIntX'(mul_product >> elem_bits) : UIntX'(mul_product));
+	wire [127:0] mul_bits = 128'(mul_result & dest_elem_mask) << dest_bit_offset;
+
+	// Keep reduction state private until retirement of the last lane:
+	// vd and vs1 are scalar elements regardless of the source group's LMUL.
+	wire [1:0] red_width = sew + 2'(red_widen);
+	wire UIntX red_mask = element_mask(red_width);
+	UIntX red_acc, red_next;
+	wire signed [XLEN-1:0] red_signed_acc = $signed(sign_extend_element(red_acc, sew));
+	always_comb begin
+		red_next = red_acc;
+		if (lane_enabled) begin
+			if (red_widen)
+				red_next = red_acc + (bits[26] ? UIntX'(signed_lhs) : lhs);
+			else case (bits[28:26])
+				3'd0: red_next = red_acc + lhs;
+				3'd1: red_next = red_acc & lhs;
+				3'd2: red_next = red_acc | lhs;
+				3'd3: red_next = red_acc ^ lhs;
+				3'd4: red_next = lhs < red_acc ? lhs : red_acc;
+				3'd5: red_next = signed_lhs < red_signed_acc ? lhs : red_acc;
+				3'd6: red_next = lhs > red_acc ? lhs : red_acc;
+				3'd7: red_next = signed_lhs > red_signed_acc ? lhs : red_acc;
+			endcase
+		end
+	end
+
+
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	assign element_request = state == MemIssue || state == MemWait;
 	assign element_start = state == MemIssue;
@@ -347,6 +408,7 @@ module vector_intunit (
 			state <= Idle;
 			element <= '0;
 			mask_scan_result <= '0;
+			red_acc <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			linear_addr <= '0;
 			field <= '0;
@@ -364,6 +426,7 @@ module vector_intunit (
 					field <= '0;
 `endif
 					mask_scan_result <= op == VINT_MASK_FIRST ? 8'd128 : 8'd0;
+					if (reduction) red_acc <= UIntX'(vregs[vs1][63:0]) & red_mask;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
 					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
@@ -380,10 +443,17 @@ module vector_intunit (
 				end
 				Run: begin
 					if (divrem && lane_enabled) state <= DivWait;
+					else if (multiply && lane_enabled) state <= MulWait;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					else if (memory_op && lane_enabled) state <= MemIssue;
 `endif
-					else begin
+					else if (reduction) begin
+						red_acc <= red_next & red_mask;
+						if (last_element) begin
+							vregs[vd][63:0] <= (vregs[vd][63:0] & ~red_mask) | (red_next & red_mask);
+							state <= Done;
+						end else element <= element + 7'd1;
+					end else begin
 						// Keeping old values is legal even under an agnostic policy.
 						if (lane_enabled) begin
 							if (mask_scan) begin
@@ -402,8 +472,8 @@ module vector_intunit (
 `endif
 					end
 				end
-				DivWait: if (div_reply) begin
-					vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | div_bits;
+				DivWait, MulWait: if ((state == DivWait && div_reply) || (state == MulWait && mul_reply)) begin
+					vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | (state == MulWait ? mul_bits : div_bits);
 					if (last_element) state <= Done;
 					else begin
 						element <= element + 7'd1;

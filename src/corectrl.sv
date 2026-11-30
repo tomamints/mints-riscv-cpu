@@ -49,7 +49,8 @@ package corectrl;
 		VINT_SLL, VINT_SRL, VINT_SRA, VINT_SLIDEDOWN,
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
-		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM
+		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
+		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
 `endif
@@ -84,6 +85,18 @@ package corectrl;
 		end
 `endif
 		if (bits[6:0] != OP_VECTOR) return VINT_NONE;
+		if (bits[14:12] == 3'b010 && bits[31:29] == 3'b000) return VINT_REDUCE;
+		if (vv && (bits[31:26] == 6'h30 || bits[31:26] == 6'h31)) return VINT_WREDUCE;
+		if (bits[14:12] == 3'b010 || bits[14:12] == 3'b110) begin
+			case (bits[31:26])
+				6'h24, 6'h25, 6'h26, 6'h27: return VINT_MUL;
+				6'h29, 6'h2b, 6'h2d, 6'h2f: return VINT_MAC;
+				6'h38, 6'h3a, 6'h3b: return VINT_WMUL;
+				6'h3c, 6'h3d, 6'h3f: return VINT_WMAC;
+				6'h3e: if (bits[14:12] == 3'b110) return VINT_WMAC;
+				default: ;
+			endcase
+		end
 		// vror.vi uses bit 26 as the high bit of its six-bit immediate.
 		if (vi && bits[31:27] == 5'h0a) return VINT_ROR;
 		case (bits[31:26])
@@ -180,7 +193,8 @@ package corectrl;
 
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
 		return vector_is_memory(op) || op == VINT_INSERT ||
-			(op == VINT_DIVREM && bits[14:12] == 3'b110) ||
+			((op == VINT_DIVREM || op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL ||
+			  op == VINT_WMAC) && bits[14:12] == 3'b110) ||
 			(op != VINT_NONE && bits[14:12] == 3'b100);
 	endfunction
 `endif
