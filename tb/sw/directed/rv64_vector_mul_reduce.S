@@ -108,6 +108,30 @@ _start:
     check t0, -1
     j pass
 
+#elif defined(TEST_vector_wide)
+    vsetivli zero, 4, e8, m1, tu, mu
+    la a1, wide_lhs
+    la a2, wide_rhs
+    vle8.v v8, (a1)
+    vle8.v v16, (a2)
+    li t0, 0x8070605040302010
+    sd t0, 8(a3)
+    vwaddu.vv v24, v8, v16
+    csrr t0, vtype
+    check t0, 0  /* e8,m1,tu,mu is unchanged. */
+    product16 v24, 0x0003010000780104
+    ld t0, 8(a3)
+    check t0, 0x8070605040302010
+
+    # EEW comes from the load even though vtype remains e8,m1. Reuse
+    # the loaded value in 16-bit arithmetic and compare the stored bytes.
+    vle16.v v26, (a3)
+    vsetivli zero, 4, e16, m2, tu, mu
+    vadd.vi v26, v26, 1
+    addi a3, a3, 16
+    product16 v26, 0x0004010100790105
+    j pass
+
 #elif defined(TEST_vector_reduce)
     vsetivli zero, 4, e8, m2, tu, mu
     vle8.v v8, (a1)
@@ -183,6 +207,9 @@ report:
 .balign 16
 lhs: .byte -128, -7, 7, -1
 rhs: .byte 2, 3, -3, 2
+wide_lhs: .byte 250, 100, 255, 1
+wide_rhs: .byte 10, 20, 1, 2
+.balign 8
 output: .space 32
 
 .section .tohost,"aw"

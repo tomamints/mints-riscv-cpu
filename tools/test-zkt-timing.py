@@ -126,6 +126,33 @@ def run(args, ops, name, varied):
     return symbols, trace
 
 
+
+def compare_widening_timing(args):
+    # Same instructions and PCs except for the add/sub opcodes. Read
+    # the low byte for both forms here so the timing probe doesn't
+    # change vtype (directed tests separately check the full result).
+    narrow = ["vadd.vv v24,v8,v16", "vsub.vx v24,v8,s1,v0.t"]
+    wide = ["vwaddu.vv v24,v8,v16", "vwsub.vx v24,v8,s1,v0.t"]
+    base_syms, base = run(args, narrow, "widen-control", True)
+    wide_syms, extended = run(args, wide, "widen-candidate", True)
+    if base_syms != wide_syms or not base:
+        raise SystemExit("Widening timing probe changed the symbol map or did not retire")
+    targets = {base_syms[f"check_{i}"] for i in range(len(narrow))}
+    count = Counter()
+    for a, b in zip_longest(base, extended):
+        if a is None or b is None or (a[0], a[2]) != (b[0], b[2]):
+            raise SystemExit(f"Widening changed sampled retirement timing: {a} vs {b}")
+        if a[0] in targets:
+            if a[1] == b[1]:
+                raise SystemExit("Expected a distinct widen instruction encoding")
+            count[a[0]] += 1
+        elif a[1] != b[1]:
+            raise SystemExit(f"Unexpected difference outside the widen opcodes: {a} vs {b}")
+    if count != Counter({pc: ITERATIONS for pc in targets}):
+        raise SystemExit(f"Missing widen timing samples: {count}")
+    print(f"VWIDE_TIMING_PASS: {sum(count.values())} matched add/sub retirements")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("simulator")
@@ -163,6 +190,8 @@ def main():
     label = "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS"
     print(f"{label}: {len(ops)} encodings × {ITERATIONS} pairs, "
           f"{len(fixed)} identical retirement timestamps")
+    if args.vector_int:
+        compare_widening_timing(args)
 
 
 if __name__ == "__main__":

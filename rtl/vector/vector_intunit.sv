@@ -63,6 +63,9 @@ module vector_intunit (
 	wire fx_clip = op == VINT_FX_CLIP;
 	wire fx_shift = op == VINT_FX_SHIFT;
 	wire narrow_shift = op == VINT_NSHIFT;
+	wire wide_sum = op == VINT_WADDSUB;
+	wire wide_vs2 = wide_sum && bits[28]; // .wv/.wx read an already-wide vs2.
+	wire extend_int = op == VINT_EXTEND;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire fp_cvt = op == VINT_FP_CVT;
 	wire fp_iter = op == VINT_FP_ITER;
@@ -92,7 +95,7 @@ module vector_intunit (
 `endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE || fp_reduce;
 	wire red_widen = op == VINT_WREDUCE || fp_red_wide;
-	wire opm_rhs = divrem || (multiply && !fx_mul) || fx_avg;
+	wire opm_rhs = divrem || (multiply && !fx_mul) || fx_avg || wide_sum;
 	wire vv = !memory_op && !reduction &&
 		(vec_fp ? fp_vector_rhs : opm_rhs ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
 	wire gather16 = op == VINT_GATHER16;
@@ -148,7 +151,7 @@ module vector_intunit (
 	wire bad_emul = 1'b0;
 	wire [7:0] effective_vl = vl;
 `endif
-	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC || fp_widen;
+	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC || fp_widen || wide_sum;
 	wire [1:0] dest_sew = sew + 2'(widen);
 	// Integer LMUL requires aligned groups. Fractional LMUL names one
 	// register and confines active elements to its low fraction.
@@ -165,8 +168,21 @@ module vector_intunit (
 	wire [4:0] narrow_src_mask = (fractional ? 5'd1 : (group_size << 1)) - 5'd1;
 	wire narrow = fp_narrow || fx_clip || narrow_shift;
 	wire bad_narrow = narrow && (sew == 2'd3 || group_size == 5'd8 ||
-		(vs2 & narrow_src_mask) != 0 || ((vd & ~narrow_src_mask) == vs2 && vd != vs2) ||
-		(vv && (vs1 & ~narrow_src_mask) == vs2));
+		((vd & ~narrow_src_mask) == vs2 && vd != vs2) || (vv && (vs1 & ~narrow_src_mask) == vs2));
+
+	// For vf2/vf4/vf8 the destination follows vtype, while vs2 has
+	// both a smaller element width and a correspondingly smaller EMUL.
+	wire [1:0] ext_log_ratio = 2'd0 - vs1[2:1]; // selectors 6/7, 4/5, 2/3
+	wire signed [3:0] ext_log_emul = 4'($signed(vtype[2:0])) - $signed({2'b00, ext_log_ratio});
+	wire [4:0] ext_src_size = ext_log_emul < 0 ? 5'd1 : (5'd1 << ext_log_emul[1:0]);
+	wire [4:0] vs2_group_mask = extend_int ? ext_src_size - 5'd1 :
+		(narrow || wide_vs2) ? narrow_src_mask : group_mask;
+	wire bad_ext = extend_int && (sew < ext_log_ratio || ext_log_emul < -3 ||
+		((vs2 & ~group_mask) == vd &&
+			(ext_log_emul < 0 || 6'(vs2) + 6'(ext_src_size) != 6'(vd) + 6'(group_size))));
+	// A .w form may alias its wide input as the destination, but its
+	// two source operands must not read the same register at different EEWs.
+	wire bad_wide_sources = wide_vs2 && vv && (vs1 & ~dest_mask) == vs2;
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	wire [1:0] group_shift = fractional ? 2'd0 : log_emul[1:0];
@@ -225,14 +241,15 @@ module vector_intunit (
 
 	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment || bad_gather ||
 		(!scalar_move && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
-			(use_vs2 && ((vs2 & group_mask) != 0)) ||
+			(use_vs2 && ((vs2 & vs2_group_mask) != 0)) ||
 			(vv && !gather16 && ((vs1 & group_mask) != 0)))) ||
-		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
+		(widen && (sew == 2'd3 || group_size == 5'd8 || (!wide_vs2 && bad_widen_overlap(vs2)) ||
 			(vv && bad_widen_overlap(vs1)))) ||
+		bad_ext || bad_wide_sources ||
 		((mask_scan || reduction || compress || iota) && vstart != 0) ||
 		bad_compress || bad_iota || (red_widen && sew == 2'd3) ||
 		bad_narrow || bad_fp_width ||
-		((fp_cvt || fx_add || fx_avg || fx_mul || fx_clip || fx_shift || narrow_shift) &&
+		((fp_cvt || fx_add || fx_avg || fx_mul || fx_clip || fx_shift || narrow_shift || wide_sum || extend_int) &&
 			!bits[25] && (vs2 == 0 || (vv && vs1 == 0))) ||
 		(fp_red_wide && ((vs1 & ~group_mask) == vs2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
@@ -282,7 +299,7 @@ module vector_intunit (
 	wire [6:0] source_element = gather ? gather_index[6:0] :
 		op == VINT_SLIDEDOWN ? slide_index[6:0] :
 		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
-	wire [1:0] source_sew = sew + 2'(narrow);
+	wire [1:0] source_sew = extend_int ? sew - ext_log_ratio : sew + 2'(narrow || wide_vs2);
 	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, source_sew}));
 	wire [3:0] source_byte_offset = source_element[3:0] << source_sew;
 	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) &
@@ -292,13 +309,21 @@ module vector_intunit (
 	wire [6:0] rhs_bit_offset = gather16 ? {element[2:0], 4'b0} : bit_offset;
 	wire UIntX rhs = (vv ? UIntX'(vregs[vs1 + rhs_register_offset] >> rhs_bit_offset) :
 		(vi ? UIntX'($signed(vs1)) : scalar)) & (gather16 ? 64'hffff : mask);
-	wire signed [XLEN-1:0] signed_lhs = $signed(sign_extend_element(lhs, sew));
+	wire signed [XLEN-1:0] signed_lhs = $signed(sign_extend_element(lhs, source_sew));
 	wire signed [XLEN-1:0] signed_rhs = $signed(sign_extend_element(rhs, sew));
 	wire [6:0] elem_bits = 7'd8 << sew;
 	wire [5:0] shift_mask = (6'd8 << dest_sew) - 6'd1;
 	// VI shift counts are zero-extended unlike ordinary signed immediates.
 	wire [5:0] shift_amount = (vi ? {(op == VINT_ROR && bits[26]), vs1} : rhs[5:0]) & shift_mask;
 	wire [6:0] opposite_shift = elem_bits - {1'b0, shift_amount};
+
+	// Use the same XLEN adder for both ordinary and widened results. The
+	// sequencer changes the write width and placement, not the lane cadence.
+	wire add_signed = wide_sum && bits[26];
+	wire add_sub = op == VINT_SUB || (wide_sum && bits[27]);
+	wire UIntX add_lhs = add_signed ? UIntX'(signed_lhs) : lhs;
+	wire UIntX add_rhs = add_signed ? UIntX'(signed_rhs) : rhs;
+	wire UIntX add_result = add_lhs + (add_sub ? ~add_rhs : add_rhs) + UIntX'(add_sub);
 
 	// Put the discarded bits at the top so the guard and sticky tests use
 	// a single window, including when some of the discarded bits are zero.
@@ -389,8 +414,8 @@ module vector_intunit (
 			VINT_INDEX: elem_result = UIntX'(element);
 			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
 			VINT_GATHER, VINT_GATHER16: elem_result = gather_index < UIntX'(vlmax) ? lhs : '0;
-			VINT_ADD: elem_result = lhs + rhs;
-			VINT_SUB: elem_result = lhs - rhs;
+			VINT_ADD, VINT_SUB, VINT_WADDSUB: elem_result = add_result;
+			VINT_EXTEND: elem_result = vs1[0] ? UIntX'(signed_lhs) : lhs;
 			VINT_FX_ADD: elem_result = sat_sum;
 			VINT_FX_AVG: elem_result = avg_result;
 			VINT_FX_SHIFT: elem_result = UIntX'(rounded_shift);

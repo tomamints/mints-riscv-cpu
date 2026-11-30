@@ -582,7 +582,129 @@ after_long:
     saturation 1
     j pass
 
+#elif defined(TEST_widen)
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0x01ff64fa
+    vmv.s.x v8, t0
+    li t0, 0x0201140a
+    vmv.s.x v16, t0
+    vsetivli zero, 4, e8, m1, tu, mu
+    vwaddu.vv v20, v8, v16
+    vsetivli zero, 4, e16, m2, tu, mu
+    first v20, 260
+    element v20, 1, 120
+    element v20, 2, 256
+    element v20, 3, 3
+    vsetivli zero, 4, e8, m1, tu, mu
+    vwadd.vv v20, v8, v16
+    vsetivli zero, 4, e16, m2, tu, mu
+    first v20, 4
+    element v20, 1, 120
+    element v20, 2, 0
+    vsetivli zero, 4, e8, m1, tu, mu
+    vwsubu.vv v20, v8, v16
+    vsetivli zero, 4, e16, m2, tu, mu
+    first v20, 240
+    element v20, 3, -1
+
+    # Signed input -128 in the 8-bit source and -1 from only the low
+    # byte of the GPR. A .w operation can consume its own wide result.
+    vsetivli zero, 4, e8, m1, tu, mu
+    li t0, -128
+    vmv.v.x v8, t0
+    li t0, 0x8ff
+    vwadd.vx v20, v8, t0
+    vwsub.wx v20, v20, t0
+    vwadd.wv v20, v20, v8
+    vsetivli zero, 4, e16, m2, tu, mu
+    first v20, -256
+    element v20, 3, -256
+
+    # The narrow source may alias the high register of the destination.
+    # Exercise both physical registers in the result.
+    vsetivli zero, 16, e8, m1, tu, mu
+    vid.v v21
+    li t0, 255
+    vwaddu.vx v20, v21, t0
+    vsetivli zero, 16, e16, m2, tu, mu
+    first v20, 255
+    element v20, 7, 262
+    element v20, 8, 263
+    element v20, 15, 270
+    j pass
+
+#elif defined(TEST_extend)
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0x01ff7f80
+    vmv.s.x v9, t0
+    vsetivli zero, 4, e16, m1, tu, mu
+    vzext.vf2 v16, v9
+    first v16, 128
+    element v16, 1, 127
+    element v16, 2, 255
+    vsext.vf2 v16, v9
+    first v16, -128
+    element v16, 2, -1
+
+    # Fractional source EMUL under both vf4 and vf8. An unrelated mask
+    # leaves the preexisting destination in its unselected lane.
+    vsetivli zero, 4, e32, m2, tu, mu
+    vmv.v.i v16, -7
+    li t0, 5
+    vmv.s.x v0, t0
+    vsext.vf4 v16, v9, v0.t
+    first v16, -128
+    element v16, 1, -7
+    element v16, 2, -1
+    vsetivli zero, 4, e64, m4, tu, mu
+    vzext.vf8 v16, v9
+    first v16, 128
+    element v16, 2, 255
+
+    # In an m8 destination, a vf4 source may overlap the highest two
+    # registers and remain live even after earlier lanes have written.
+    li t0, 32
+    vsetvli zero, t0, e8, m2, tu, mu
+    vid.v v22
+    li t0, -128
+    vadd.vx v22, v22, t0
+    li t0, 32
+    vsetvli zero, t0, e32, m8, tu, mu
+    vsext.vf4 v16, v22
+    first v16, -128
+    element v16, 16, -112
+    element v16, 31, -97
+    j pass
+
 #elif defined(TEST_traps)
+    vsetivli zero, 4, e8, m1, tu, mu
+    illegal wide_low_overlap, after_wide_low_overlap
+wide_low_overlap:
+    .insn r 0x57, 2, 0x61, x8, x4, x8 /* narrow v8 overlaps the low half of wide vd */
+    j fail
+after_wide_low_overlap:
+    illegal wide_mixed_src, after_wide_mixed_src
+wide_mixed_src:
+    .insn r 0x57, 2, 0x69, x16, x9, x8 /* wide v8-v9 overlaps the narrow second input */
+    j fail
+after_wide_mixed_src:
+    illegal wide_input_align, after_wide_input_align
+wide_input_align:
+    .insn r 0x57, 2, 0x69, x16, x4, x9 /* an already-wide input must name an even register */
+    j fail
+after_wide_input_align:
+    vsetivli zero, 4, e32, m8, tu, mu
+    illegal ext_nonhighest, after_ext_nonhighest
+ext_nonhighest:
+    .insn r 0x57, 2, 0x25, x16, x5, x20 /* vf4 aliases the middle rather than the high registers */
+    j fail
+after_ext_nonhighest:
+    vsetivli zero, 4, e16, m1, tu, mu
+    illegal ext_below_min, after_ext_below_min
+ext_below_min:
+    vzext.vf4 v16, v8 /* would read 4-bit lanes */
+    j fail
+after_ext_below_min:
     vsetivli zero, 4, e32, m1, tu, mu
     illegal clip_high_overlap, after_clip_high_overlap
 clip_high_overlap:

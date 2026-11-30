@@ -983,15 +983,15 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **11/11** in Verilator, including **10,130**
+The vector integer tests pass **13/13** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed` and `clip`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed` and `clip`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen` and `extend`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen` and `extend`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
@@ -1017,16 +1017,50 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather pack fixed clip; do
+for case in integer layout zvbb seeded gather pack fixed clip widen extend; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather pack fixed clip; do
+for case in integer layout resume zvbb seeded gather pack fixed clip widen extend; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
+```
+
+## Experimental vector widening and integer extension
+
+Signed and unsigned widening add/subtract have vector and scalar forms,
+including `.wv`/`.wx` with an already-wide first operand. `vzext` and
+`vsext` support factors of 2, 4 and 8 where the narrower source width
+and register group are legal. The checks include an allowed high-register
+overlap, an in-place wide operand, and distinct alignment requirements for
+fractional and integer EMUL.
+
+`vector_wide` loads two 8-bit arrays, computes `[260, 120, 256, 3]` with
+`vwaddu`, and checks the exact output bytes and an adjacent sentinel.
+It reads the result with `vle16.v` without changing the 8-bit `vtype`,
+then switches to 16-bit arithmetic and checks the next result. Together
+with `widen` and `extend`, it passes in Verilator, Spike and Sail 0.16.
+
+A separate GCC 16.1.0 code-generation check used a plain C loop assigning
+`uint8_t` inputs to a `uint16_t` output array. With `-O3 -march=rv64gcv_zicsr
+-mrvv-vector-bits=zvl` for VLEN=128, GCC emits `vle8.v`, `vwaddu.vv` and
+`vs1r.v`; the resulting ELF produces all 16 expected sums in Verilator.
+The exact instruction selection is specific to the compiler and options.
+
+The timing test samples 128 add/sub retirements at SEW=8 across the
+ordinary and widening forms, including a masked scalar subtraction.
+Retirement cycles match both with and without injected RAM delays. This
+is a Verilator measurement, not a clock-frequency claim for hardware.
+
+The pinned `rv64vwideprobe` ACT4 profile passes **60/60** selected
+widening and extension fixtures from Vx8/Vx16/Vx32/Vx64. This does not
+advertise the full V extension.
+
+```sh
+ACT4_PROFILE=rv64vwideprobe TEST_TIMEOUT=75 bash tools/run-act4.sh
 ```
 
 ## Experimental vector fixed-point arithmetic
@@ -1158,11 +1192,11 @@ high product. `vector_reduce` covers all eight single-width reductions,
 both widening sums, odd scalar registers under LMUL=2, destination/source
 overlap, masking and zero-length behavior.
 
-Verilator passes **26/26** with the default RAM model and **26/26** with a
+Verilator passes **27/27** with the default RAM model and **27/27** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
-(**7/7**), scalar directed (**24/24**) and sampled vector timing tests.
+(**13/13**), scalar directed (**24/24**) and sampled vector timing tests.
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 

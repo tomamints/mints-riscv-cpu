@@ -78,7 +78,7 @@ case "$profile" in
     rv64imac) default_suites=all ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
-    rv64vfixedprobe) default_suites=Vx8,Vx16,Vx32,Vx64 ;;
+    rv64vfixedprobe|rv64vwideprobe) default_suites=Vx8,Vx16,Vx32,Vx64 ;;
     rv64zvfhminprobe)
         default_suites=Zvfhmin
         bash tools/setup-hardfloat.sh
@@ -107,7 +107,7 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, rv64zvfhminprobe, rv64vopsprobe, or rv64vfixedprobe" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, rv64zvfhminprobe, rv64vopsprobe, rv64vfixedprobe, or rv64vwideprobe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -130,8 +130,8 @@ if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf16,Vf32,
     echo "rv64vopsprobe only selects fixed subsets from Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
-if [[ $profile == rv64vfixedprobe && ${ACT4_SUITES:-$default_suites} != Vx8,Vx16,Vx32,Vx64 ]]; then
-    echo "rv64vfixedprobe only selects the fixed-point and narrowing-shift cases from Vx8,Vx16,Vx32,Vx64" >&2
+if [[ ( $profile == rv64vfixedprobe || $profile == rv64vwideprobe ) && ${ACT4_SUITES:-$default_suites} != Vx8,Vx16,Vx32,Vx64 ]]; then
+    echo "$profile only selects a fixed subset from Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
 mkdir -p build/act4
@@ -196,18 +196,25 @@ if [[ -z $replay ]]; then
                     cp "/work/vls-source/rv64i/Vls32/Vls32-$form-00.S" "$selected/rv64i/Vls32/"
                 done < /cfg/vls32-probe-cases.txt
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
-            elif [[ $3 == rv64vfixedprobe ]]; then
-                mise exec -- uv run testgen testplans -o /work/vfixed-source --jobs "$1" --extensions "$suites"
-                selected=/work/vfixed-selected
+            elif [[ $3 == rv64vfixedprobe || $3 == rv64vwideprobe ]]; then
+                stem=${3#rv64}
+                stem=${stem%probe}
+                source=/work/$stem-source
+                selected=/work/$stem-selected
+                mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
                 mkdir -p "$selected"
                 ln -s /act4/tests/env "$selected/env"
                 shopt -s nullglob
                 for suite in ${suites//,/ }; do
-                    src=/work/vfixed-source/rv64i/$suite
+                    src=$source/rv64i/$suite
                     dst=$selected/rv64i/$suite
                     mkdir -p "$dst"
-                    cp "$src"/*-vsadd*.S "$src"/*-vssub*.S "$src"/*-vaadd*.S "$src"/*-vasub*.S \
-                       "$src"/*-vsmul.*.S "$src"/*-vssr*.S "$src"/*-vnclip*.S "$src"/*-vnsr*.S "$dst/"
+                    if [[ $3 == rv64vwideprobe ]]; then
+                        cp "$src"/*-vwadd*.S "$src"/*-vwsub*.S "$src"/*-vzext.*.S "$src"/*-vsext.*.S "$dst/"
+                    else
+                        cp "$src"/*-vsadd*.S "$src"/*-vssub*.S "$src"/*-vaadd*.S "$src"/*-vasub*.S \
+                           "$src"/*-vsmul.*.S "$src"/*-vssr*.S "$src"/*-vnclip*.S "$src"/*-vnsr*.S "$dst/"
+                    fi
                 done
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             elif [[ $3 == rv64vopsprobe ]]; then
