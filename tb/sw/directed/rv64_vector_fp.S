@@ -446,6 +446,106 @@ _start:
     check t0, 16
     j pass
 
+#elif defined(TEST_integer_convert)
+    # Both directions at SEW=32, including the rounding override and
+    # the specified saturation values for NaN and unsigned overflow.
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, integer_edges
+    vle32.v v8, (a1)
+    csrwi fcsr, 0
+    vfcvt.x.f.v v24, v8
+    four 2, 0xfffffffe, 0x7fffffff, 0x7fffffff
+    csrr t0, fflags
+    check t0, 17
+    csrwi fflags, 0
+    csrwi frm, 2
+    vfcvt.rtz.xu.f.v v24, v8
+    four 1, 0, 0xffffffff, 0xffffffff
+    csrr t0, fflags
+    check t0, 17
+    csrwi fflags, 0
+    li t0, 1
+    vmv.s.x v0, t0
+    vfcvt.x.f.v v24, v8, v0.t
+    four 1, 0, 0xffffffff, 0xffffffff
+    csrr t0, fflags
+    check t0, 1
+    csrwi fcsr, 0
+    splat v8, 0xffffffff
+    vfcvt.f.x.v v24, v8
+    four 0xbf800000, 0xbf800000, 0xbf800000, 0xbf800000
+    vfcvt.f.xu.v v24, v8
+    four 0x4f800000, 0x4f800000, 0x4f800000, 0x4f800000
+    csrr t0, fflags
+    check t0, 1
+
+    # FP64 into an integer lane and back, preserving a value wider than i32.
+    vsetivli zero, 2, e64, m1, tu, mu
+    splat v8, 0x41f0000000000000
+    csrwi fflags, 0
+    vfcvt.x.f.v v24, v8
+    vmv.x.s t0, v24
+    check t0, 0x100000000
+    vfcvt.f.x.v v24, v24
+    vmv.x.s t0, v24
+    check t0, 0x41f0000000000000
+    csrr t0, fflags
+    check t0, 0
+
+    # i16->FP32 widening, then FP32->i16 narrowing using the real 16-bit
+    # bounds and packed writes. The tail/elements past vl stay unchanged.
+    vsetivli zero, 4, e16, m1, tu, mu
+    splat v8, -1
+    vfwcvt.f.x.v v24, v8
+    vsetivli zero, 4, e32, m2, tu, mu
+    four 0xbf800000, 0xbf800000, 0xbf800000, 0xbf800000
+    vsetivli zero, 4, e16, m1, tu, mu
+    vfwcvt.f.xu.v v24, v8
+    vsetivli zero, 4, e32, m2, tu, mu
+    four 0x477fff00, 0x477fff00, 0x477fff00, 0x477fff00
+    la a1, short_edges
+    vle32.v v8, (a1)
+    vsetivli zero, 4, e16, m1, tu, mu
+    csrwi fflags, 0
+    vfncvt.x.f.w v24, v8
+    vse16.v v24, (a3)
+    lhu t0, 0(a3)
+    check t0, 0x7fff
+    lhu t0, 2(a3)
+    check t0, 0x8000
+    lhu t0, 4(a3)
+    check t0, 0x7fff
+    lhu t0, 6(a3)
+    check t0, 2
+    csrr t0, fflags
+    check t0, 17
+    csrwi fflags, 0
+    vfncvt.rtz.xu.f.w v24, v8
+    vse16.v v24, (a3)
+    lhu t0, 0(a3)
+    check t0, 0x8000
+    lhu t0, 2(a3)
+    check t0, 0
+    lhu t0, 4(a3)
+    check t0, 0xffff
+    lhu t0, 6(a3)
+    check t0, 1
+    csrr t0, fflags
+    check t0, 17
+
+    # Round-to-odd jam on a halfway value, exact one, finite overflow
+    # and tiny nonzero underflow. Use RNE in frm to distinguish the override.
+    vsetivli zero, 4, e64, m2, tu, mu
+    la a1, odd_edges
+    vle64.v v8, (a1)
+    vsetivli zero, 4, e32, m1, tu, mu
+    csrwi fcsr, 0
+    vfncvt.rod.f.f.w v24, v8
+    four 0x3f800001, 0x3f800000, 0x7f7fffff, 1
+    csrr t0, fflags
+    check t0, 7
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000
@@ -527,6 +627,10 @@ reverse_a: .word 0x40400000, 0x40800000, 0xc0000000, 0x40c00000
 compare_a: .word 0, 0x7f800001, 0x7fc00001, 0x40000000
 compare_b: .word 0x80000000, 0x3f800000, 0x3f800000, 0x3f800000
 reduce_a: .word 0x4c000000, 0xcc000000, 0x3f800000, 0x40000000
+integer_edges: .word 0x3fc00000, 0xbfc00000, 0x7fc00000, 0x4f800000
+short_edges: .word 0x47000000, 0xc7000100, 0x477fff00, 0x3fe00000
+.balign 8
+odd_edges: .dword 0x3ff0000010000000, 0x3ff0000000000000, 0x7fefffffffffffff, 1
 output: .space 32
 
 .section .tohost,"aw"

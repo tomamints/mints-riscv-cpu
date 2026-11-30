@@ -50,7 +50,8 @@ package corectrl;
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
 		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
-		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16
+		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16,
+		VINT_COMPRESS, VINT_IOTA
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE
 `endif
@@ -95,8 +96,15 @@ package corectrl;
 				6'h28, 6'h29, 6'h2a, 6'h2b, 6'h2c, 6'h2d, 6'h2e, 6'h2f:
 					return VINT_FP;
 				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
-				6'h12: if (bits[14:12] == 3'b001 && (bits[19:15] == 5'h0c || bits[19:15] == 5'h14))
-					return VINT_FP_CVT; // vfwcvt.f.f.v / vfncvt.f.f.w
+				6'h12: if (bits[14:12] == 3'b001) begin
+					// VFUNARY0 valid suboperations. SEW is checked in the vector unit.
+					case (bits[19:15])
+						5'h00, 5'h01, 5'h02, 5'h03, 5'h06, 5'h07,
+						5'h08, 5'h09, 5'h0a, 5'h0b, 5'h0c, 5'h0e, 5'h0f,
+						5'h10, 5'h11, 5'h12, 5'h13, 5'h14, 5'h15, 5'h16, 5'h17: return VINT_FP_CVT;
+						default: ;
+					endcase
+				end
 				6'h18, 6'h19, 6'h1b, 6'h1c: return VINT_FP_CMP;
 				6'h1d, 6'h1f: if (bits[14:12] == 3'b101) return VINT_FP_CMP;
 				6'h01, 6'h03, 6'h05, 6'h07, 6'h31, 6'h33:
@@ -166,12 +174,16 @@ package corectrl;
 			end
 			6'h14: begin
 				if (vv || vx) return VINT_ROR;
+				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)
+					return VINT_IOTA;
 				if (bits[14:12] == 3'b010 && bits[24:20] == 0 && bits[19:15] == 5'd17)
 					return VINT_INDEX;
 			end
 			6'h15: if (vv || vx) return VINT_ROL;
-			6'h17: if (bits[25] && bits[24:20] == 0 && (vv || vx || vi))
-				return VINT_MOV;
+			6'h17: if (bits[25]) begin
+				if (bits[14:12] == 3'b010) return VINT_COMPRESS;
+				if (bits[24:20] == 0 && (vv || vx || vi)) return VINT_MOV;
+			end
 			6'h18, 6'h19, 6'h1a, 6'h1b, 6'h1c, 6'h1d, 6'h1e, 6'h1f: begin
 				if (bits[14:12] == 3'b010 && bits[25]) return VINT_MASK_LOGIC;
 				case (bits[28:26])

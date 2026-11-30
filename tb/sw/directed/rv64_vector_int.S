@@ -335,8 +335,82 @@ after_long:
     element v16, 1, 31
     j pass
 
+#elif defined(TEST_pack)
+    vsetivli zero, 8, e32, m2, tu, mu
+    vid.v v8
+    vadd.vi v8, v8, 10
+    vmv.v.i v16, -1
+    li t0, 0xad
+    vmv.s.x v3, t0
+    vcompress.vm v16, v8, v3
+    first v16, 10
+    element v16, 1, 12
+    element v16, 2, 13
+    element v16, 3, 15
+    element v16, 4, 17
+    element v16, 5, -1
+    element v16, 7, -1
+
+    # Reverse the packing by generating indices and gathering under the
+    # original predicate. Unselected lanes must keep their old values.
+    viota.m v4, v3
+    first v4, 0
+    element v4, 1, 1
+    element v4, 3, 2
+    element v4, 7, 4
+    vmv.s.x v0, t0
+    vmv.v.i v20, -7
+    vrgather.vv v20, v16, v4, v0.t
+    first v20, 10
+    element v20, 1, -7
+    element v20, 5, 15
+    element v20, 6, -7
+    element v20, 7, 17
+
+    # Masking iota suppresses both destination writes and count increments.
+    li t0, 0x85
+    vmv.s.x v0, t0
+    vmv.v.i v4, -2
+    viota.m v4, v3, v0.t
+    first v4, 0
+    element v4, 3, -2
+    element v4, 7, 2
+
+    vmv.s.x v3, zero
+    vcompress.vm v20, v8, v3
+    first v20, 10
+    element v20, 7, 17
+    vsetivli zero, 0, e32, m2, tu, mu
+    vcompress.vm v20, v8, v0
+    vsetivli zero, 8, e32, m2, tu, mu
+    first v20, 10
+    element v20, 7, 17
+    j pass
+
 #elif defined(TEST_traps)
     vsetivli zero, 4, e32, m2, tu, mu
+    illegal compress_dest_overlap, after_compress_dest_overlap
+compress_dest_overlap:
+    .insn r 0x57, 2, 0x2f, x8, x3, x8  /* vcompress.vm v8,v8,v3 */
+    j fail
+after_compress_dest_overlap:
+    illegal compress_mask_overlap, after_compress_mask_overlap
+compress_mask_overlap:
+    .insn r 0x57, 2, 0x2f, x16, x17, x8 /* mask v17 inside destination group */
+    j fail
+after_compress_mask_overlap:
+    illegal compress_masked, after_compress_masked
+compress_masked:
+    .insn r 0x57, 2, 0x2e, x16, x3, x8  /* vcompress with vm=0 is reserved */
+    j fail
+after_compress_masked:
+    csrwi vstart, 1
+    illegal compress_vstart, after_compress_vstart
+compress_vstart:
+    vcompress.vm v16, v8, v3
+    j fail
+after_compress_vstart:
+    csrwi vstart, 0
     illegal gather_dest_overlap, after_gather_dest_overlap
 gather_dest_overlap:
     .insn r 0x57, 0, 0x19, x8, x4, x8  /* vrgather.vv v8,v8,v4 */

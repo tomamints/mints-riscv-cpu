@@ -63,8 +63,13 @@ module vector_intunit (
 	wire fp_red_wide = fp_reduce && bits[31:30] == 2'b11;
 	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce;
 	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
-	wire fp_widen = fp_cvt && bits[19:15] == 5'h0c;
-	wire fp_narrow = fp_cvt && !fp_widen;
+	wire fp_widen = fp_cvt && vs1[4:3] == 2'b01;
+	wire fp_narrow = fp_cvt && vs1[4:3] == 2'b10;
+	wire fp_cvt_uses_half = vs1 inside {5'h0c, 5'h14};
+	wire fp_cvt_short_int = vs1 inside {5'h0a, 5'h0b, 5'h10, 5'h11, 5'h16, 5'h17};
+	wire bad_fp_width = fp_cvt ? (sew == 2'd0 ||
+		(sew == 2'd1 && !fp_cvt_uses_half && !fp_cvt_short_int) ||
+		(sew == 2'd3 && (fp_widen || fp_narrow))) : vec_fp && sew < 2'd2;
 `else
 	wire fp_cvt = 1'b0;
 	wire vec_fp = 1'b0;
@@ -75,6 +80,7 @@ module vector_intunit (
 	wire fp_cmp = 1'b0;
 	wire fp_reduce = 1'b0;
 	wire fp_red_wide = 1'b0;
+	wire bad_fp_width = 1'b0;
 `endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE || fp_reduce;
 	wire red_widen = op == VINT_WREDUCE || fp_red_wide;
@@ -84,11 +90,14 @@ module vector_intunit (
 	wire gather = op == VINT_GATHER || gather16;
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
+	wire compress = op == VINT_COMPRESS;
+	wire iota = op == VINT_IOTA;
+	logic [6:0] select_count;
 	wire mask_cmp = op == VINT_MASK_CMP;
 	wire mask_logic = op == VINT_MASK_LOGIC;
 	wire mask_scan = op == VINT_MASK_FIRST || op == VINT_MASK_COUNT;
 	wire mask_write = mask_cmp || mask_logic || fp_cmp;
-	wire use_vs2 = !memory_op && !mask_scan && !mask_logic &&
+	wire use_vs2 = !memory_op && !mask_scan && !mask_logic && !iota &&
 		op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
 	logic [7:0] mask_scan_result; // 128 is both max count and the not-found sentinel.
 
@@ -199,15 +208,19 @@ module vector_intunit (
 		(gather16 && (gather_index_emul < -3 || gather_index_emul > 3 ||
 			(vs1 & gather_index_mask) != 0 || (sew != 2'd1 && gather_hits_index_data))));
 
+	wire bad_compress = compress && (vd == vs2 ||
+		(vs1 & ~group_mask) == vd || (vs1 & ~group_mask) == vs2);
+	wire bad_iota = iota && (vs2 & ~group_mask) == vd;
+
 	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment || bad_gather ||
 		(!scalar_move && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && !gather16 && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
-		((mask_scan || reduction) && vstart != 0) ||
-		(red_widen && sew == 2'd3) || bad_fp_narrow ||
-		(vec_fp && (fp_cvt ? (sew != 2'd1 && sew != 2'd2) : sew < 2'd2)) ||
+		((mask_scan || reduction || compress || iota) && vstart != 0) ||
+		bad_compress || bad_iota || (red_widen && sew == 2'd3) ||
+		bad_fp_narrow || bad_fp_width || (fp_cvt && !bits[25] && vs2 == 0) ||
 		(fp_red_wide && ((vs1 & ~group_mask) == vs2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		((mask_cmp || fp_cmp) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
@@ -240,8 +253,9 @@ module vector_intunit (
 	wire [4:0] register_offset = 5'(element >> (3'd4 - {1'b0, sew}));
 	wire [3:0] byte_offset = element[3:0] << sew;
 	wire [6:0] bit_offset = {byte_offset, 3'b0};
-	wire [4:0] dest_register_offset = 5'(element >> (3'd4 - {1'b0, dest_sew}));
-	wire [3:0] dest_byte_offset = element[3:0] << dest_sew;
+	wire [6:0] dest_element = compress ? select_count : element;
+	wire [4:0] dest_register_offset = 5'(dest_element >> (3'd4 - {1'b0, dest_sew}));
+	wire [3:0] dest_byte_offset = dest_element[3:0] << dest_sew;
 	wire [6:0] dest_bit_offset = {dest_byte_offset, 3'b0};
 	wire UIntX mask = element_mask(sew);
 	wire UIntX dest_elem_mask = element_mask(dest_sew);
@@ -312,7 +326,8 @@ module vector_intunit (
 			VINT_FP, VINT_FP_CVT: elem_result = fp_result;
 `endif
 			VINT_MOV: elem_result = rhs;
-			VINT_SLIDEUP: elem_result = lhs;
+			VINT_SLIDEUP, VINT_COMPRESS: elem_result = lhs;
+			VINT_IOTA: elem_result = UIntX'(select_count);
 			VINT_INDEX: elem_result = UIntX'(element);
 			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
 			VINT_GATHER, VINT_GATHER16: elem_result = gather_index < UIntX'(vlmax) ? lhs : '0;
@@ -375,7 +390,7 @@ module vector_intunit (
 	wire [4:0] write_reg = vd + field_reg + dest_register_offset;
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
-	wire lane_enabled = bits[25] || vregs[0][element];
+	wire lane_enabled = compress ? src_mask_right : (bits[25] || vregs[0][element]);
 	wire last_element = ({1'b0, element} + 8'd1) == effective_vl;
 	// Use the existing iterative restoring divider once per active lane.
 	// Signed magnitudes are formed after masking each operand to its SEW.
@@ -496,6 +511,7 @@ module vector_intunit (
 			state <= Idle;
 			element <= '0;
 			mask_scan_result <= '0;
+			select_count <= '0;
 			red_acc <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 			fp_flags_acc <= '0;
@@ -512,6 +528,7 @@ module vector_intunit (
 			case (state)
 				Idle: begin
 					element <= vstart;
+					select_count <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 					fp_flags_acc <= '0;
 `endif
@@ -556,6 +573,9 @@ module vector_intunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 							if (vec_fp) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
 `endif
+							// Compress advances on each selected lane. Iota reports
+							// the count before including the current active bit.
+							if (compress || (iota && src_mask_left)) select_count <= select_count + 7'd1;
 							if (mask_scan) begin
 								if (src_mask_left) begin
 									if (op == VINT_MASK_COUNT) mask_scan_result <= mask_scan_result + 8'd1;

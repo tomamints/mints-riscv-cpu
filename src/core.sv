@@ -879,20 +879,25 @@ module core (
 	fp_convert fpu_convert (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		.fp_src(vector_fp_cvt || vector_fp_red_wide ? vector_fp_lhs : mems_fp_raw),
-		.single_precision(vector_fp_cvt ? (vector_fp_cvt_half || !vector_fp_cvt_wide) :
-			!vector_fp_red_wide && fp_is_single(mems_ctrl.fp_op)),
+		.single_precision(vector_fp_cvt ? vector_fp_cvt_single : !vector_fp_red_wide && fp_is_single(mems_ctrl.fp_op)),
+		.int_src(vector_fp_cvt ? vector_fp_lhs : memq_rdata.rs1_data),
+		.to_int(vector_fp_cvt ? vector_fp_to_int : fp_is_to_int(mems_ctrl.fp_op)),
+		.from_int(vector_fp_cvt ? vector_fp_from_int : fp_is_from_int(mems_ctrl.fp_op)),
+		.int_unsigned(vector_fp_cvt ? !vector_fp_cvt_subop[0] : mems_inst_bits[20]),
+		.int_long(vector_fp_cvt ? vector_fp_int_long : mems_inst_bits[21]),
+		.int_short(vector_fp_cvt && vector_fp_int_short),
 `else
 		.fp_src(mems_fp_raw),
 		.single_precision(fp_is_single(mems_ctrl.fp_op)),
-`endif
 		.int_src(memq_rdata.rs1_data),
 		.to_int(fp_is_to_int(mems_ctrl.fp_op)), .from_int(fp_is_from_int(mems_ctrl.fp_op)),
 		.int_unsigned(mems_inst_bits[20]), .int_long(mems_inst_bits[21]),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		.from_half(vector_fp_cvt ? (vector_fp_cvt_half && vector_fp_cvt_wide) :
+		.from_half(vector_fp_cvt ? (vector_fp_cvt_sew16 && vector_fp_cvt_subop == 5'h0c) :
 			fp_cvt_from_half(mems_ctrl.fp_op)),
-		.to_half(vector_fp_cvt ? (vector_fp_cvt_half && !vector_fp_cvt_wide) :
+		.to_half(vector_fp_cvt ? (vector_fp_cvt_sew16 && vector_fp_cvt_subop == 5'h14) :
 			fp_cvt_to_half(mems_ctrl.fp_op)),
 `else
 		.from_half(fp_cvt_from_half(mems_ctrl.fp_op)), .to_half(fp_cvt_to_half(mems_ctrl.fp_op)),
@@ -901,7 +906,12 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_ZFA
 		.modular_word(mems_ctrl.fp_op == FP_FCVTMOD_W_D),
 `endif
-		.rm(mems_fp_rm), .result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		.rm(vector_fp_cvt ? vector_fp_cvt_rm : mems_fp_rm),
+`else
+		.rm(mems_fp_rm),
+`endif
+		.result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
 	);
 	// Vector and scalar execution serialize at MEM, so both can use this
 	// instance. The vector sequencer presents exactly one lane per cycle.
@@ -912,8 +922,26 @@ module core (
 	logic [2:0] fpu_subop;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire vector_fp_cvt = mems_ctrl.vector_int_op == VINT_FP_CVT;
-	wire vector_fp_cvt_wide = mems_inst_bits[19:15] == 5'h0c;
-	logic vector_fp_cvt_half;
+	wire [4:0] vector_fp_cvt_subop = mems_inst_bits[19:15];
+	wire vector_fp_cvt_wide = vector_fp_cvt_subop[4:3] == 2'b01;
+	wire vector_fp_cvt_narrow = vector_fp_cvt_subop[4:3] == 2'b10;
+	logic vector_fp_cvt_sew16;
+	wire vector_fp_to_int = vector_fp_cvt_subop[2] == vector_fp_cvt_subop[1];
+	wire vector_fp_from_int = vector_fp_cvt_subop[2:1] == 2'b01;
+	// 'single' selects the FP input for to_int and the FP output for from_int.
+	wire vector_fp_cvt_single = vector_fp_to_int ?
+		(vector_fp_cvt_narrow ? vector_fp_cvt_sew16 : vector_fp_single) :
+		vector_fp_from_int ? (vector_fp_cvt_wide ? vector_fp_cvt_sew16 : vector_fp_cvt_narrow || vector_fp_single) :
+		(vector_fp_cvt_sew16 || vector_fp_cvt_narrow);
+	wire vector_fp_int_short = vector_fp_cvt_sew16 &&
+		((vector_fp_to_int && vector_fp_cvt_narrow) || (vector_fp_from_int && vector_fp_cvt_wide));
+	wire vector_fp_int_long = (vector_fp_cvt_wide || vector_fp_cvt_narrow) ?
+		vector_fp_single && ((vector_fp_to_int && vector_fp_cvt_wide) || (vector_fp_from_int && vector_fp_cvt_narrow)) :
+		!vector_fp_single && !vector_fp_cvt_sew16;
+	wire [2:0] vector_fp_cvt_rm =
+		vector_fp_cvt_subop == 5'h15 ? 3'd6 : // HardFloat round-to-odd
+		vector_fp_cvt_subop[2:1] == 2'b11 ? 3'd1 : mems_fp_rm;
+
 	wire vector_fp_iter = mems_ctrl.vector_int_op == VINT_FP_ITER;
 	logic vector_fp_iter_req, vector_fp_iter_consume;
 	wire vector_fp_cmp = mems_ctrl.vector_int_op == VINT_FP_CMP;
@@ -1079,7 +1107,7 @@ module core (
 		.vl(vector_vl),
 		.vstart(vector_vstart),
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_half),
+		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_sew16),
 		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
 		.fp_accumulator(vector_fp_accumulator),
 		.fp_result(vector_fp_iter ? mems_fp_iter_result : vector_fp_cvt ? mems_fp_cvt_result :

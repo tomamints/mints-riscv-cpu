@@ -965,8 +965,12 @@ integer and fractional LMULs. Register gathers (`vrgather.vv/vx/vi` and
 `vrgatherei16.vv`) can read any source element below VLMAX, even beyond
 `vl`, and return zero for out-of-range indices. EI16 uses a separately
 checked index register group and shares the existing second operand port.
-Masked, tail and prestart elements keep their old values, which is also a
-legal implementation of agnostic policies. A long addition
+`vcompress.vm` packs selected elements in order. `viota.m` counts earlier
+selected elements and, together with a masked gather, can restore packed
+elements to the selected positions. Directed tests exercise groups that
+span multiple registers, an empty mask, `vl=0`, and reserved encodings.
+Tail and inactive elements keep their old values where the instructions'
+policies permit it. A long addition
 test verifies that a timer interrupt taken at its next instruction sees
 the complete vector result.
 
@@ -979,15 +983,15 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **8/8** in Verilator, including **10,130**
+The vector integer tests pass **9/9** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded` and `gather`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded` and `gather`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather` and `pack`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather` and `pack`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
@@ -1012,12 +1016,12 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather; do
+for case in integer layout zvbb seeded gather pack; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather; do
+for case in integer layout resume zvbb seeded gather pack; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
@@ -1220,9 +1224,9 @@ neither update the accumulator nor contribute exception flags.
 
 Vector instructions use `frm` for rounding. Only active lanes contribute
 to the sticky `fflags`, which are committed at instruction retirement.
-Both FS and VS must be enabled. The seven directed ELFs pass with the
+Both FS and VS must be enabled. The eight directed ELFs pass with the
 default and delayed RAM configurations. Spike and Sail also pass the
-arithmetic, flags, conversion, iterative, comparison and reduction ELFs.
+arithmetic, flags, conversion, iterative, comparison, reduction and integer conversion ELFs.
 Comparison cases distinguish quiet from signaling NaNs and exercise a mask
 destination equal to `v0`. Reduction cases check ordered rounding,
 widening, an empty mask and `vl=0`. Tests cover all eight FMA forms, an operand
@@ -1232,8 +1236,15 @@ sticky flags, FS dirtying and rejection of reserved configurations.
 The iterative case also checks masked square root and back-to-back
 scalar/vector/scalar use of the shared FP divider.
 
-The vector unit also shares the scalar conversion datapath for
-`vfwcvt.f.f.v` and `vfncvt.f.f.w`. At SEW=16 these are the binary16 ↔
+The vector unit shares the scalar conversion datapath for signed and
+unsigned FP/integer conversions, including same-width and widening or
+narrowing forms with FP32/FP64 operands. There are direct 16-bit integer
+bounds for FP32-to-i16/u16, and signed or unsigned extension for the
+reverse conversion. RTZ overrides `frm`, and the FP64→FP32 round-to-odd
+form uses HardFloat's round-to-odd mode. Directed tests check masks, ties,
+overflow, NaNs, saturation and tiny nonzero inputs.
+
+The same datapath handles `vfwcvt.f.f.v` and `vfncvt.f.f.w`. At SEW=16 these are the binary16 ↔
 binary32 operations specified by Zvfhmin. At SEW=32 they convert
 binary32 ↔ binary64. Directed tests observe subnormals, quieting of
 signaling NaNs, signed zero, low-register narrowing overlap, and
@@ -1244,9 +1255,11 @@ pass (**2/2**). A selected upstream Vf32 check passes all six fixtures
 `vfclass.v`). Replaying byte-identical scalar F/D/Zcd and Zfhmin ELFs
 with vector FP enabled still gives **204/204** and **14/14**.
 
-The pinned `rv64vopsprobe` ACT4 profile passes **46/46** upstream fixtures:
-**30** comparisons and reductions from Vf32/Vf64 and **16** gathers
-from Vx8/Vx16/Vx32/Vx64. It does not run the rest of those suites.
+The pinned `rv64vopsprobe` ACT4 profile passes **87/87** selected upstream fixtures:
+**63** from Vf16/Vf32/Vf64 (comparisons, reductions and conversions) and
+**24** from Vx8/Vx16/Vx32/Vx64 (gather, compress and iota). Vf16 is limited
+to operations between 16-bit integers and FP32, not native FP16 arithmetic.
+The probe does not run the rest of those suites.
 The vector builds are experimental and do not advertise V.
 
 ```sh
@@ -1257,7 +1270,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_OUT=build/vector-fp/results
 
 ACT4_PROFILE=rv64zvfhminprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
-ACT4_PROFILE=rv64vopsprobe TEST_TIMEOUT=75 bash tools/run-act4.sh
+ACT4_PROFILE=rv64vopsprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 ```
 
 ## Main-memory and trap-value audit

@@ -2,6 +2,9 @@
 module fp_convert (
 	input  logic [63:0] fp_src, int_src,
 	input  logic to_int, from_int, single_precision, int_unsigned, int_long,
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	input  logic int_short,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 	input  logic from_half, to_half,
 `endif
@@ -21,7 +24,11 @@ module fp_convert (
 	logic int_invalid;
 
 	assign s_input = (&fp_src[63:32]) ? fp_src[31:0] : 32'h7fc0_0000;
-	assign int_input = int_long ? int_src :
+	assign int_input =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		int_short ? {{48{!int_unsigned && int_src[15]}}, int_src[15:0]} :
+`endif
+		int_long ? int_src :
 		{{32{!int_unsigned && int_src[31]}}, int_src[31:0]};
 
 	fNToRecFN #(8, 24) rec_s (.in(s_input), .out(s_rec));
@@ -55,9 +62,26 @@ module fp_convert (
 		.control(1'b1), .in(int_from_rec), .roundingMode(rm),
 		.signedOut(!int_unsigned), .out(int_dword), .intExceptionFlags(int_dword_flags)
 	);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	// Short results saturate at the actual destination width, not at 32 bits.
+	logic [15:0] int_halfword;
+	logic [2:0] int_halfword_flags;
+	recFNToIN #(11, 53, 16) fp_to_halfword (
+		.control(1'b1), .in(int_from_rec), .roundingMode(rm),
+		.signedOut(!int_unsigned), .out(int_halfword), .intExceptionFlags(int_halfword_flags)
+	);
+`endif
 	// RV64 sign-extends the W result even after an unsigned conversion.
-	assign int_result = int_long ? int_dword : {{32{int_word[31]}}, int_word};
-	assign int_flags = int_long ? int_dword_flags : int_word_flags;
+	assign int_result =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		int_short ? {{48{int_halfword[15]}}, int_halfword} :
+`endif
+		int_long ? int_dword : {{32{int_word[31]}}, int_word};
+	assign int_flags =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		int_short ? int_halfword_flags :
+`endif
+		int_long ? int_dword_flags : int_word_flags;
 	assign int_invalid = |int_flags[2:1];
 
 	recFNToFN #(8, 24) ieee_s (.in(from_int ? s_from_int : narrowed), .out(s_result));

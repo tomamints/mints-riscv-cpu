@@ -83,7 +83,7 @@ case "$profile" in
         bash tools/setup-hardfloat.sh
         ;;
     rv64vopsprobe)
-        default_suites=Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
+        default_suites=Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
         bash tools/setup-hardfloat.sh
         ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
@@ -125,8 +125,8 @@ if [[ $profile == rv64zvfhminprobe && ${ACT4_SUITES:-$default_suites} != Zvfhmin
     echo "rv64zvfhminprobe only selects the Zvfhmin suite" >&2
     exit 2
 fi
-if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
-    echo "rv64vopsprobe only selects fixed subsets from Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
+if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
+    echo "rv64vopsprobe only selects fixed subsets from Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
 mkdir -p build/act4
@@ -201,7 +201,20 @@ if [[ -z $replay ]]; then
                     src=/work/vops-source/rv64i/$suite
                     dst=$selected/rv64i/$suite
                     mkdir -p "$dst"
-                    cp "$src"/*-vmf*.S "$src"/*-vfred*.S "$src"/*-vfwred*.S "$src"/*-vrgather*.S "$dst/"
+                    case $suite in
+                        Vf16)
+                            # Only the mixed-width operations with FP32 and an
+                            # i16/u16 operand. Native FP16 requires Zvfh.
+                            cp "$src"/*-vfwcvt.f.x*.S "$src"/*-vfncvt.x*.S "$src"/*-vfncvt.rtz.x*.S "$dst/"
+                            ;;
+                        Vf32|Vf64)
+                            cp "$src"/*-vmf*.S "$src"/*-vfred*.S "$src"/*-vfwred*.S \
+                               "$src"/*-vfcvt*.S "$src"/*-vfwcvt*.S "$src"/*-vfncvt*.S "$dst/"
+                            ;;
+                        Vx*)
+                            cp "$src"/*-vrgather*.S "$src"/*-vcompress*.S "$src"/*-viota*.S "$dst/"
+                            ;;
+                    esac
                 done
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             else
