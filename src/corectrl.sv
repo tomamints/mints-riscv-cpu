@@ -50,9 +50,9 @@ package corectrl;
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
 		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
-		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE
+		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER
+		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
@@ -97,6 +97,10 @@ package corectrl;
 				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
 				6'h12: if (bits[14:12] == 3'b001 && (bits[19:15] == 5'h0c || bits[19:15] == 5'h14))
 					return VINT_FP_CVT; // vfwcvt.f.f.v / vfncvt.f.f.w
+				6'h18, 6'h19, 6'h1b, 6'h1c: return VINT_FP_CMP;
+				6'h1d, 6'h1f: if (bits[14:12] == 3'b101) return VINT_FP_CMP;
+				6'h01, 6'h03, 6'h05, 6'h07, 6'h31, 6'h33:
+					if (bits[14:12] == 3'b001) return VINT_FP_REDUCE;
 				6'h20: return VINT_FP_ITER; // vfdiv
 				6'h21: if (bits[14:12] == 3'b101) return VINT_FP_ITER; // vfrdiv.vf
 				6'h13: if (bits[14:12] == 3'b001) begin
@@ -133,7 +137,11 @@ package corectrl;
 			6'h09: if (vv || vx || vi) return VINT_AND;
 			6'h0a: if (vv || vx || vi) return VINT_OR;
 			6'h0b: if (vv || vx || vi) return VINT_XOR;
-			6'h0e: if (vx || vi) return VINT_SLIDEUP;
+			6'h0c: if (vv || vx || vi) return VINT_GATHER;
+			6'h0e: begin
+				if (vx || vi) return VINT_SLIDEUP;
+				if (vv) return VINT_GATHER16;
+			end
 			6'h0f: if (vx || vi) return VINT_SLIDEDOWN;
 			6'h10: begin
 				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)

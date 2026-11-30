@@ -17,7 +17,7 @@ module vector_intunit (
 	input logic [6:0] vstart,
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	output logic fp_single, fp_cvt_half,
-	output UInt64 fp_lhs, fp_rhs, fp_old_dest,
+	output UInt64 fp_lhs, fp_rhs, fp_old_dest, fp_accumulator,
 	input UInt64 fp_result,
 	input logic [4:0] fp_lane_flags,
 	output logic [4:0] fp_flags_acc,
@@ -58,7 +58,10 @@ module vector_intunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire fp_cvt = op == VINT_FP_CVT;
 	wire fp_iter = op == VINT_FP_ITER;
-	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter;
+	wire fp_cmp = op == VINT_FP_CMP;
+	wire fp_reduce = op == VINT_FP_REDUCE;
+	wire fp_red_wide = fp_reduce && bits[31:30] == 2'b11;
+	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce;
 	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
 	wire fp_widen = fp_cvt && bits[19:15] == 5'h0c;
 	wire fp_narrow = fp_cvt && !fp_widen;
@@ -69,17 +72,22 @@ module vector_intunit (
 	wire fp_widen = 1'b0;
 	wire fp_narrow = 1'b0;
 	wire fp_iter = 1'b0;
+	wire fp_cmp = 1'b0;
+	wire fp_reduce = 1'b0;
+	wire fp_red_wide = 1'b0;
 `endif
-	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE;
-	wire red_widen = op == VINT_WREDUCE;
+	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE || fp_reduce;
+	wire red_widen = op == VINT_WREDUCE || fp_red_wide;
 	wire vv = !memory_op && !reduction &&
 		(vec_fp ? fp_vector_rhs : (divrem || multiply) ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
+	wire gather16 = op == VINT_GATHER16;
+	wire gather = op == VINT_GATHER || gather16;
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire mask_cmp = op == VINT_MASK_CMP;
 	wire mask_logic = op == VINT_MASK_LOGIC;
 	wire mask_scan = op == VINT_MASK_FIRST || op == VINT_MASK_COUNT;
-	wire mask_write = mask_cmp || mask_logic;
+	wire mask_write = mask_cmp || mask_logic || fp_cmp;
 	wire use_vs2 = !memory_op && !mask_scan && !mask_logic &&
 		op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
 	logic [7:0] mask_scan_result; // 128 is both max count and the not-found sentinel.
@@ -177,17 +185,32 @@ module vector_intunit (
 		return (vd & ~group_mask) == src && vd != src;
 	endfunction
 
-	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment ||
+	// ei16 indices use a separate EEW/EMUL, including on fractional LMUL.
+	wire signed [3:0] gather_index_emul =
+		4'($signed(vtype[2:0])) + 4'sd1 - $signed({2'b00, sew});
+	wire [4:0] gather_index_regs = !gather16 ? group_size : gather_index_emul < 0 ?
+		5'd1 : 5'd1 << gather_index_emul[1:0];
+	wire [4:0] gather_index_mask = gather_index_regs - 5'd1;
+	wire [5:0] gather_index_end = 6'(vs1) + 6'(gather_index_regs);
+	wire gather_hits_index_dest = 6'(vd) < gather_index_end && 6'(vs1) < 6'(vd) + 6'(group_size);
+	wire gather_hits_index_data = 6'(vs2) < gather_index_end && 6'(vs1) < 6'(vs2) + 6'(group_size);
+	wire bad_gather = gather && (vd == vs2 || (vv && gather_hits_index_dest) ||
+		(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))) ||
+		(gather16 && (gather_index_emul < -3 || gather_index_emul > 3 ||
+			(vs1 & gather_index_mask) != 0 || (sew != 2'd1 && gather_hits_index_data))));
+
+	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment || bad_gather ||
 		(!scalar_move && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
-			(vv && ((vs1 & group_mask) != 0)))) ||
+			(vv && !gather16 && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
 		((mask_scan || reduction) && vstart != 0) ||
 		(red_widen && sew == 2'd3) || bad_fp_narrow ||
 		(vec_fp && (fp_cvt ? (sew != 2'd1 && sew != 2'd2) : sew < 2'd2)) ||
+		(fp_red_wide && ((vs1 & ~group_mask) == vs2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
-		(mask_cmp && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
+		((mask_cmp || fp_cmp) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
 		(op == VINT_SLIDEUP && vd == vs2) ||
 		(!bits[25] && vd == 0 && !mask_write && !mask_scan && !reduction
@@ -228,15 +251,20 @@ module vector_intunit (
 	wire UIntX slide_offset = vi ? UIntX'(vs1) : scalar;
 	wire [7:0] slide_index = {1'b0, element} + 8'(slide_offset);
 	wire slide_in_range = slide_offset < UIntX'(vlmax) && slide_index < vlmax;
-	wire [6:0] source_element = op == VINT_SLIDEDOWN ? slide_index[6:0] :
+	wire UIntX gather_index = vv ? rhs : slide_offset;
+	wire [6:0] source_element = gather ? gather_index[6:0] :
+		op == VINT_SLIDEDOWN ? slide_index[6:0] :
 		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
 	wire [1:0] source_sew = sew + 2'(fp_narrow);
 	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, source_sew}));
 	wire [3:0] source_byte_offset = source_element[3:0] << source_sew;
 	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) &
 		element_mask(source_sew);
-	wire UIntX rhs = (vv ? UIntX'(vregs[vs1 + register_offset] >> bit_offset) :
-		(vi ? UIntX'($signed(vs1)) : scalar)) & mask;
+	// Share the existing second operand port with the EI16 index read.
+	wire [4:0] rhs_register_offset = gather16 ? 5'(element[6:3]) : register_offset;
+	wire [6:0] rhs_bit_offset = gather16 ? {element[2:0], 4'b0} : bit_offset;
+	wire UIntX rhs = (vv ? UIntX'(vregs[vs1 + rhs_register_offset] >> rhs_bit_offset) :
+		(vi ? UIntX'($signed(vs1)) : scalar)) & (gather16 ? 64'hffff : mask);
 	wire signed [XLEN-1:0] signed_lhs = $signed(sign_extend_element(lhs, sew));
 	wire signed [XLEN-1:0] signed_rhs = $signed(sign_extend_element(rhs, sew));
 	wire [6:0] elem_bits = 7'd8 << sew;
@@ -287,6 +315,7 @@ module vector_intunit (
 			VINT_SLIDEUP: elem_result = lhs;
 			VINT_INDEX: elem_result = UIntX'(element);
 			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
+			VINT_GATHER, VINT_GATHER16: elem_result = gather_index < UIntX'(vlmax) ? lhs : '0;
 			VINT_ADD: elem_result = lhs + rhs;
 			VINT_SUB: elem_result = lhs - rhs;
 			VINT_RSUB: elem_result = rhs - lhs;
@@ -313,6 +342,11 @@ module vector_intunit (
 	wire src_mask_right = vregs[vs1][element];
 	logic mask_result;
 	always_comb begin
+		// Compare results use the packed mask destination, not SEW-sized lanes.
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		if (fp_cmp) mask_result = fp_result[0];
+		else
+`endif
 		if (mask_cmp) begin
 			case (bits[28:26])
 				3'd0: mask_result = lhs == rhs;
@@ -380,6 +414,7 @@ module vector_intunit (
 	wire UIntX lane_old_dest = UIntX'(vregs[write_reg] >> dest_bit_offset) & dest_elem_mask;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	assign fp_single = sew == 2'd2;
+	assign fp_accumulator = fp_single && !fp_red_wide ? {32'hffff_ffff, red_acc[31:0]} : red_acc;
 	assign fp_cvt_half = sew == 2'd1;
 	assign fp_lhs = source_sew == 2'd1 ? {48'hffff_ffff_ffff, lhs[15:0]} :
 		source_sew == 2'd2 ? {32'hffff_ffff, lhs[31:0]} : lhs;
@@ -417,6 +452,11 @@ module vector_intunit (
 	always_comb begin
 		red_next = red_acc;
 		if (lane_enabled) begin
+			// An ordered fold is also legal for the unordered FP sums.
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+			if (fp_reduce) red_next = fp_result;
+			else
+`endif
 			if (red_widen)
 				red_next = red_acc + (bits[26] ? UIntX'(signed_lhs) : lhs);
 			else case (bits[28:26])
@@ -503,6 +543,9 @@ module vector_intunit (
 `endif
 					else if (reduction) begin
 						red_acc <= red_next & red_mask;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+						if (fp_reduce && lane_enabled) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
+`endif
 						if (last_element) begin
 							vregs[vd][63:0] <= (vregs[vd][63:0] & ~red_mask) | (red_next & red_mask);
 							state <= Done;

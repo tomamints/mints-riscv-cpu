@@ -310,6 +310,142 @@ _start:
     check t0, 0
     j pass
 
+#elif defined(TEST_compare)
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, compare_a
+    la a2, compare_b
+    vle32.v v8, (a1)
+    vle32.v v16, (a2)
+    csrwi fcsr, 0
+    vmfeq.vv v24, v8, v16
+    vsm.v v24, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 15
+    check t0, 1
+    csrr t0, fflags
+    check t0, 16
+    vmfne.vv v24, v8, v16
+    vsm.v v24, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 15
+    check t0, 14
+
+    # Only the quiet NaN is active. EQ is quiet, LT sets NV.
+    li t0, 4
+    vmv.s.x v0, t0
+    csrwi fflags, 0
+    vmfeq.vv v24, v8, v16, v0.t
+    csrr t0, fflags
+    check t0, 0
+    vmflt.vv v24, v8, v16, v0.t
+    csrr t0, fflags
+    check t0, 16
+    li t0, 0x3f800000
+    fmv.w.x ft0, t0
+    vmfgt.vf v24, v8, ft0
+    vsm.v v24, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 15
+    check t0, 8
+    li t0, 0x40000000
+    fmv.w.x ft0, t0
+    vmfge.vf v24, v8, ft0
+    vsm.v v24, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 15
+    check t0, 8
+    li t0, 0xf
+    vmv.s.x v0, t0
+    vmfle.vf v0, v8, ft0, v0.t
+    vsm.v v0, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 15
+    check t0, 9
+    vsetivli zero, 2, e64, m1, tu, mu
+    la a1, float64_a
+    la a2, float64_b
+    vle64.v v8, (a1)
+    vle64.v v16, (a2)
+    csrwi fflags, 0
+    vmflt.vv v24, v8, v16
+    vsm.v v24, (a3)
+    lbu t0, 0(a3)
+    andi t0, t0, 3
+    check t0, 3
+    csrr t0, fflags
+    check t0, 0
+    j pass
+
+#elif defined(TEST_reduce)
+    vsetivli zero, 4, e32, m2, tu, mu
+    la a1, reduce_a
+    vle32.v v8, (a1)
+    li t0, 0x3f800000
+    vmv.s.x v17, t0
+    csrwi fcsr, 0
+    vfredosum.vs v25, v8, v17
+    vmv.x.s t0, v25
+    check t0, 0x40400000
+    csrr t0, fflags
+    check t0, 1
+    vfredmax.vs v25, v8, v17
+    vmv.x.s t0, v25
+    check t0, 0x4c000000
+    vfredmin.vs v25, v8, v17
+    vmv.x.s t0, v25
+    check t0, 0xffffffffcc000000
+
+    # An exact sum allows comparison with models that use a different tree.
+    li t0, 12
+    vmv.s.x v0, t0
+    csrwi fflags, 0
+    vfredusum.vs v25, v8, v17, v0.t
+    vmv.x.s t0, v25
+    check t0, 0x40800000
+    csrr t0, fflags
+    check t0, 0
+
+    # No active lanes copies the seed, including an sNaN's bits, without NV.
+    li t0, 0x7f800001
+    vmv.s.x v17, t0
+    vmv.s.x v0, zero
+    vfredosum.vs v25, v8, v17, v0.t
+    vmv.x.s t0, v25
+    check t0, 0x7f800001
+    csrr t0, fflags
+    check t0, 0
+    vsetivli zero, 0, e32, m2, tu, mu
+    vfredmax.vs v25, v8, v27
+    vsetivli zero, 4, e32, m2, tu, mu
+    vmv.x.s t0, v25
+    check t0, 0x7f800001
+
+    # The scalar seed/destination use EEW 64 and EMUL 1.
+    vsetivli zero, 2, e64, m1, tu, mu
+    li t0, 0x3ff0000000000000
+    vmv.s.x v17, t0
+    vsetivli zero, 4, e32, m2, tu, mu
+    vfwredosum.vs v25, v8, v17
+    vfwredusum.vs v27, v8, v17
+    vsetivli zero, 2, e64, m1, tu, mu
+    vmv.x.s t0, v25
+    check t0, 0x4010000000000000
+    vmv.x.s t0, v27
+    check t0, 0x4010000000000000
+    csrr t0, fflags
+    check t0, 0
+    # A signaling NaN in a widened lane contributes NV during conversion.
+    vsetivli zero, 1, e32, m1, tu, mu
+    li t0, 0x7f800001
+    vmv.s.x v8, t0
+    vfwredosum.vs v25, v8, v17
+    vsetivli zero, 1, e64, m1, tu, mu
+    vmv.x.s t0, v25
+    check t0, 0x7ff8000000000000
+    csrr t0, fflags
+    check t0, 16
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000
@@ -388,6 +524,9 @@ div_a: .word 0x41100000, 0x40800000, 0, 0x80000000
 div_b: .word 0x40400000, 0, 0x40000000, 0x40400000
 sqrt_a: .word 0x41100000, 0x40800000, 0xbf800000, 0x80000000
 reverse_a: .word 0x40400000, 0x40800000, 0xc0000000, 0x40c00000
+compare_a: .word 0, 0x7f800001, 0x7fc00001, 0x40000000
+compare_b: .word 0x80000000, 0x3f800000, 0x3f800000, 0x3f800000
+reduce_a: .word 0x4c000000, 0xcc000000, 0x3f800000, 0x40000000
 output: .space 32
 
 .section .tohost,"aw"

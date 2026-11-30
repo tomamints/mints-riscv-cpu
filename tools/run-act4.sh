@@ -82,6 +82,10 @@ case "$profile" in
         default_suites=Zvfhmin
         bash tools/setup-hardfloat.sh
         ;;
+    rv64vopsprobe)
+        default_suites=Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
+        bash tools/setup-hardfloat.sh
+        ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
@@ -102,7 +106,7 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, or rv64zvfhminprobe" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, rv64zvfhminprobe, or rv64vopsprobe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -119,6 +123,10 @@ if [[ $profile == rv64vls32probe && ${ACT4_SUITES:-$default_suites} != Vls32 ]];
 fi
 if [[ $profile == rv64zvfhminprobe && ${ACT4_SUITES:-$default_suites} != Zvfhmin ]]; then
     echo "rv64zvfhminprobe only selects the Zvfhmin suite" >&2
+    exit 2
+fi
+if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
+    echo "rv64vopsprobe only selects fixed subsets from Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
 mkdir -p build/act4
@@ -182,6 +190,19 @@ if [[ -z $replay ]]; then
                 while IFS= read -r form; do
                     cp "/work/vls-source/rv64i/Vls32/Vls32-$form-00.S" "$selected/rv64i/Vls32/"
                 done < /cfg/vls32-probe-cases.txt
+                act_args+=(--enable-experimental-extensions --test-dir "$selected")
+            elif [[ $3 == rv64vopsprobe ]]; then
+                mise exec -- uv run testgen testplans -o /work/vops-source --jobs "$1" --extensions "$suites"
+                selected=/work/vops-selected
+                mkdir -p "$selected"
+                ln -s /act4/tests/env "$selected/env"
+                shopt -s nullglob
+                for suite in ${suites//,/ }; do
+                    src=/work/vops-source/rv64i/$suite
+                    dst=$selected/rv64i/$suite
+                    mkdir -p "$dst"
+                    cp "$src"/*-vmf*.S "$src"/*-vfred*.S "$src"/*-vfwred*.S "$src"/*-vrgather*.S "$dst/"
+                done
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             else
                 make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"

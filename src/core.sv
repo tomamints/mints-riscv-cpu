@@ -878,9 +878,9 @@ module core (
 		: '0;
 	fp_convert fpu_convert (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		.fp_src(vector_fp_cvt ? vector_fp_lhs : mems_fp_raw),
+		.fp_src(vector_fp_cvt || vector_fp_red_wide ? vector_fp_lhs : mems_fp_raw),
 		.single_precision(vector_fp_cvt ? (vector_fp_cvt_half || !vector_fp_cvt_wide) :
-			fp_is_single(mems_ctrl.fp_op)),
+			!vector_fp_red_wide && fp_is_single(mems_ctrl.fp_op)),
 `else
 		.fp_src(mems_fp_raw),
 		.single_precision(fp_is_single(mems_ctrl.fp_op)),
@@ -916,14 +916,20 @@ module core (
 	logic vector_fp_cvt_half;
 	wire vector_fp_iter = mems_ctrl.vector_int_op == VINT_FP_ITER;
 	logic vector_fp_iter_req, vector_fp_iter_consume;
-	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP || vector_fp_cvt || vector_fp_iter;
+	wire vector_fp_cmp = mems_ctrl.vector_int_op == VINT_FP_CMP;
+	wire vector_fp_reduce = mems_ctrl.vector_int_op == VINT_FP_REDUCE;
+	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP || vector_fp_cvt || vector_fp_iter ||
+		vector_fp_cmp || vector_fp_reduce;
 	wire [5:0] vector_fp_funct = mems_inst_bits[31:26];
-	wire vector_fp_reverse = vector_fp_funct == 6'h27;
+	wire vector_fp_red_wide = vector_fp_reduce && vector_fp_funct[5:4] == 2'b11;
+	wire vector_fp_reverse_sub = vector_fp_funct == 6'h27;
+	wire vector_fp_reverse = vector_fp_reverse_sub || (vector_fp_cmp && vector_fp_funct inside {6'h1d, 6'h1f});
 	wire vector_fp_fused = vector_fp_funct[5:3] == 3'b101;
 	wire vector_fp_dest_factor = vector_fp_fused && !vector_fp_funct[2];
-	wire vector_fp_class = vector_fp_funct == 6'h13;
+	wire vector_fp_class = mems_ctrl.vector_int_op == VINT_FP && vector_fp_funct == 6'h13;
+	wire vector_fp_equal = vector_fp_funct inside {6'h18, 6'h1c};
 	logic vector_fp_single;
-	UInt64 vector_fp_lhs, vector_fp_rhs, vector_fp_old_dest;
+	UInt64 vector_fp_lhs, vector_fp_rhs, vector_fp_old_dest, vector_fp_accumulator;
 	logic [4:0] vector_fp_flags;
 	wire UInt64 vector_fp_second = mems_inst_bits[14] ?
 		fp_regfile[mems_inst_bits[19:15]] : vector_fp_rhs;
@@ -949,15 +955,25 @@ module core (
 			fpu_b = vector_fp_reverse ? vector_fp_lhs : vector_fp_second;
 			fpu_c = vector_fp_dest_factor ? vector_fp_lhs : vector_fp_old_dest;
 			fpu_single = vector_fp_single;
-			fpu_subtract = vector_fp_funct == 6'h02 || vector_fp_reverse;
+			fpu_subtract = vector_fp_funct == 6'h02 || vector_fp_reverse_sub;
 			fpu_multiply = vector_fp_funct == 6'h24;
 			fpu_fused = vector_fp_fused;
 			fpu_fma_signs = {vector_fp_funct[0], vector_fp_funct[1] ^ vector_fp_funct[0]};
 			fpu_sign = vector_fp_funct inside {6'h08, 6'h09, 6'h0a};
 			fpu_minmax = vector_fp_funct inside {6'h04, 6'h06};
-			fpu_compare = 1'b0;
+			fpu_compare = vector_fp_cmp;
 			fpu_class = vector_fp_class;
 			fpu_subop = fpu_minmax ? {2'b0, vector_fp_funct[1]} : {1'b0, vector_fp_funct[1:0]};
+			if (vector_fp_cmp) begin
+				// EQ/NE use the quiet scalar equality compare. GT/GE swap inputs.
+				fpu_subop = vector_fp_equal ? 3'd2 : 3'(vector_fp_funct inside {6'h1b, 6'h1d});
+			end else if (vector_fp_reduce) begin
+				fpu_a = vector_fp_accumulator;
+				fpu_b = vector_fp_red_wide ? mems_fp_cvt_result : vector_fp_lhs;
+				fpu_single = vector_fp_single && !vector_fp_red_wide;
+				fpu_minmax = vector_fp_funct inside {6'h05, 6'h07};
+				fpu_subop = {2'b0, vector_fp_funct[1]};
+			end
 		end
 `endif
 	end
@@ -1065,10 +1081,12 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_half),
 		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
+		.fp_accumulator(vector_fp_accumulator),
 		.fp_result(vector_fp_iter ? mems_fp_iter_result : vector_fp_cvt ? mems_fp_cvt_result :
-			(vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith)),
-		.fp_lane_flags(vector_fp_iter ? mems_fp_iter_flags :
-			(vector_fp_cvt ? mems_fp_cvt_flags : mems_fp_flags)),
+			vector_fp_cmp ? {63'b0, mems_fp_int_result[0] ^ (vector_fp_funct == 6'h1c)} :
+			vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith),
+		.fp_lane_flags(vector_fp_iter ? mems_fp_iter_flags : vector_fp_cvt ? mems_fp_cvt_flags :
+			(mems_fp_flags | (vector_fp_red_wide ? mems_fp_cvt_flags : 5'b0))),
 		.fp_flags_acc(vector_fp_flags),
 		.fp_iter_req(vector_fp_iter_req), .fp_iter_consume(vector_fp_iter_consume),
 		.fp_iter_done(mems_fp_iter_done),

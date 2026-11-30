@@ -285,7 +285,74 @@ after_long:
     element v10, 1, -1
     j pass
 
+#elif defined(TEST_gather)
+    vsetivli zero, 8, e32, m2, tu, mu
+    vid.v v8
+    vadd.vi v8, v8, 10
+    vmv.v.i v16, -1
+    vsetivli zero, 4, e32, m2, tu, mu
+    vid.v v4
+    vrsub.vi v4, v4, 7
+    vrgather.vv v16, v8, v4
+    first v16, 17
+    element v16, 1, 16
+    element v16, 3, 14
+    element v16, 4, -1
+
+    # Read a tail index from the second source register. A large XLEN
+    # index whose low 32 bits are valid must still give zero.
+    vrgather.vi v16, v8, 7
+    element v16, 3, 17
+    li t0, 0x100000001
+    vrgather.vx v16, v8, t0
+    element v16, 3, 0
+    li t0, -1
+    vrgather.vx v16, v8, t0
+    first v16, 0
+
+    # EI16 has EMUL=1 (v5) while the data has LMUL=2.
+    # Lay out the four indices without depending on vector load support.
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0x0004000800010007
+    vmv.s.x v5, t0
+    vsetivli zero, 4, e32, m2, tu, mu
+    vmv.v.i v16, -1
+    li t0, 13
+    vmv.s.x v0, t0
+    vrgatherei16.vv v16, v8, v5, v0.t
+    first v16, 17
+    element v16, 1, -1
+    element v16, 2, 0
+    element v16, 3, 14
+
+    # The 5-bit immediate is unsigned.
+    li t0, 32
+    vsetvli zero, t0, e8, m2, tu, mu
+    vid.v v8
+    vsetivli zero, 2, e8, m2, tu, mu
+    vrgather.vi v16, v8, 31
+    first v16, 31
+    element v16, 1, 31
+    j pass
+
 #elif defined(TEST_traps)
+    vsetivli zero, 4, e32, m2, tu, mu
+    illegal gather_dest_overlap, after_gather_dest_overlap
+gather_dest_overlap:
+    .insn r 0x57, 0, 0x19, x8, x4, x8  /* vrgather.vv v8,v8,v4 */
+    j fail
+after_gather_dest_overlap:
+    illegal gather_index_overlap, after_gather_index_overlap
+gather_index_overlap:
+    .insn r 0x57, 0, 0x1d, x16, x9, x8 /* EI16 v9 overlaps e32 data v8-v9 */
+    j fail
+after_gather_index_overlap:
+    vsetivli zero, 4, e8, m8, tu, mu
+    illegal gather_emul_overflow, after_gather_emul_overflow
+gather_emul_overflow:
+    .insn r 0x57, 0, 0x1d, x24, x16, x8 /* e8,m8 with EI16 requires EMUL=16 */
+    j fail
+after_gather_emul_overflow:
     vsetivli zero, 4, e32, m1, tu, mu
     vmv.v.i v8, 9
     vmv.v.i v0, -1
