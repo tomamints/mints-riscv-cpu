@@ -61,8 +61,14 @@ module vector_intunit (
 	wire unit_stride_mem = memory_op && bits[27:26] == 0;
 	wire whole_mem = unit_stride_mem && bits[24:20] == 5'h08;
 	wire mask_mem = unit_stride_mem && bits[24:20] == 5'h0b;
-	Addr stride_addr;
-	wire Addr next_stride_addr = stride_addr + Addr'(stride);
+	wire segment_mem = memory_op && !whole_mem && bits[31:29] != 0;
+	wire [3:0] fields = segment_mem ? {1'b0, bits[31:29]} + 4'd1 : 4'd1;
+	logic [2:0] field;
+	wire last_field = {1'b0, field} + 4'd1 == fields;
+	wire linear_mem = strided_mem || (segment_mem && !indexed_mem);
+	Addr linear_addr;
+	wire Addr linear_step = strided_mem ? Addr'(stride) : (Addr'(fields) << sew);
+	wire Addr next_linear_addr = linear_addr + linear_step;
 	wire [1:0] whole_log_regs = bits[31] ? 2'd3 : bits[30] ? 2'd2 : bits[29] ? 2'd1 : 2'd0;
 	wire [1:0] eew = bits[13:12];
 	wire [1:0] sew = memory_op && !indexed_mem ? eew : vtype[4:3];
@@ -102,17 +108,28 @@ module vector_intunit (
 	wire [4:0] dest_size = (widen && !fractional) ? (group_size << 1) : group_size;
 	wire [4:0] dest_mask = dest_size - 5'd1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	wire index_data_overlap = ((vd & ~index_mask) == vs2) || ((vs2 & ~group_mask) == vd);
-	// Equal EEWs may overlap. For a narrowing destination only its
-	// low part may overlap; for a widening destination the index must
-	// occupy its high part and contain at least one whole register.
-	wire bad_index_overlap = index_data_overlap && eew != sew &&
-		(op == VINT_STORE || (sew < eew ? vd != vs2 :
-			(log_scaled_emul < 0 || vs2 != vd + group_size - index_size)));
+	wire [1:0] group_shift = fractional ? 2'd0 : log_emul[1:0];
+	wire [6:0] data_end = 7'(vd) + (7'(fields) << group_shift);
+	wire [5:0] index_end = 6'(vs2) + 6'(index_size);
+	wire index_data_overlap = 6'(vd) < index_end && 7'(vs2) < data_end;
+	// An indexed segment load must not overwrite any of its offsets.
+	// A single-field load may overlap equal EEWs, the low part when
+	// narrowing or the high part of a widening group as specified.
+	wire bad_index_overlap = index_data_overlap &&
+		((segment_mem && op == VINT_LOAD) || (eew != sew &&
+			(op == VINT_STORE || (sew < eew ? vd != vs2 :
+				(log_scaled_emul < 0 || vs2 != vd + group_size - index_size)))));
 	wire bad_index = indexed_mem && (((vs2 & index_mask) != 0) || bad_index_overlap ||
 		(!bits[25] && (vs2 == 0 || (op == VINT_STORE && vd == 0))));
+	// Fractional EMUL always fits eight fields, but still takes one
+	// physical register per field. Also reject past-v31 group ranges.
+	wire bad_segment = segment_mem &&
+		((log_emul >= 0 && fields > (4'd8 >> group_shift)) || data_end > 7'd32);
+	wire [4:0] field_reg = 5'(field) << group_shift;
 `else
 	wire bad_index = 1'b0;
+	wire bad_segment = 1'b0;
+	wire [4:0] field_reg = '0;
 `endif
 
 	// A narrower, integer-EMUL source may overlap only the high part
@@ -127,7 +144,7 @@ module vector_intunit (
 		return (vd & ~group_mask) == src && vd != src;
 	endfunction
 
-	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index ||
+	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment ||
 		(!scalar_move && ((!mask_write && !mask_scan && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
@@ -280,7 +297,7 @@ module vector_intunit (
 		end
 	end
 
-	wire [4:0] write_reg = vd + dest_register_offset;
+	wire [4:0] write_reg = vd + field_reg + dest_register_offset;
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
 	wire lane_enabled = bits[25] || vregs[0][element];
@@ -293,9 +310,10 @@ module vector_intunit (
 	wire [3:0] index_byte_offset = element[3:0] << eew;
 	wire UIntX index_offset = UIntX'(vregs[index_reg] >> {index_byte_offset, 3'b0}) & element_mask(eew);
 	assign element_width = sew;
-	assign element_addr = strided_mem ? stride_addr :
+	wire Addr segment_addr = linear_mem ? linear_addr :
 		Addr'(scalar) + (indexed_mem ? Addr'(index_offset) : (Addr'(element) << eew));
-	assign element_wdata = UIntX'(vregs[vd + register_offset] >> bit_offset) & mask;
+	assign element_addr = segment_addr + (Addr'(field) << sew);
+	assign element_wdata = UIntX'(vregs[vd + field_reg + register_offset] >> bit_offset) & mask;
 	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
 `endif
 	assign done = state == Done;
@@ -308,7 +326,8 @@ module vector_intunit (
 			element <= '0;
 			mask_scan_result <= '0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-			stride_addr <= '0;
+			linear_addr <= '0;
+			field <= '0;
 			trim_pending <= 1'b0;
 `endif
 			for (int r = 0; r < 32; r++) vregs[r] <= '0;
@@ -320,14 +339,15 @@ module vector_intunit (
 					element <= vstart;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					trim_pending <= 1'b0;
+					field <= '0;
 `endif
 					mask_scan_result <= op == VINT_MASK_FIRST ? 8'd128 : 8'd0;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
 					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-					else if (strided_mem) begin
-						stride_addr <= Addr'(scalar);
+					else if (linear_mem) begin
+						linear_addr <= Addr'(scalar);
 						element <= '0;
 						// Walk prestart addresses without issuing requests. The
 						// same adder then serves the transfer, with no multiplier.
@@ -355,14 +375,14 @@ module vector_intunit (
 						if (last_element) state <= Done;
 						else element <= element + 7'd1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-						if (strided_mem) stride_addr <= next_stride_addr;
+						if (linear_mem) linear_addr <= next_linear_addr;
 					end
 `endif
 				end
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 				MemSeek: begin
 					element <= element + 7'd1;
-					stride_addr <= next_stride_addr;
+					linear_addr <= next_linear_addr;
 					if (element + 7'd1 == vstart) state <= Run;
 				end
 				MemIssue: state <= MemWait;
@@ -374,10 +394,14 @@ module vector_intunit (
 					end else begin
 						if (op == VINT_LOAD)
 							vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | load_bits;
-						if (last_element) state <= Done;
+						if (!last_field) begin
+							field <= field + 3'd1;
+							state <= MemIssue;
+						end else if (last_element) state <= Done;
 						else begin
+							field <= '0;
 							element <= element + 7'd1;
-							if (strided_mem) stride_addr <= next_stride_addr;
+							if (linear_mem) linear_addr <= next_linear_addr;
 							state <= Run;
 						end
 					end

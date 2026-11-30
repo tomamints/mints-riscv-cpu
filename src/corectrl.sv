@@ -61,16 +61,16 @@ package corectrl;
 		vx = bits[14:12] == 3'b100;
 		vi = bits[14:12] == 3'b011;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-		// Single-field transfers plus whole-register and packed mask forms.
+		// Single-field and segment transfers, whole registers, and packed masks.
 		if (!bits[28] &&
 			(bits[6:0] == 7'h07 || bits[6:0] == 7'h27) &&
 			(bits[14:12] == 3'b000 || (bits[14] && bits[13:12] != 0))) begin
-			if (bits[27:26] != 0 && bits[31:29] == 0)
+			if (bits[27:26] != 0)
 				return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
 			if (bits[27:26] == 0) case (bits[24:20])
-				5'h00: if (bits[31:29] == 0)
+				5'h00:
 					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
-				5'h10: if (bits[31:29] == 0 && bits[6:0] == 7'h07)
+				5'h10: if (bits[6:0] == 7'h07)
 					return VINT_LOAD;
 				5'h08: if (bits[25] &&
 					(bits[31:29] == 0 || bits[31:29] == 1 ||
