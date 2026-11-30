@@ -486,11 +486,16 @@ test-rv64-vector-int: $(SIM) bootrom-build
 test-rv64-vector-ldst: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_LDST)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-ldst
-	set -e; for name in geometry fault_load fault_store policy mask_source; do \
+	set -e; for name in geometry fault_load fault_store policy mask_source context mask_state whole_empty whole_fault_load whole_fault_store; do \
+		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; \
+		case $$name in \
+			context|mask_state|whole_empty) src=tb/sw/directed/rv64_vector_state.S;; \
+			whole_*) test_name=$${name#whole_}; whole=1;; \
+		esac; \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
-			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
-			tb/sw/directed/rv64_vector_ldst.S -o "$$elf"; \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$test_name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
+			-DWHOLE_REGISTER=$$whole "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done

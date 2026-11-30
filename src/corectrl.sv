@@ -60,11 +60,22 @@ package corectrl;
 		vx = bits[14:12] == 3'b100;
 		vi = bits[14:12] == 3'b011;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-		// Normal unit stride only: nf=mew=mop=0 and lumop/sumop=0.
-		if (bits[31:26] == 0 && bits[24:20] == 0 &&
+		// Only unit-stride normal, whole-register, or packed mask transfers.
+		if (bits[28:26] == 0 &&
+			(bits[6:0] == 7'h07 || bits[6:0] == 7'h27) &&
 			(bits[14:12] == 3'b000 || (bits[14] && bits[13:12] != 0))) begin
-			if (bits[6:0] == 7'h07) return VINT_LOAD;
-			if (bits[6:0] == 7'h27) return VINT_STORE;
+			case (bits[24:20])
+				5'h00: if (bits[31:29] == 0)
+					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
+				5'h08: if (bits[25] &&
+					(bits[31:29] == 0 || bits[31:29] == 1 ||
+					 bits[31:29] == 3 || bits[31:29] == 7) &&
+					(bits[6:0] == 7'h07 || bits[14:12] == 0))
+					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
+				5'h0b: if (bits[25] && bits[31:29] == 0 && bits[14:12] == 0)
+					return bits[6:0] == 7'h07 ? VINT_LOAD : VINT_STORE;
+				default: ;
+			endcase
 		end
 `endif
 		if (bits[6:0] != OP_VECTOR) return VINT_NONE;

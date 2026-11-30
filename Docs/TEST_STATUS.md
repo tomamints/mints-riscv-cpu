@@ -1030,14 +1030,21 @@ with SEW and LMUL. Masked-off, tail and prestart elements do not request
 memory. The sequencer issues one active element at a time through the
 existing LSU, DTLB, PMP and cache/store paths.
 
+The same option implements `vl{1,2,4,8}re{8,16,32,64}.v` and
+`vs{1,2,4,8}r.v`. These move complete registers regardless of `vl` and
+`vtype`, including `vl=0` and `vill`. The encoded register count and
+memory element width determine the transfer length and the units of
+`vstart`. Packed-mask `vlm.v`/`vsm.v` instead transfer
+`ceil(vl/8)` bytes, including the full final byte.
+
 This implementation is limited to naturally aligned elements in normal
 main memory. It raises an access fault for MMIO, unmapped physical
 addresses and Svpbmt I/O mappings. Noncacheable RAM remains accessible.
 On a synchronous memory fault, the trap records the faulting element in
 `vstart`. A return to the same instruction resumes there and successful
 completion clears `vstart`. Interrupts are deferred after launch.
-Strided, indexed, segment, fault-only-first, whole-register and mask
-transfers are outside this slice. The defaults and FPGA profiles are
+Strided, indexed, segment and fault-only-first transfers are outside
+this slice. The defaults and FPGA profiles are
 unchanged. This does not advertise V or Zve64x, and per-element vector
 memory events are not yet included in the scalar lockstep trace.
 
@@ -1050,7 +1057,16 @@ returns to the same instruction. Final register and memory checks detect
 if the prefix was transferred twice. With Svpbmt enabled the same tests
 exercise an NC prefix followed by an I/O access fault.
 
-Verilator passes **5/5** with the default RAM model and **5/5** with a
+The `context` case covers all 16 whole-register count/width combinations
+and switches between two 512-byte register images. It explicitly restores
+`vl`, `vtype`, `vcsr` and `vstart`, as software must do separately.
+It also checks that a store starting at element 127 in an eight-register
+group updates only the last byte. The whole-register Sv39 cases resume
+at index 2 for an EEW=64 load and index 16 for the byte-width store after
+the same 16-byte prefix. This is an instruction-level context switch
+test, not Linux vector-context validation.
+
+Verilator passes **10/10** with the default RAM model and **10/10** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1058,13 +1074,15 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same `geometry`,
-`fault_load` and `fault_store` ELFs built without Svpbmt. The separate
-`mask_source` test passes on MiNTs and Spike but Sail 0.16 raises an
-illegal-instruction trap on `vse8.v v0, (rs1), v0.t`. The V specification
-limits mask overlap for vector **destinations**, and this store only reads
-`v0`. The `policy` case models MiNTs-specific memory behavior and is not
-scored against the reference models.
+Spike 1.1.1-dev and Sail 0.16 both pass the same seven ELFs listed in
+the reference commands below. MiNTs and Spike also pass `mask_source`
+and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
+`mask_source`; the specification's overlap rule applies to vector
+destinations, and this store only reads `v0`. With the current Sail
+configuration, `whole_empty` traps on the whole-register load with
+`vstart=2` and an effective length of two. MiNTs and Spike complete it
+without memory access. The `policy` case models MiNTs-specific behavior
+and is not scored against the reference models.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1072,12 +1090,13 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   OBJ_DIR=build/vector-ldst/obj TEST_BUILD_DIR=build/vector-ldst/test \
   TEST_OUT=build/vector-ldst/results
 
-for case in geometry fault_load fault_store mask_source; do
+common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store"
+for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
 done
 
-for case in geometry fault_load fault_store; do
+for case in $common_cases; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit

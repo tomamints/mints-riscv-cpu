@@ -32,6 +32,16 @@
     li s4, \index
 .endm
 
+.macro reserved_vector encoding
+    la t0, 991f
+    lwu t0, 0(t0)
+    fault 991f, 992f, 2, t0, 0
+991:
+    .word \encoding
+    j fail
+992:
+.endm
+
 .section .text.init,"ax"
 .globl _start
 _start:
@@ -130,7 +140,7 @@ _start:
     csrw stvec, t0
     li t0, ((1 << 13) | (1 << 15) | (1 << 5) | (1 << 7))
     csrw medeleg, t0
-#if EXPECT_SVPBMT
+#if EXPECT_SVPBMT && !WHOLE_REGISTER
     li t0, (1 << 62)
     csrs menvcfg, t0                 /* PBMTE. */
 #endif
@@ -165,7 +175,19 @@ supervisor:
     la a2, prefix
     la a3, second_page
     vsetivli zero, 4, e64, m2, tu, mu
+#if WHOLE_REGISTER
+#if defined(TEST_fault_store)
+    vid.v v8
+    vadd.vi v8, v8, 9
+#endif
+    vsetivli zero, 0, e8, m8, tu, mu   /* Whole transfers ignore vl and LMUL. */
+fault_vector:
 #if defined(TEST_fault_load)
+    vl2re64.v v8, (a1)
+#else
+    vs2r.v v8, (a1)
+#endif
+#elif defined(TEST_fault_load)
     vmv.v.i v10, -1
     li t0, 3
     vmv.s.x v0, t0
@@ -192,7 +214,11 @@ fault_vector:
 #if defined(TEST_fault_load)
     /* Prefix was loaded before the handler changed it and must survive replay. */
     la a4, output
+#if WHOLE_REGISTER
+    vs2r.v v8, (a4)
+#else
     vse64.v v8, (a4)
+#endif
     fence rw, rw
     integer_load t0, a4, 0, 11
     integer_load t0, a4, 8, 22
@@ -202,7 +228,7 @@ fault_vector:
     integer_load t0, a3, 0, 11
     integer_load t0, a3, 8, 12
 #endif
-#if EXPECT_SVPBMT
+#if EXPECT_SVPBMT && !WHOLE_REGISTER
     /* NC RAM remains legal; IO-typed RAM must not receive a vector access. */
     write_pte first_page, (PTE_LEAF | (1 << 61)), 0, s7
     write_pte second_page, (PTE_LEAF | (2 << 61)), 8, s7
@@ -242,7 +268,7 @@ after_pbmt:
 
 .balign 4
 supervisor_trap:
-#if EXPECT_SVPBMT
+#if EXPECT_SVPBMT && !WHOLE_REGISTER
     bnez s8, pbmt_trap
 #endif
     check s8, 0
@@ -258,7 +284,11 @@ supervisor_trap:
     csrr t0, stval
     check t0, PAGE_TWO
     csrr t0, vstart
+#if WHOLE_REGISTER && defined(TEST_fault_store)
+    check t0, 16
+#else
     check t0, 2
+#endif
     fence rw, rw
 #if defined(TEST_fault_load)
     integer_load t0, a2, 0, 11
@@ -279,7 +309,7 @@ supervisor_trap:
     li s8, 1
     sret                              /* Same sepc, no write to vstart. */
 
-#if EXPECT_SVPBMT
+#if EXPECT_SVPBMT && !WHOLE_REGISTER
 pbmt_trap:
     check s8, 1
     csrr t0, sepc
@@ -375,7 +405,19 @@ after_pmp:
     fence rw, rw
     lhu t0, 0(a1)
     check t0, 0x0a09
-    check s8, 8
+    csrwi vstart, 0                 /* Abandon the deliberately faulting store. */
+    la a1, input
+    reserved_vector 0x42858407      /* Reserved whole-register count of three. */
+    reserved_vector 0x22858487      /* Whole-register pair must start at even v. */
+    reserved_vector 0x00b58407      /* Packed mask load may not be masked. */
+    reserved_vector 0x0285d427      /* Whole-register store encodes EEW=8. */
+    addi a1, a1, 1
+    fault whole_misaligned, after_whole_misaligned, 4, a1, 0
+whole_misaligned:
+    vl1re16.v v8, (a1)
+    j fail
+after_whole_misaligned:
+    check s8, 13
     j pass
 #else
 #error Select a test

@@ -45,16 +45,26 @@ module vector_intunit (
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire use_vs2 = !memory_op && op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	// For the memory register group, EMUL = LMUL * EEW/SEW.
+	wire whole_mem = memory_op && bits[24:20] == 5'h08;
+	wire mask_mem = memory_op && bits[24:20] == 5'h0b;
+	wire [1:0] whole_log_regs = bits[31] ? 2'd3 : bits[30] ? 2'd2 : bits[29] ? 2'd1 : 2'd0;
 	wire [1:0] eew = bits[13:12];
 	wire [1:0] sew = memory_op ? eew : vtype[4:3];
+	// Normal memory uses EMUL=LMUL*EEW/SEW. Mask transfers use one
+	// register, and whole-register transfers use NFIELDS (not LMUL).
 	logic signed [3:0] log_emul;
-	assign log_emul = 4'($signed(vtype[2:0])) +
+	assign log_emul = whole_mem ? $signed({2'b00, whole_log_regs}) : mask_mem ? 4'sd0 :
+		4'($signed(vtype[2:0])) +
 		(memory_op ? $signed({2'b00, eew}) - $signed({2'b00, vtype[4:3]}) : 4'sd0);
 	wire bad_emul = memory_op && (log_emul < -3 || log_emul > 3);
+	wire [7:0] effective_vl =
+		whole_mem ? ((8'(VECTOR_VLEN/8) << whole_log_regs) >> eew) :
+		mask_mem  ? (8'(vl[7:3]) + 8'(|vl[2:0])) : vl;
 `else
 	wire [1:0] sew = vtype[4:3];
+	wire whole_mem = 1'b0;
 	wire bad_emul = 1'b0;
+	wire [7:0] effective_vl = vl;
 `endif
 	wire widen = op == VINT_WSLL;
 	wire [1:0] dest_sew = sew + 2'(widen);
@@ -79,7 +89,7 @@ module vector_intunit (
 			(fractional || src != vd + group_size);
 	endfunction
 
-	assign illegal = vtype[XLEN-1] || bad_emul ||
+	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul ||
 		(!scalar_move && (((vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & group_mask) != 0)) ||
 			(vv && ((vs1 & group_mask) != 0)))) ||
@@ -201,7 +211,7 @@ module vector_intunit (
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
 	wire lane_enabled = bits[25] || vregs[0][element];
-	wire last_element = ({1'b0, element} + 8'd1) == vl;
+	wire last_element = ({1'b0, element} + 8'd1) == effective_vl;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	assign element_request = state == MemIssue || state == MemWait;
 	assign element_start = state == MemIssue;
@@ -226,7 +236,7 @@ module vector_intunit (
 					element <= vstart;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
-					if (scalar_move || {1'b0, vstart} >= vl) state <= Done;
+					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
 					else state <= Run;
 				end
 				Run: begin
