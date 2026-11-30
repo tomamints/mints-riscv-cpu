@@ -49,7 +49,7 @@ package corectrl;
 		VINT_SLL, VINT_SRL, VINT_SRA, VINT_SLIDEDOWN,
 		VINT_ANDN, VINT_BREV, VINT_BREV8, VINT_REV8, VINT_CLZ, VINT_CTZ, VINT_CPOP,
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
-		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT
+		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
 `endif
@@ -137,6 +137,8 @@ package corectrl;
 					default: if (vv || vx || vi) return VINT_MASK_CMP;
 				endcase
 			end
+			6'h20, 6'h21, 6'h22, 6'h23:
+				if (bits[14:12] == 3'b010 || bits[14:12] == 3'b110) return VINT_DIVREM;
 			6'h25: if (vv || vx || vi) return VINT_SLL;
 			6'h28: if (vv || vx || vi) return VINT_SRL;
 			6'h29: if (vv || vx || vi) return VINT_SRA;
@@ -178,6 +180,7 @@ package corectrl;
 
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
 		return vector_is_memory(op) || op == VINT_INSERT ||
+			(op == VINT_DIVREM && bits[14:12] == 3'b110) ||
 			(op != VINT_NONE && bits[14:12] == 3'b100);
 	endfunction
 `endif

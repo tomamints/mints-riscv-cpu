@@ -77,6 +77,7 @@ esac
 case "$profile" in
     rv64imac) default_suites=all ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
+    rv64vls32probe) default_suites=Vls32 ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
@@ -97,7 +98,7 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, or rv64zvbbprobe" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, or rv64vls32probe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -107,6 +108,10 @@ if [[ $profile == rv64zvbbprobe ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
         exit 2
     fi
+fi
+if [[ $profile == rv64vls32probe && ${ACT4_SUITES:-$default_suites} != Vls32 ]]; then
+    echo "rv64vls32probe only selects the fixed Vls32 subset" >&2
+    exit 2
 fi
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
@@ -160,9 +165,20 @@ if [[ -z $replay ]]; then
             if [[ $suites != all ]]; then
                 make_args+=(EXTENSIONS="$suites")
             fi
-            make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"
             act_args=()
-            if [[ $3 == rv64zvbbprobe ]]; then act_args+=(--enable-experimental-extensions); fi
+            if [[ $3 == rv64vls32probe ]]; then
+                mise exec -- uv run testgen testplans -o /work/vls-source --jobs "$1" --extensions Vls32
+                selected=/work/vls-selected
+                mkdir -p "$selected/rv64i/Vls32"
+                ln -s /act4/tests/env "$selected/env"
+                while IFS= read -r form; do
+                    cp "/work/vls-source/rv64i/Vls32/Vls32-$form-00.S" "$selected/rv64i/Vls32/"
+                done < /cfg/vls32-probe-cases.txt
+                act_args+=(--enable-experimental-extensions --test-dir "$selected")
+            else
+                make tests WORKDIR=/work/generated JOBS="$1" "${make_args[@]}"
+                if [[ $3 == rv64zvbbprobe ]]; then act_args+=(--enable-experimental-extensions); fi
+            fi
             mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
                 --jobs "$1" --extensions "$suites" --keep-going "${act_args[@]}"
         ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" "$profile" 2>&1 | tee "$out/generate.log" || generation_status=$?

@@ -1,4 +1,4 @@
-  # UDB reference scaffolding for the Zvbb-only probe. Other vector suites
+  # UDB reference scaffolding for the selected vector probes. Other suites
   # are not selected, and these parameters do not describe full V support.
   LEGAL_VSTART: "1_stride"
   RESERVED_VSET_X0X0_VILL_SET: "always"

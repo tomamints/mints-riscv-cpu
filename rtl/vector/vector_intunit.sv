@@ -33,9 +33,9 @@ module vector_intunit (
 	output UIntX scalar_result
 );
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-	typedef enum logic [2:0] {Idle, Run, MemSeek, MemIssue, MemWait, Done} State;
+	typedef enum logic [2:0] {Idle, Run, MemSeek, MemIssue, MemWait, DivWait, Done} State;
 `else
-	typedef enum logic [1:0] {Idle, Run, Done} State;
+	typedef enum logic [1:0] {Idle, Run, DivWait, Done} State;
 `endif
 	State state;
 	logic [VECTOR_VLEN-1:0] vregs [32];
@@ -44,7 +44,8 @@ module vector_intunit (
 	wire [4:0] vs1 = bits[19:15];
 	wire [4:0] vs2 = bits[24:20];
 	wire memory_op = vector_is_memory(op);
-	wire vv = !memory_op && bits[14:12] == 3'b000;
+	wire divrem = op == VINT_DIVREM;
+	wire vv = !memory_op && (divrem ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire mask_cmp = op == VINT_MASK_CMP;
@@ -302,6 +303,27 @@ module vector_intunit (
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
 	wire lane_enabled = bits[25] || vregs[0][element];
 	wire last_element = ({1'b0, element} + 8'd1) == effective_vl;
+	// Use the existing iterative restoring divider once per active lane.
+	// Signed magnitudes are formed after masking each operand to its SEW.
+	wire div_signed = bits[26];
+	wire div_remainder = bits[27];
+	wire lhs_negative = div_signed && signed_lhs[XLEN-1];
+	wire rhs_negative = div_signed && signed_rhs[XLEN-1];
+	wire UIntX dividend = lhs_negative ? -UIntX'(signed_lhs) : lhs;
+	wire UIntX divisor = rhs_negative ? -UIntX'(signed_rhs) : rhs;
+	logic div_reply;
+	UIntX div_quotient_bits, div_remainder_bits;
+	divunit #(.WIDTH(XLEN)) lane_divider (
+		.clk(clk), .rst(rst),
+		.valid(valid && state == Run && divrem && lane_enabled),
+		.dividend(dividend), .divisor(divisor), .rvalid(div_reply),
+		.quotient(div_quotient_bits), .remainder(div_remainder_bits)
+	);
+	wire div_negate = div_remainder ? lhs_negative : (rhs != '0 && (lhs_negative != rhs_negative));
+	wire UIntX div_magnitude = div_remainder ? div_remainder_bits : div_quotient_bits;
+	wire UIntX div_result = div_negate ? -div_magnitude : div_magnitude;
+	wire [127:0] div_bits = 128'(div_result & dest_elem_mask) << dest_bit_offset;
+
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	assign element_request = state == MemIssue || state == MemWait;
 	assign element_start = state == MemIssue;
@@ -357,10 +379,11 @@ module vector_intunit (
 					else state <= Run;
 				end
 				Run: begin
+					if (divrem && lane_enabled) state <= DivWait;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
-					if (memory_op && lane_enabled) state <= MemIssue;
-					else begin
+					else if (memory_op && lane_enabled) state <= MemIssue;
 `endif
+					else begin
 						// Keeping old values is legal even under an agnostic policy.
 						if (lane_enabled) begin
 							if (mask_scan) begin
@@ -376,8 +399,16 @@ module vector_intunit (
 						else element <= element + 7'd1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 						if (linear_mem) linear_addr <= next_linear_addr;
-					end
 `endif
+					end
+				end
+				DivWait: if (div_reply) begin
+					vregs[write_reg] <= (vregs[write_reg] & ~write_mask) | div_bits;
+					if (last_element) state <= Done;
+					else begin
+						element <= element + 7'd1;
+						state <= Run;
+					end
 				end
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 				MemSeek: begin

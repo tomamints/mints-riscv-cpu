@@ -1,0 +1,12 @@
+vle32.v
+vle32ff.v
+vse32.v
+vloxei32.v
+vluxei32.v
+vlseg2e32.v
+vsseg2e32.v
+vlsseg3e32.v
+vssseg3e32.v
+vluxseg3ei32.v
+vsoxseg3ei32.v
+vlseg2e32ff.v

@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     parser.add_argument("--svpbmt", action="store_true")
@@ -23,7 +23,8 @@ def main():
     rva23dev = args.profile in ("rv64rva23dev", "rv64rva23scalar")
     rva23extra = args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
-    vector_probe = args.profile == "rv64zvbbprobe"
+    vls_probe = args.profile == "rv64vls32probe"
+    vector_probe = vls_probe or args.profile == "rv64zvbbprobe"
     fp_enabled = scalar_enabled or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or args.profile == "rv64zfhmin"
     zfa_enabled = scalar_enabled or args.profile == "rv64zfa"
@@ -141,10 +142,12 @@ def main():
         config_path = output / "mints-rv64.yaml"
         dependencies = ("Zvbb", "Zvkb", "Zve32x", "Zve64x", "Zvl32b", "Zvl64b", "Zvl128b")
         declarations = "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in dependencies)
-        vector_params = (here / "zvbb-probe-params.inc").read_text()
+        vector_params = (here / "vector-probe-params.inc").read_text()
         text = config_path.read_text().replace("implemented_extensions:\n", "implemented_extensions:\n" + declarations)
         config_path.write_text(text.replace("params:\n", "params:\n" + vector_params, 1)
                                .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental Zvbb probe"))
+        if vls_probe:
+            shutil.copyfile(here / "vls32-probe-cases.txt", output / "vls32-probe-cases.txt")
 
     if scalar_enabled:
         config_path = output / "mints-rv64.yaml"

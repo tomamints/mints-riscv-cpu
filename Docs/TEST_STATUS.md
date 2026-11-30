@@ -1105,7 +1105,12 @@ memory values confirm that the faulting segment is replayed but its
 predecessor is not. Additional segment FOF checks cover silent trimming
 after a complete segment and a trap in the second field of segment zero.
 
-Verilator passes **23/23** with the default RAM model and **23/23** with a
+The `vector_div` case checks signed and unsigned vector division and
+remainder at SEW 8/16/32/64, including zero divisors, the minimum signed
+integer divided by -1, masking and forwarding a scalar divisor.
+The vector unit uses an instance of the existing iterative divider.
+
+Verilator passes **24/24** with the default RAM model and **24/24** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1113,7 +1118,7 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same eighteen ELFs listed in
+Spike 1.1.1-dev and Sail 0.16 both pass the same nineteen ELFs listed in
 the reference commands below. MiNTs and Spike also pass `mask_source`
 and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
 `mask_source`; the specification's overlap rule applies to vector
@@ -1132,7 +1137,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
 stride strided_fault_load strided_fault_store mask_alu indexed first_fault indexed_fault_load indexed_fault_store
-segment segment_fault_load segment_fault_store"
+segment segment_fault_load segment_fault_store vector_div"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
@@ -1166,6 +1171,22 @@ complete V/Zve64x support or full Zvkt timing conformance.
 
 ```sh
 ACT4_PROFILE=rv64zvbbprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
+```
+
+### Selected upstream vector memory tests
+
+`ACT4_PROFILE=rv64vls32probe` runs the fixed list of 12 tests in
+`tools/act4/vls32-probe-cases.txt` from the pinned upstream Vls32 suite.
+It includes regular and fault-only-first loads, indexed transfers and
+unit-stride, strided and indexed segment forms. It is not the complete
+Vls32 suite. The selected ELFs pass **12/12** in the normal and
+delayed-memory configurations. Before vector integer
+division/remainder was added the same ELFs passed **8/12**, with four
+of the indexed fixtures trapping on `vremu.vx` in their setup code.
+Those cases now reach and pass the transfer checks.
+
+```sh
+ACT4_PROFILE=rv64vls32probe TEST_TIMEOUT=30 bash tools/run-act4.sh
 ```
 
 ## Main-memory and trap-value audit
