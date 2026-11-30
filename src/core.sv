@@ -855,6 +855,9 @@ module core (
 	);
 
 	assign mems_fp_fflags_set =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		mems_vector_commit && mems_vector_fp ? vector_fp_flags :
+`endif
 		(mems_fp_accept && fp_uses_fpu(mems_ctrl.fp_op))
 		? (
 `ifdef SVCPU_EXPERIMENTAL_ZFA
@@ -876,23 +879,65 @@ module core (
 `endif
 		.rm(mems_fp_rm), .result(mems_fp_cvt_result), .flags(mems_fp_cvt_flags)
 	);
+	// Vector and scalar execution serialize at MEM, so both can use this
+	// instance. The vector sequencer presents exactly one lane per cycle.
+	UInt64 fpu_a, fpu_b, fpu_c;
+	logic fpu_single, fpu_subtract, fpu_multiply, fpu_fused;
+	logic fpu_sign, fpu_minmax, fpu_compare, fpu_class;
+	logic [1:0] fpu_fma_signs;
+	logic [2:0] fpu_subop;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP;
+	wire [5:0] vector_fp_funct = mems_inst_bits[31:26];
+	wire vector_fp_reverse = vector_fp_funct == 6'h27;
+	wire vector_fp_fused = vector_fp_funct[5:3] == 3'b101;
+	wire vector_fp_dest_factor = vector_fp_fused && !vector_fp_funct[2];
+	wire vector_fp_class = vector_fp_funct == 6'h13;
+	logic vector_fp_single;
+	UInt64 vector_fp_lhs, vector_fp_rhs, vector_fp_old_dest;
+	logic [4:0] vector_fp_flags;
+	wire UInt64 vector_fp_second = mems_inst_bits[14] ?
+		fp_regfile[mems_inst_bits[19:15]] : vector_fp_rhs;
+`endif
+	always_comb begin
+		fpu_a = mems_fp_raw;
+		fpu_b = fp_regfile[mems_inst_bits[24:20]];
+		fpu_c = fp_regfile[mems_inst_bits[31:27]];
+		fpu_single = fp_is_single(mems_ctrl.fp_op);
+		fpu_subtract = mems_ctrl.fp_op inside {FP_FSUB_S, FP_FSUB_D};
+		fpu_multiply = fp_is_multiply(mems_ctrl.fp_op);
+		fpu_fused = fp_is_fused(mems_ctrl.fp_op);
+		fpu_fma_signs = fp_fma_signs(mems_ctrl.fp_op);
+		fpu_sign = fp_is_sign(mems_ctrl.fp_op);
+		fpu_minmax = fp_is_minmax(mems_ctrl.fp_op);
+		fpu_compare = fp_is_cmp(mems_ctrl.fp_op);
+		fpu_class = fp_is_class(mems_ctrl.fp_op);
+		fpu_subop = mems_ctrl.funct3;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		if (mems_vector_fp) begin
+			fpu_a = vector_fp_reverse ? vector_fp_second :
+				(vector_fp_dest_factor ? vector_fp_old_dest : vector_fp_lhs);
+			fpu_b = vector_fp_reverse ? vector_fp_lhs : vector_fp_second;
+			fpu_c = vector_fp_dest_factor ? vector_fp_lhs : vector_fp_old_dest;
+			fpu_single = vector_fp_single;
+			fpu_subtract = vector_fp_funct == 6'h02 || vector_fp_reverse;
+			fpu_multiply = vector_fp_funct == 6'h24;
+			fpu_fused = vector_fp_fused;
+			fpu_fma_signs = {vector_fp_funct[0], vector_fp_funct[1] ^ vector_fp_funct[0]};
+			fpu_sign = vector_fp_funct inside {6'h08, 6'h09, 6'h0a};
+			fpu_minmax = vector_fp_funct inside {6'h04, 6'h06};
+			fpu_compare = 1'b0;
+			fpu_class = vector_fp_class;
+			fpu_subop = fpu_minmax ? {2'b0, vector_fp_funct[1]} : {1'b0, vector_fp_funct[1:0]};
+		end
+`endif
+	end
 	fp_arith fpu (
-		.a(mems_fp_raw),
-		.b(fp_regfile[mems_inst_bits[24:20]]),
-		.c(fp_regfile[mems_inst_bits[31:27]]),
-		.single_precision(fp_is_single(mems_ctrl.fp_op)),
-		.subtract(mems_ctrl.fp_op inside {FP_FSUB_S, FP_FSUB_D}),
-		.multiply(fp_is_multiply(mems_ctrl.fp_op)),
-		.fused(fp_is_fused(mems_ctrl.fp_op)),
-		.fma_signs(fp_fma_signs(mems_ctrl.fp_op)),
-		.sign_inject(fp_is_sign(mems_ctrl.fp_op)),
-		.minmax(fp_is_minmax(mems_ctrl.fp_op)),
-		.compare(fp_is_cmp(mems_ctrl.fp_op)),
-		.classify(fp_is_class(mems_ctrl.fp_op)),
-		.subop(mems_ctrl.funct3),
-		.rm(mems_fp_rm),
-		.result(mems_fp_arith),
-		.int_result(mems_fp_int_result),
+		.a(fpu_a), .b(fpu_b), .c(fpu_c), .single_precision(fpu_single),
+		.subtract(fpu_subtract), .multiply(fpu_multiply), .fused(fpu_fused),
+		.fma_signs(fpu_fma_signs), .sign_inject(fpu_sign), .minmax(fpu_minmax),
+		.compare(fpu_compare), .classify(fpu_class), .subop(fpu_subop),
+		.rm(mems_fp_rm), .result(mems_fp_arith), .int_result(mems_fp_int_result),
 		.flags(mems_fp_flags)
 	);
 `endif
@@ -988,6 +1033,12 @@ module core (
 		.vtype(vector_vtype),
 		.vl(vector_vl),
 		.vstart(vector_vstart),
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		.fp_single(vector_fp_single),
+		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
+		.fp_result(vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith),
+		.fp_lane_flags(mems_fp_flags), .fp_flags_acc(vector_fp_flags),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		.stride(memq_rdata.rs2_data),
 		.element_request(vector_element_request),

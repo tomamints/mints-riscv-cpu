@@ -1,0 +1,261 @@
+/* Shared scalar/vector FP datapath and per-instruction flag accumulation. */
+.option norvc
+.option norelax
+
+.macro check reg, value
+    li t6, \value
+    bne \reg, t6, fail
+.endm
+
+.macro word_at offset, expected
+    lwu t0, \offset(a3)
+    check t0, \expected
+.endm
+
+.macro four w0, w1, w2, w3
+    vse32.v v24, (a3)
+    fence rw, rw
+    word_at 0, \w0
+    word_at 4, \w1
+    word_at 8, \w2
+    word_at 12, \w3
+.endm
+
+.macro splat reg, value
+    li t0, \value
+    vmv.v.x \reg, t0
+.endm
+
+.macro fma op, expect
+    splat v24, 0x40a00000
+    \op v24, v16, v8
+    four \expect, \expect, \expect, \expect
+.endm
+
+.macro expect_trap here, next
+    la s0, \here
+    la s1, \next
+    lwu s2, 0(s0)
+.endm
+
+.section .text.init,"ax"
+.globl _start
+_start:
+    la t0, trap
+    csrw mtvec, t0
+    li t0, 0x2200
+    csrs mstatus, t0
+    li s3, 0
+    la a3, output
+
+#if defined(TEST_arith)
+    la a1, float32_a
+    la a2, float32_b
+    csrwi fcsr, 0
+    vsetivli zero, 4, e32, m1, tu, mu
+    vle32.v v8, (a1)
+    vle32.v v16, (a2)
+    vfadd.vv v24, v8, v16
+    four 0x40600000, 0x3f800000, 0x40600000, 0x00000000
+    vfsub.vv v24, v8, v16
+    four 0xbf000000, 0xc0a00000, 0x40900000, 0x00000000
+    vfmul.vv v24, v8, v16
+    four 0x40400000, 0xc0c00000, 0xc0000000, 0x80000000
+    vfmin.vv v24, v8, v16
+    four 0x3fc00000, 0xc0000000, 0xbf000000, 0x80000000
+    vfmax.vv v24, v8, v16
+    four 0x40000000, 0x40400000, 0x40800000, 0x00000000
+    vfsgnj.vv v24, v8, v16
+    four 0x3fc00000, 0x40000000, 0xc0800000, 0x80000000
+    vfsgnjn.vv v24, v8, v16
+    four 0xbfc00000, 0xc0000000, 0x40800000, 0x00000000
+    vfsgnjx.vv v24, v8, v16
+    four 0x3fc00000, 0xc0000000, 0xc0800000, 0x80000000
+    vfclass.v v24, v8
+    four 64, 2, 64, 16
+
+    li t0, 0x40000000
+    fmv.w.x ft0, t0
+    vfadd.vf v24, v8, ft0
+    four 0x40600000, 0, 0x40c00000, 0x40000000
+    vfrsub.vf v24, v8, ft0
+    four 0x3f000000, 0x40800000, 0xc0000000, 0x40000000
+    /* The same unboxed bits must be treated as a quiet NaN. */
+    fmv.d.x ft0, t0
+    vfadd.vf v24, v8, ft0
+    four 0x7fc00000, 0x7fc00000, 0x7fc00000, 0x7fc00000
+    csrr t0, fflags
+    check t0, 0
+
+    splat v8, 0x40000000
+    splat v16, 0x40400000
+    fma vfmacc.vv, 0x41300000
+    fma vfnmacc.vv, 0xc1300000
+    fma vfmsac.vv, 0x3f800000
+    fma vfnmsac.vv, 0xbf800000
+    fma vfmadd.vv, 0x41880000
+    fma vfnmadd.vv, 0xc1880000
+    fma vfmsub.vv, 0x41500000
+    fma vfnmsub.vv, 0xc1500000
+    splat v8, 0x3f800001
+    splat v16, 0x3f7ffffe
+    splat v24, 0xbf800000
+    vfmacc.vv v24, v16, v8
+    four 0xa8800000, 0xa8800000, 0xa8800000, 0xa8800000
+
+    /* F64 lanes span more than one register at m2. */
+    vsetivli zero, 4, e64, m2, tu, mu
+    la a1, float64_a
+    la a2, float64_b
+    vle64.v v8, (a1)
+    vle64.v v16, (a2)
+    vfadd.vv v24, v8, v16
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x400c000000000000
+    ld t0, 16(a3)
+    check t0, 0x400c000000000000
+    ld t0, 24(a3)
+    check t0, 0
+    li t0, 0x4000000000000000
+    fmv.d.x ft0, t0
+    vfmul.vf v24, v8, ft0
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x4008000000000000
+    ld t0, 8(a3)
+    check t0, 0xc010000000000000
+    ld t0, 16(a3)
+    check t0, 0x4020000000000000
+    j pass
+
+#elif defined(TEST_flags)
+    la a1, flag_a
+    la a2, flag_b
+    vsetivli zero, 4, e32, m1, tu, mu
+    vle32.v v8, (a1)
+    vle32.v v16, (a2)
+    splat v24, -1
+    li t0, 6
+    vmv.s.x v0, t0
+    csrwi fcsr, 8                   /* Preserve an existing DZ flag. */
+    li t0, 0x6000
+    csrc mstatus, t0
+    li t0, 0x2000
+    csrs mstatus, t0                /* FS Initial, VS enabled. */
+    vfmul.vv v24, v8, v16, v0.t
+    csrr t0, fflags
+    check t0, 13                    /* DZ | OF | NX, not NV from masked lane. */
+    csrr t0, mstatus
+    srli t0, t0, 13
+    andi t0, t0, 3
+    check t0, 3
+    four 0xffffffff, 0x7f800000, 0x3f800000, 0xffffffff
+    vfmul.vv v24, v8, v16
+    csrr t0, fflags
+    check t0, 29                   /* NV from 0 * infinity is now observed. */
+    four 0x7fc00000, 0x7f800000, 0x3f800000, 0
+
+    /* Exactly half an ulp rounds differently under RNE and RUP. */
+    csrwi fcsr, 0
+    splat v8, 0x3f800000
+    splat v16, 0x33800000
+    vfadd.vv v24, v8, v16
+    four 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000
+    csrr t0, fflags
+    check t0, 1
+    csrwi frm, 3
+    vfadd.vv v24, v8, v16
+    four 0x3f800001, 0x3f800001, 0x3f800001, 0x3f800001
+    csrr t0, fflags
+    check t0, 1
+
+    /* Active length zero retires without evaluating any lane. */
+    csrwi fcsr, 0
+    vsetivli zero, 0, e32, m1, tu, mu
+    vfadd.vv v24, v8, v16
+    csrr t0, fflags
+    check t0, 0
+    j pass
+
+#elif defined(TEST_policy)
+    vsetivli zero, 1, e32, m1, tu, mu
+    li t0, 0x6000
+    csrc mstatus, t0
+    expect_trap fp_off, after_fp_off
+fp_off:
+    vfadd.vv v24, v8, v16
+    j fail
+after_fp_off:
+    li t0, 0x2000
+    csrs mstatus, t0
+    csrwi frm, 7
+    expect_trap bad_rm, after_rm
+bad_rm:
+    vfadd.vv v24, v8, v16
+    j fail
+after_rm:
+    csrwi frm, 0
+    vsetivli zero, 1, e16, m1, tu, mu
+    expect_trap small_sew, after_small
+small_sew:
+    vfadd.vv v24, v8, v16
+    j fail
+after_small:
+    vsetivli zero, 1, e32, m1, tu, mu
+    li t0, 0x600
+    csrc mstatus, t0
+    expect_trap vs_off, after_vs_off
+vs_off:
+    vfadd.vv v24, v8, v16
+    j fail
+after_vs_off:
+    check s3, 4
+    csrr t0, fflags
+    check t0, 0
+    j pass
+#else
+#error select a floating point vector test
+#endif
+
+.balign 4
+trap:
+#if defined(TEST_policy)
+    csrr t0, mcause
+    check t0, 2
+    csrr t0, mepc
+    bne t0, s0, fail
+    csrr t0, mtval
+    bne t0, s2, fail
+    addi s3, s3, 1
+    csrw mepc, s1
+    mret
+#endif
+fail:
+    li a0, 3
+    j report
+pass:
+    li a0, 1
+report:
+    la t0, tohost
+    sw a0, 0(t0)
+    j report
+
+.section .data,"aw"
+.balign 16
+float32_a: .word 0x3fc00000, 0xc0000000, 0x40800000, 0
+float32_b: .word 0x40000000, 0x40400000, 0xbf000000, 0x80000000
+float64_a: .dword 0x3ff8000000000000, 0xc000000000000000, 0x4010000000000000, 0
+float64_b: .dword 0x4000000000000000, 0x4008000000000000, 0xbfe0000000000000, 0x8000000000000000
+flag_a: .word 0x7f800000, 0x7f7fffff, 0x3f800000, 0
+flag_b: .word 0, 0x40000000, 0x3f800000, 0
+output: .space 32
+
+.section .tohost,"aw"
+.balign 8
+.globl tohost
+tohost: .dword 0
+.globl fromhost
+fromhost: .dword 0

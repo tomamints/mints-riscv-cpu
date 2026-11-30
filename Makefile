@@ -62,6 +62,11 @@ EXPERIMENTAL_ZICCLSM ?= 0
 EXPERIMENTAL_VECTOR_CFG ?= 0
 EXPERIMENTAL_VECTOR_INT ?= 0
 EXPERIMENTAL_VECTOR_LDST ?= 0
+EXPERIMENTAL_VECTOR_FP ?= 0
+ifeq ($(EXPERIMENTAL_VECTOR_FP),1)
+override EXPERIMENTAL_VECTOR_LDST = 1
+override EXPERIMENTAL_RV64GC = 1
+endif
 ifeq ($(EXPERIMENTAL_VECTOR_LDST),1)
 override EXPERIMENTAL_VECTOR_INT = 1
 endif
@@ -72,7 +77,7 @@ EXPERIMENTAL_ZAWRS ?= 0
 EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -511,6 +516,20 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-ldst --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-ldst -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-vector-fp
+test-rv64-vector-fp: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_VECTOR_FP)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-fp
+	set -e; for name in arith flags policy; do \
+		elf=$(TEST_BUILD_DIR)/rv64-vector-fp/$$name.elf; \
+		$(RISCV_GCC) -march=rv64gcv_zicsr -mabi=lp64d -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_vector_fp.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-fp --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-fp -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-zvkt-slice-timing
 test-zvkt-slice-timing: $(SIM) bootrom-build

@@ -51,6 +51,9 @@ package corectrl;
 		VINT_ROL, VINT_ROR, VINT_WSLL, VINT_SLIDEUP,
 		VINT_MASK_CMP, VINT_MASK_LOGIC, VINT_MASK_FIRST, VINT_MASK_COUNT, VINT_DIVREM,
 		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		, VINT_FP
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
 `endif
@@ -85,6 +88,19 @@ package corectrl;
 		end
 `endif
 		if (bits[6:0] != OP_VECTOR) return VINT_NONE;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		if (bits[14:12] == 3'b001 || bits[14:12] == 3'b101) begin
+			case (bits[31:26])
+				6'h00, 6'h02, 6'h04, 6'h06, 6'h08, 6'h09, 6'h0a, 6'h24,
+				6'h28, 6'h29, 6'h2a, 6'h2b, 6'h2c, 6'h2d, 6'h2e, 6'h2f:
+					return VINT_FP;
+				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
+				6'h13: if (bits[14:12] == 3'b001 && bits[19:15] == 5'd16)
+					return VINT_FP; // vfclass.v
+				default: ;
+			endcase
+		end
+`endif
 		if (bits[14:12] == 3'b010 && bits[31:29] == 3'b000) return VINT_REDUCE;
 		if (vv && (bits[31:26] == 6'h30 || bits[31:26] == 6'h31)) return VINT_WREDUCE;
 		if (bits[14:12] == 3'b010 || bits[14:12] == 3'b110) begin

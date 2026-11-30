@@ -275,12 +275,17 @@ module csrunit (
 	localparam logic [11:0] FRM_ADDR = 12'h002;
 	localparam logic [11:0] FCSR_ADDR = 12'h003;
 	logic [7:0] fcsr;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	wire vector_fp_op = ctrl.vector_int_op == VINT_FP;
+`else
+	wire vector_fp_op = 1'b0;
+`endif
 	wire expt_fp_off = (mstatus[14:13] == 2'b00) &&
-		((ctrl.is_csr && csr_is_fp(csr_addr)) || ctrl.fp_op != FP_NONE);
+		((ctrl.is_csr && csr_is_fp(csr_addr)) || ctrl.fp_op != FP_NONE || vector_fp_op);
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
-	assign fp_rm = (ctrl.funct3 == 3'b111) ? fcsr[7:5] : ctrl.funct3;
+	assign fp_rm = (ctrl.funct3 == 3'b111 || vector_fp_op) ? fcsr[7:5] : ctrl.funct3;
 	// Reserved static/dynamic encodings trap without modifying FP state.
-	wire expt_fp_rm = fp_uses_rm(ctrl.fp_op) && (fp_rm > 3'd4);
+	wire expt_fp_rm = (fp_uses_rm(ctrl.fp_op) || vector_fp_op) && (fp_rm > 3'd4);
 `endif
 `else
 	wire expt_fp_off = 1'b0;

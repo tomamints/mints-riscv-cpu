@@ -15,6 +15,13 @@ module vector_intunit (
 	input UIntX vtype,
 	input logic [7:0] vl,
 	input logic [6:0] vstart,
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	output logic fp_single,
+	output UInt64 fp_lhs, fp_rhs, fp_old_dest,
+	input UInt64 fp_result,
+	input logic [4:0] fp_lane_flags,
+	output logic [4:0] fp_flags_acc,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 	input UIntX stride,
 	output logic element_request,
@@ -46,10 +53,17 @@ module vector_intunit (
 	wire memory_op = vector_is_memory(op);
 	wire divrem = op == VINT_DIVREM;
 	wire multiply = op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL || op == VINT_WMAC;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	wire vec_fp = op == VINT_FP;
+	wire fp_vector_rhs = bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
+`else
+	wire vec_fp = 1'b0;
+	wire fp_vector_rhs = 1'b0;
+`endif
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE;
 	wire red_widen = op == VINT_WREDUCE;
 	wire vv = !memory_op && !reduction &&
-		((divrem || multiply) ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
+		(vec_fp ? fp_vector_rhs : (divrem || multiply) ? bits[14:12] == 3'b010 : bits[14:12] == 3'b000);
 	wire vi = !memory_op && bits[14:12] == 3'b011;
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire mask_cmp = op == VINT_MASK_CMP;
@@ -156,7 +170,7 @@ module vector_intunit (
 		(widen && (sew == 2'd3 || group_size == 5'd8 || bad_widen_overlap(vs2) ||
 			(vv && bad_widen_overlap(vs1)))) ||
 		((mask_scan || reduction) && vstart != 0) ||
-		(red_widen && sew == 2'd3) ||
+		(red_widen && sew == 2'd3) || (vec_fp && sew < 2'd2) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		(mask_cmp && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
@@ -249,6 +263,9 @@ module vector_intunit (
 	logic [XLEN-1:0] elem_result;
 	always_comb begin
 		case (op)
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+			VINT_FP: elem_result = fp_result;
+`endif
 			VINT_MOV: elem_result = rhs;
 			VINT_SLIDEUP: elem_result = lhs;
 			VINT_INDEX: elem_result = UIntX'(element);
@@ -344,6 +361,13 @@ module vector_intunit (
 	wire mul_lhs_negative = mul_signed_lhs && signed_lhs[XLEN-1];
 	wire mul_rhs_negative = mul_signed_rhs && signed_rhs[XLEN-1];
 	wire UIntX lane_old_dest = UIntX'(vregs[write_reg] >> dest_bit_offset) & dest_elem_mask;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	assign fp_single = sew == 2'd2;
+	assign fp_lhs = fp_single ? {32'hffff_ffff, lhs[31:0]} : lhs;
+	assign fp_rhs = fp_single ? {32'hffff_ffff, rhs[31:0]} : rhs;
+	assign fp_old_dest = fp_single ? {32'hffff_ffff, lane_old_dest[31:0]} : lane_old_dest;
+`endif
+
 	wire UIntX mul_op1 = mac_uses_dest_as_factor ? lane_old_dest :
 		(mul_lhs_negative ? -UIntX'(signed_lhs) : lhs);
 	wire UIntX mul_op2 = mul_rhs_negative ? -UIntX'(signed_rhs) : rhs;
@@ -409,6 +433,9 @@ module vector_intunit (
 			element <= '0;
 			mask_scan_result <= '0;
 			red_acc <= '0;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+			fp_flags_acc <= '0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			linear_addr <= '0;
 			field <= '0;
@@ -421,6 +448,9 @@ module vector_intunit (
 			case (state)
 				Idle: begin
 					element <= vstart;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+					fp_flags_acc <= '0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					trim_pending <= 1'b0;
 					field <= '0;
@@ -456,6 +486,9 @@ module vector_intunit (
 					end else begin
 						// Keeping old values is legal even under an agnostic policy.
 						if (lane_enabled) begin
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+							if (vec_fp) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
+`endif
 							if (mask_scan) begin
 								if (src_mask_left) begin
 									if (op == VINT_MASK_COUNT) mask_scan_result <= mask_scan_result + 8'd1;
