@@ -98,10 +98,57 @@ module csrunit (
 `else
 	localparam UIntX VS_WMASK = '0;
 `endif
-	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK | VS_WMASK;
+
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	localparam logic [11:0] VSSTATUS_ADDR = 12'h200, VSIE_ADDR = 12'h204,
+		VSTVEC_ADDR = 12'h205, VSSCRATCH_ADDR = 12'h240, VSEPC_ADDR = 12'h241,
+		VSCAUSE_ADDR = 12'h242, VSTVAL_ADDR = 12'h243, VSIP_ADDR = 12'h244,
+		VSATP_ADDR = 12'h280, HSTATUS_ADDR = 12'h600, HEDELEG_ADDR = 12'h602,
+		HIDELEG_ADDR = 12'h603, HIE_ADDR = 12'h604, HTIMEDELTA_ADDR = 12'h605,
+		HCOUNTEREN_ADDR = 12'h606, HGEIE_ADDR = 12'h607, HTVAL_ADDR = 12'h643,
+		HIP_ADDR = 12'h644, HVIP_ADDR = 12'h645, HTINST_ADDR = 12'h64a,
+		HGATP_ADDR = 12'h680, HGEIP_ADDR = 12'he12,
+		MTINST_ADDR = 12'h34a, MTVAL2_ADDR = 12'h34b;
+	localparam UIntX H_STATUS_MASK = UIntX'(64'h0070_01c0); // VTSR, VTW, VTVM, SPVP, SPV, GVA
+	localparam UIntX H_VSXL = UIntX'(2) << 32;
+	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff);
+	localparam UIntX H_MSTATUS_MASK = (UIntX'(1) << 39) | (UIntX'(1) << 38); // MPV, GVA
+	localparam UIntX H_MEDELEG_MASK = (UIntX'(1) << 10) | (UIntX'(1) << 22);
+	localparam UIntX H_IRQ_MASK = UIntX'(64'h444); // VSEI, VSTI, VSSI
+	localparam UIntX H_VSSIP_MASK = UIntX'(4);
+	localparam UIntX H_VS_ECALL = UIntX'(10), H_VIRTUAL_INSTRUCTION = UIntX'(22);
+	logic guest_active;
+	UIntX hstatus, hedeleg, hideleg, htimedelta, hvip;
+	UInt32 hcounteren;
+	UIntX vsstatus, vstvec, vsscratch, vsepc, vscause, vstval;
+	UIntX vsstatus_read;
+	always_comb begin
+		vsstatus_read = vsstatus;
+		vsstatus_read[XLEN-1] =
+			((FP_FS_WMASK != 0) && vsstatus[14:13] == 2'b11) ||
+			((VS_WMASK != 0) && vsstatus[10:9] == 2'b11);
+	end
+	logic [11:0] csr_access_addr;
+	always_comb begin
+		csr_access_addr = csr_addr;
+		if (guest_active) begin
+			case (csr_addr)
+				SSTATUS, SIE, STVEC, SSCRATCH, SEPC, SCAUSE, STVAL, SIP, SATP:
+					csr_access_addr = {4'h2, csr_addr[7:0]};
+				default: ;
+			endcase
+		end
+	end
+`else
+	localparam UIntX H_MSTATUS_MASK = '0, H_MEDELEG_MASK = '0, H_IRQ_MASK = '0;
+	localparam UIntX H_VSSIP_MASK = '0;
+	wire guest_active = 1'b0;
+	wire [11:0] csr_access_addr = csr_addr;
+`endif
+	localparam UIntX MSTATUS_WMASK = UIntX'(64'h0000_0000_007e_19aa) | FP_FS_WMASK | VS_WMASK | H_MSTATUS_MASK;
 	localparam UIntX MTVEC_WMASK  = 64'hffff_ffff_ffff_fffd; //MTVECは[1:0]はMODE設定
-	// Delegatable causes implemented by this M/S/U, Sv39 core: 0–9, 12, 13, 15.
-	localparam UIntX MEDELEG_WMASK = UIntX'(64'h0000_0000_0000_b3ff);
+	// The optional guest slice adds VS ECALL and virtual-instruction causes.
+	localparam UIntX MEDELEG_WMASK = UIntX'(64'h0000_0000_0000_b3ff) | H_MEDELEG_MASK;
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 	localparam UIntX LCOFI_MASK = UIntX'(1) << 13;
 	localparam UIntX HPM_ENABLE_MASK = UIntX'(64'h78); // counters 3–6
@@ -117,7 +164,7 @@ module csrunit (
 	localparam UIntX MCAUSE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MTVAL_WMASK  = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MIP_WMASK  = UIntX'(64'h0000_0000_0000_0222) | LCOFI_MASK;
-	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa) | LCOFI_MASK;
+	localparam UIntX MIE_WMASK  = UIntX'(64'h0000_0000_0000_0aaa) | LCOFI_MASK | H_IRQ_MASK;
 	localparam UIntX MCYCLE_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX MINSTRET_WMASK = 64'hffff_ffff_ffff_ffff;
 	localparam UIntX SSTATUS_WMASK  = UIntX'(64'h0000_0000_000c_0122) | FP_FS_WMASK | VS_WMASK;
@@ -177,7 +224,7 @@ module csrunit (
 `endif
 
 	wire is_sfence_vma = inst_is_sfence_vma(inst_bits) || inst_is_sinval_vma(inst_bits);
-	wire expt_translation_priv = mode == U &&
+	wire expt_translation_priv = mode == U && !guest_active &&
 		(is_sfence_vma || inst_is_svinval_order(inst_bits));
 
 `ifdef SVCPU_EXPERIMENTAL_SSTC
@@ -283,7 +330,11 @@ module csrunit (
 `else
 	wire vector_fp_op = 1'b0;
 `endif
-	wire expt_fp_off = (mstatus[14:13] == 2'b00) &&
+	wire expt_fp_off = (mstatus[14:13] == 2'b00
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		|| (guest_active && vsstatus[14:13] == 2'b00)
+`endif
+		) &&
 		((ctrl.is_csr && csr_is_fp(csr_addr)) || ctrl.fp_op != FP_NONE || vector_fp_op);
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 	assign fp_rm = (ctrl.funct3 == 3'b111 || vector_fp_op) ? fcsr[7:5] : ctrl.funct3;
@@ -313,7 +364,11 @@ module csrunit (
 			addr == VCSR_ADDR || addr == VL_ADDR || addr == VTYPE_ADDR || addr == VLENB_ADDR;
 	endfunction
 
-	wire expt_vector_state = mstatus[10:9] == 2'b00 &&
+	wire expt_vector_state = (mstatus[10:9] == 2'b00
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		|| (guest_active && vsstatus[10:9] == 2'b00)
+`endif
+		) &&
 		(inst_is_vset(ctrl) || inst_is_vint(ctrl) || (ctrl.is_csr && csr_is_vector(csr_addr)));
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
 	assign vector_vtype = vtype;
@@ -356,7 +411,11 @@ module csrunit (
 		csr_write_en && (csr_addr[11:10] == 2'b11);
 
 	logic expt_csr_priv_violation;
-	assign expt_csr_priv_violation = is_wsc && (csr_addr[9:8] > mode);
+	assign expt_csr_priv_violation = is_wsc && (csr_addr[9:8] > mode)
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		&& !(mode == S && !guest_active && csr_addr[9:8] == 2'b10)
+`endif
+		;
 
 	logic expt_zicntr_priv;
 	logic zicntr_denied_S;
@@ -376,14 +435,37 @@ module csrunit (
 	assign expt_zicntr_priv =
 		is_wsc &&
 		((mode == S && zicntr_denied_S) ||
-		 (mode == U && (zicntr_denied_S || zicntr_denied_U)));
+		 (mode == U && (zicntr_denied_S || (!guest_active && zicntr_denied_U))));
 
 	logic expt_trap_return_priv;
-	assign expt_trap_return_priv = (is_mret && mode < M) || (is_sret && (mode < S || (mode == S && mstatus_tsr)));
+	assign expt_trap_return_priv = (is_mret && mode < M) ||
+		(is_sret && !guest_active && (mode < S || (mode == S && mstatus_tsr)));
 	//attempt to execute trap return instruction in low privilege level
 
 	logic expt_tvm_priv;
-	assign expt_tvm_priv = mode == S && mstatus_tvm && (is_sfence_vma || (ctrl.is_csr && csr_addr == SATP));
+	assign expt_tvm_priv = mode == S && !guest_active && mstatus_tvm &&
+		(is_sfence_vma || (ctrl.is_csr && (csr_addr == SATP
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		|| csr_addr == HGATP_ADDR
+`endif
+		)));
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire h_csr_denied = is_wsc && csr_implemented && !expt_write_readonly_csr &&
+		(csr_addr[9:8] == 2'b10 || (mode == U && csr_addr[9:8] == 2'b01));
+	wire h_counter_denied = is_wsc && !csr_write_en && !zicntr_denied_S &&
+		(csr_addr == CYCLE || csr_addr == TIME || csr_addr == INSTRET || csr_is_hpmcounter) &&
+		(!hcounteren[csr_addr[4:0]] || (mode == U && zicntr_denied_U));
+	wire expt_virtual_instruction = guest_active &&
+		(h_csr_denied || h_counter_denied ||
+		(mode == S && ((is_sret && hstatus[22]) ||
+			(is_wfi && hstatus[21] && !mstatus[21]) ||
+			(hstatus[20] && (is_sfence_vma || (is_wsc && csr_addr == SATP))))) ||
+		(mode == U && (is_sret || is_sfence_vma || inst_is_svinval_order(inst_bits) ||
+			(is_wfi && !mstatus[21]))));
+	wire expt_guest_wfi = guest_active && is_wfi && mstatus[21];
+`else
+	wire expt_virtual_instruction = 1'b0, expt_guest_wfi = 1'b0;
+`endif
 
 	// RV64 with the existing I/M/A/C/S/U bits. Advertise F/D only in the GC simulator.
 	localparam logic [25:0] MISA_EXTENSIONS = 26'h141105
@@ -439,9 +521,18 @@ module csrunit (
 	endgenerate
 	assign pmpaddr_locked[7] = pmpcfg0[63];
 
+	`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	// Both guest stages are Bare. MPRV/MPV affect data only; M-mode
+	// instruction fetches already bypass the SATP translation path.
+	wire guest_data = guest_active || (mode == M && mstatus_mprv && mstatus[39] && mstatus_mpp != M);
+	assign satp_value = guest_data ? '0 : satp;
+	assign sstatus_sum = guest_data ? vsstatus[18] : mstatus[18];
+	assign sstatus_mxr = mstatus[19] || (guest_data && vsstatus[19]);
+`else
 	assign satp_value = satp;
 	assign sstatus_sum = mstatus[18];
 	assign sstatus_mxr = mstatus[19];
+`endif
 
 	// STIP comes from the compare only while STCE is enabled.
 	wire supervisor_timer_pending =
@@ -449,7 +540,11 @@ module csrunit (
 		menvcfg_stce ? (aclint.mtime >= stimecmp) :
 `endif
 		mip_reg[5];
-	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_08a8))) | {
+	assign mip = (mip_reg & ~(UIntX'(64'h0000_0000_0000_08a8))) |
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		hvip |
+`endif
+		{
 		{(XLEN - 12){1'b0}},
 		external_meip, // MEIP
 		1'b0, // 0
@@ -516,8 +611,8 @@ module csrunit (
 	logic menvcfg_fiom, senvcfg_fiom;
 
 	// Supervisor interrupt CSRs are the delegated views of MIP and MIE.
-	assign sip = mip & mideleg;
-	assign sie = mie & mideleg;
+	assign sip = mip & mideleg & ~H_IRQ_MASK;
+	assign sie = mie & mideleg & ~H_IRQ_MASK;
 
 	//Interrupt to M-mode
 	UIntX interrupt_pending_mmode;
@@ -538,28 +633,56 @@ module csrunit (
 
 	//Interrupt to S-mode
 	UIntX interrupt_pending_smode;
-	assign interrupt_pending_smode = sip & sie;
+	assign interrupt_pending_smode = (sip & sie)
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		| (hvip & mie & ~hideleg)
+`endif
+		;
 	logic raise_interrupt_smode;
-	assign raise_interrupt_smode = (mode < S || (mode == S && mstatus_sie)) && interrupt_pending_smode != 0;
+	assign raise_interrupt_smode = (guest_active || mode < S || (mode == S && mstatus_sie)) &&
+		interrupt_pending_smode != 0;
+
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire UIntX guest_pending = hvip & mie & hideleg;
+	wire raise_interrupt_vs = guest_active && (mode == U || vsstatus[1]) && guest_pending != 0;
+	wire UIntX interrupt_cause_vs =
+		guest_pending[10] ? SUPERVISOR_EXTERNAL_INTERRUPT :
+		guest_pending[2] ? SUPERVISOR_SOFTWARE_INTERRUPT : SUPERVISOR_TIMER_INTERRUPT;
+`else
+	wire raise_interrupt_vs = 1'b0;
+`endif
 
 	UIntX interrupt_cause_smode;
 	assign interrupt_cause_smode =
 		interrupt_pending_smode[9] ? SUPERVISOR_EXTERNAL_INTERRUPT :
 		interrupt_pending_smode[1] ? SUPERVISOR_SOFTWARE_INTERRUPT :
 		interrupt_pending_smode[5] ? SUPERVISOR_TIMER_INTERRUPT :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		interrupt_pending_smode[10] ? SUPERVISOR_EXTERNAL_INTERRUPT + UIntX'(1) :
+		interrupt_pending_smode[2] ? SUPERVISOR_SOFTWARE_INTERRUPT + UIntX'(1) :
+		interrupt_pending_smode[6] ? SUPERVISOR_TIMER_INTERRUPT + UIntX'(1) :
+`endif
 		interrupt_pending_smode[13] ? LCOFI_CAUSE :
 							UIntX'(0);
 
 
 		//Interrupt
 	logic raise_interrupt;
-	assign raise_interrupt = valid && can_intr && (raise_interrupt_mmode || raise_interrupt_smode);
+	assign raise_interrupt = valid && can_intr && (raise_interrupt_mmode || raise_interrupt_smode || raise_interrupt_vs);
 
 	UIntX interrupt_cause;
-	assign interrupt_cause = (raise_interrupt_mmode) ? interrupt_cause_mmode : interrupt_cause_smode;
+	assign interrupt_cause = raise_interrupt_mmode ? interrupt_cause_mmode :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		(!raise_interrupt_smode && raise_interrupt_vs) ? interrupt_cause_vs :
+`endif
+		interrupt_cause_smode;
 
 	Addr interrupt_xtvec;
-	assign interrupt_xtvec = (interrupt_mode == M) ? mtvec: stvec;
+	assign interrupt_xtvec = (interrupt_mode == M) ? mtvec :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		(!raise_interrupt_smode && raise_interrupt_vs) ? vstvec :
+`endif
+		stvec;
 
 	Addr interrupt_vector;
 	assign interrupt_vector = (interrupt_xtvec[0] == 0) ? {interrupt_xtvec[XLEN-1 : 2], 2'b0} : { (interrupt_xtvec[XLEN-1:2] + interrupt_cause[XLEN-1-2:0]),2'b0}; //vectored
@@ -569,12 +692,18 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_instruction || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_instruction || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout || expt_virtual_instruction || expt_guest_wfi);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
 			expt_cause = expt_info.cause;
-		end else if (expt_unimplemented_csr || expt_vector_instruction || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			if (guest_active && expt_info.cause == ENVIRONMENT_CALL_FROM_U_MODE + UIntX'(1))
+				expt_cause = H_VS_ECALL;
+		end else if (expt_virtual_instruction) begin
+			expt_cause = H_VIRTUAL_INSTRUCTION;
+`endif
+		end else if (expt_guest_wfi || expt_unimplemented_csr || expt_vector_instruction || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -595,7 +724,11 @@ module csrunit (
 	always_comb begin
 		if (expt_info.valid)begin
 			expt_value = expt_info.value;
-		end else if (expt_cause == ILLEGAL_INSTRUCTION) begin
+		end else if (expt_cause == ILLEGAL_INSTRUCTION
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			|| expt_cause == H_VIRTUAL_INSTRUCTION
+`endif
+		) begin
 			expt_value =
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 				// Report fetched bits, not the decompressed FLD/FSD.
@@ -608,7 +741,11 @@ module csrunit (
 	end
 
 	Addr expt_xtvec;
-	assign expt_xtvec = (expt_mode == M) ? mtvec : stvec;
+	assign expt_xtvec = (expt_mode == M) ? mtvec :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		(guest_active && hedeleg[expt_cause[5:0]]) ? vstvec :
+`endif
+		stvec;
 
 	Addr expt_vector;
 	assign expt_vector = {expt_xtvec[XLEN-1 : 2], 2'b0};
@@ -619,9 +756,35 @@ module csrunit (
 	// Trap Return
 	assign trap_return = valid && (is_mret || is_sret) && !raise_expt && !raise_interrupt;
 	PrivMode trap_return_mode;
-	assign trap_return_mode = (is_mret) ? mstatus_mpp : mstatus_spp;
-	Addr trap_return_vector ;
-	assign trap_return_vector = (is_mret) ? mepc : sepc;
+	assign trap_return_mode = is_mret ? mstatus_mpp :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		guest_active ? (vsstatus[8] ? S : U) :
+`endif
+		mstatus_spp;
+	Addr trap_return_vector;
+	assign trap_return_vector = is_mret ? mepc :
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		guest_active ? vsepc :
+`endif
+		sepc;
+
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire trap_to_guest = raise_expt ? (expt_mode != M && guest_active && hedeleg[expt_cause[5:0]]) :
+		(raise_interrupt && !raise_interrupt_mmode && !raise_interrupt_smode && raise_interrupt_vs);
+	wire return_to_guest = is_mret ? (mstatus_mpp != M && mstatus[39]) :
+		(guest_active || hstatus[7]);
+	logic trap_guest_address;
+	always_comb begin
+		case (expt_cause)
+			INSTRUCTION_ADDRESS_MISALIGNED, INSTRUCTION_ACCESS_FAULT,
+			INSTRUCTION_PAGE_FAULT, BREAKPOINT: trap_guest_address = raise_expt && guest_active;
+			LOAD_ADDRESS_MISALIGNED, LOAD_ACCESS_FAULT, LOAD_PAGE_FAULT,
+			STORE_AMO_ADDRESS_MISALIGNED, STORE_AMO_ACCESS_FAULT, STORE_AMO_PAGE_FAULT:
+				trap_guest_address = raise_expt && guest_data;
+			default: trap_guest_address = 1'b0;
+		endcase
+	end
+`endif
 
 
 	//Trap
@@ -659,7 +822,7 @@ module csrunit (
 
 	always_comb begin
 		// read
-		case (csr_addr)
+		case (csr_access_addr)
 			MVENDORID: rdata = '0;
 			MARCHID : rdata = '0;
 			MISA    : rdata = misa;
@@ -712,7 +875,32 @@ module csrunit (
 			SIE     : rdata = sie;
 			SATP    : rdata = satp;
 			CYCLE   : rdata = mcycle;
-			TIME    : rdata = aclint.mtime;
+			TIME    : rdata = aclint.mtime
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+				+ (guest_active ? htimedelta : UIntX'(0))
+`endif
+				;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			HSTATUS_ADDR: rdata = hstatus;
+			HEDELEG_ADDR: rdata = hedeleg;
+			HIDELEG_ADDR: rdata = hideleg;
+			HCOUNTEREN_ADDR: rdata = UIntX'(hcounteren);
+			HTIMEDELTA_ADDR: rdata = htimedelta;
+			HIE_ADDR: rdata = mie & H_IRQ_MASK;
+			HVIP_ADDR, HIP_ADDR: rdata = hvip;
+			VSSTATUS_ADDR: rdata = vsstatus_read;
+			VSTVEC_ADDR: rdata = vstvec;
+			VSSCRATCH_ADDR: rdata = vsscratch;
+			VSEPC_ADDR: rdata = vsepc;
+			VSCAUSE_ADDR: rdata = vscause;
+			VSTVAL_ADDR: rdata = vstval;
+			VSIP_ADDR: rdata = (hvip & hideleg) >> 1;
+			VSIE_ADDR: rdata = (mie & hideleg) >> 1;
+			// This slice has only Bare, no direct guest IRQ line (GEILEN=0)
+			// and no nonzero transformed instruction or GPA trap values.
+			VSATP_ADDR, HGATP_ADDR, HGEIE_ADDR, HGEIP_ADDR, HTVAL_ADDR,
+			HTINST_ADDR, MTVAL2_ADDR, MTINST_ADDR: rdata = '0;
+`endif
 			INSTRET : rdata = minstret;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 			VSTART_ADDR : rdata = UIntX'(vstart);
@@ -744,7 +932,7 @@ module csrunit (
 `endif
 
 		// write mask
-		case (csr_addr)
+		case (csr_access_addr)
 			MSTATUS  : wmask = MSTATUS_WMASK;
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 			FFLAGS_ADDR : wmask = UIntX'(8'h1f);
@@ -754,7 +942,7 @@ module csrunit (
 			MTVEC    : wmask = MTVEC_WMASK;
 			MEDELEG    : wmask = MEDELEG_WMASK;
 			MIDELEG    : wmask = MIDELEG_WMASK;
-				MIP      : wmask = MIP_WMASK & ~(menvcfg_stce ? UIntX'(32) : '0);
+				MIP      : wmask = (MIP_WMASK | H_VSSIP_MASK) & ~(menvcfg_stce ? UIntX'(32) : '0);
 				MIE      : wmask = MIE_WMASK;
 				MCYCLE   : wmask = MCYCLE_WMASK;
 				MINSTRET : wmask = MINSTRET_WMASK;
@@ -793,6 +981,22 @@ module csrunit (
 			SIP : wmask = SIP_WMASK & mideleg;
 			SIE : wmask = SIE_WMASK & mideleg;
 			SATP : wmask = SATP_WMASK;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			HSTATUS_ADDR: wmask = H_STATUS_MASK;
+			HEDELEG_ADDR: wmask = H_HEDELEG_MASK;
+			HIDELEG_ADDR, HVIP_ADDR, HIE_ADDR: wmask = H_IRQ_MASK;
+			HIP_ADDR: wmask = H_VSSIP_MASK;
+			HCOUNTEREN_ADDR: wmask = MCOUNTEREN_WMASK;
+			HTIMEDELTA_ADDR: wmask = '1;
+			VSSTATUS_ADDR: wmask = SSTATUS_WMASK;
+			VSTVEC_ADDR: wmask = STVEC_WMASK;
+			VSSCRATCH_ADDR: wmask = SSCRATCH_WMASK;
+			VSEPC_ADDR: wmask = SEPC_WMASK;
+			VSCAUSE_ADDR: wmask = SCAUSE_WMASK;
+			VSTVAL_ADDR: wmask = STVAL_WMASK;
+			VSIE_ADDR: wmask = hideleg >> 1;
+			VSIP_ADDR: wmask = (hideleg & H_VSSIP_MASK) >> 1;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 			MCOUNTINHIBIT_ADDR: wmask = HPM_ENABLE_MASK;
 `endif
@@ -945,6 +1149,21 @@ module csrunit (
 	always_ff @(posedge clk or negedge rst) begin
 		if (!rst) begin
 			mode     <=  M;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			guest_active <= 1'b0;
+			hstatus <= H_VSXL;
+			hedeleg <= '0;
+			hideleg <= '0;
+			hcounteren <= '0;
+			htimedelta <= '0;
+			hvip <= '0;
+			vsstatus <= MSTATUS_UXL;
+			vstvec <= '0;
+			vsscratch <= '0;
+			vsepc <= '0;
+			vscause <= '0;
+			vstval <= '0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 			vstart <= '0;
 			vcsr <= '0;
@@ -957,7 +1176,7 @@ module csrunit (
 `endif
 			mtvec    <= '0;
 			medeleg    <= '0;
-			mideleg    <= '0;
+			mideleg    <= H_IRQ_MASK;
 			mie      <= '0;
 			mip_reg  <= '0;
 			pmpcfg0  <= '0;
@@ -1038,6 +1257,9 @@ module csrunit (
 						// at the element whose translation/access failed.
 						vstart <= vector_fault_index;
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[10:9] <= 2'b11;
+`endif
 					end
 `endif
 `ifndef SYNTHESIS
@@ -1089,7 +1311,22 @@ module csrunit (
 						end else begin
 							xepc = pc;
 						end
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						guest_active <= trap_to_guest;
+						if (trap_to_guest) begin
+							vsepc <= xepc;
+							vscause <= trap_cause;
+							vstval <= raise_expt ? expt_value : '0;
+							vsstatus[5] <= vsstatus[1];
+							vsstatus[1] <= 1'b0;
+							vsstatus[8] <= mode[0];
+						end else
+`endif
 						if (trap_mode_next == M) begin
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							mstatus[39] <= guest_active;
+							mstatus[38] <= trap_guest_address;
+`endif
 							mepc <= xepc;
 							mcause <= trap_cause;
 							if (raise_expt) begin
@@ -1104,6 +1341,11 @@ module csrunit (
 							//save current priviledge level to mstatus.mpp
 							mstatus[12:11] <= mode;
 						end else begin
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							hstatus[7] <= guest_active;
+							if (guest_active) hstatus[8] <= mode[0];
+							hstatus[6] <= trap_guest_address;
+`endif
 							sepc <= xepc;
 							scause <= trap_cause;
 							if (raise_expt) begin
@@ -1142,7 +1384,13 @@ module csrunit (
 								mstatus);
 						end
 `endif
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						guest_active <= return_to_guest;
+`endif
 						if (is_mret) begin
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							mstatus[39] <= 1'b0;
+`endif
 							//save mstatus.mie to mstatus.mipe
 							// and set mstatus.mpie = 1
 							mstatus[3] <= mstatus[7];
@@ -1150,12 +1398,23 @@ module csrunit (
 							// set mstatus.mpp = U (least priviledge level)
 							mstatus[12:11] <= U;
 						end else if (is_sret) begin
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							if (guest_active) begin
+								vsstatus[1] <= vsstatus[5];
+								vsstatus[5] <= 1'b1;
+								vsstatus[8] <= 1'b0;
+							end else begin
+								hstatus[7] <= 1'b0;
+`endif
 							//set sstatus.sie = sstatus.spie
 							//    sstatus.spie = 1
 							mstatus[1] <= mstatus[5];
 							mstatus[5] <= 1'b1;
 							//set sstatus.spp <= U
 							mstatus[8] <= 0;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							end
+`endif
 						end
 						if (trace_timer_active) begin
 							trace_post_timer_count <= 3'd4;
@@ -1171,17 +1430,26 @@ module csrunit (
 						vtype <= next_vtype;
 						vstart <= '0;
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[10:9] <= 2'b11;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
 					end else if (vector_commit) begin
 						vstart <= '0;
 						if (vector_sat_acc) vcsr[0] <= 1'b1;
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[10:9] <= 2'b11;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 						if (vector_trim_pending) vl <= {1'b0, vector_fault_index};
 `endif
 `endif
 					end else if (csr_write_en && csr_is_vector(csr_addr)) begin
 						mstatus[10:9] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[10:9] <= 2'b11;
+`endif
 						case (csr_addr)
 							VSTART_ADDR: vstart <= wdata[6:0];
 							VCSR_ADDR: vcsr <= wdata[2:0];
@@ -1192,14 +1460,21 @@ module csrunit (
 					end
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
-					if (fp_fpr_write_commit || (csr_write_en && csr_is_fp(csr_addr)))
+					if (fp_fpr_write_commit || (csr_write_en && csr_is_fp(csr_addr))) begin
 						mstatus[14:13] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[14:13] <= 2'b11;
+`endif
+					end
 `endif
 `ifdef SVCPU_EXPERIMENTAL_FP_ARITH
 					// FP compare writes a GPR but can still modify FP state.
 					if (|(fp_fflags_set & ~fcsr[4:0])) begin
 						fcsr[4:0] <= fcsr[4:0] | fp_fflags_set;
 						mstatus[14:13] <= 2'b11;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+						if (guest_active) vsstatus[14:13] <= 2'b11;
+`endif
 					end
 `endif
 					if (csr_write_en) begin
@@ -1245,8 +1520,25 @@ module csrunit (
 								aclint.setstip);
 						end
 `endif
-						case (csr_addr) //これらはそれぞれのCSRレジスタにwdataを入れている。
+						case (csr_access_addr) //これらはそれぞれのCSRレジスタにwdataを入れている。
 							MSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata);
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+							HSTATUS_ADDR: hstatus <= wdata;
+							HEDELEG_ADDR: hedeleg <= wdata;
+							HIDELEG_ADDR: hideleg <= wdata;
+							HCOUNTEREN_ADDR: hcounteren <= wdata[31:0];
+							HTIMEDELTA_ADDR: htimedelta <= wdata;
+							HIE_ADDR: mie <= (mie & ~H_IRQ_MASK) | (wdata & H_IRQ_MASK);
+							HVIP_ADDR, HIP_ADDR: hvip <= wdata & H_IRQ_MASK;
+							VSSTATUS_ADDR: vsstatus <= wdata & ~UIntX'(64'h8000_0000_0000_0000);
+							VSTVEC_ADDR: vstvec <= wdata;
+							VSSCRATCH_ADDR: vsscratch <= wdata;
+							VSEPC_ADDR: vsepc <= wdata;
+							VSCAUSE_ADDR: vscause <= wdata;
+							VSTVAL_ADDR: vstval <= wdata;
+							VSIE_ADDR: mie <= (mie & ~hideleg) | ((wdata << 1) & hideleg);
+							VSIP_ADDR: if (hideleg[2]) hvip[2] <= wdata[1];
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 							FFLAGS_ADDR : fcsr[4:0] <= wdata[4:0];
 							FRM_ADDR    : fcsr[7:5] <= wdata[2:0];
@@ -1257,6 +1549,9 @@ module csrunit (
 							MIDELEG   : mideleg    <= wdata;
 								MIP      : begin
 									mip_reg <= (wdata & MIP_WMASK) | set_s_interrupt_pending;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+									hvip[2] <= wdata[2];
+`endif
 									if (menvcfg_stce) mip_reg[5] <= mip_reg[5];
 								end
 								MIE      : mie      <= wdata & MIE_WMASK;
@@ -1422,6 +1717,13 @@ module csrunit (
 					STVAL,
 					SIP,
 					SATP,
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+					VSSTATUS_ADDR, VSIE_ADDR, VSTVEC_ADDR, VSSCRATCH_ADDR, VSEPC_ADDR,
+					VSCAUSE_ADDR, VSTVAL_ADDR, VSIP_ADDR, VSATP_ADDR, HSTATUS_ADDR,
+					HEDELEG_ADDR, HIDELEG_ADDR, HIE_ADDR, HTIMEDELTA_ADDR, HCOUNTEREN_ADDR,
+					HGEIE_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP_ADDR,
+					HGEIP_ADDR, MTINST_ADDR, MTVAL2_ADDR,
+`endif
 					CYCLE,
 					TIME,
 					INSTRET: csr_is_implemented = 1'b1;

@@ -77,7 +77,8 @@ EXPERIMENTAL_ZAWRS ?= 0
 EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP,\
+EXPERIMENTAL_H_BARE ?= 0
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -458,18 +459,41 @@ test-rv64-rva23-dev: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-rva23-dev --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-rva23-dev -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-# Reference fixtures for a future H implementation. Do not add this to the
-# default regressions while the MiNTs simulator lacks VS mode.
+# Bare-mode guest fixtures shared by the opt-in RTL and reference simulators.
 .PHONY: build-rv64-h-bare-tests
 build-rv64-h-bare-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-bare
-	set -e; for name in hs vs machine; do \
+	set -e; for name in hs vs machine vu guards irq_vs irq_vtimer irq_vext irq_hs bare_mem; do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-bare/$$name.elf; \
-		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
-			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_bare.S -o "$$elf"; \
+		src=tb/sw/directed/rv64_h_bare_edges.S; test_name=$$name; irq=1; \
+		case $$name in \
+			hs|vs|machine) src=tb/sw/directed/rv64_h_bare.S;; \
+			irq_vtimer) test_name=irq_vs; irq=5;; \
+			irq_vext) test_name=irq_vs; irq=9;; \
+		esac; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei_zicntr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$test_name -DVS_IRQ_CODE=$$irq "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done
+
+.PHONY: test-rv64-h-bare
+test-rv64-h-bare: $(SIM) bootrom-build build-rv64-h-bare-tests
+	test "$(EXPERIMENTAL_H_BARE)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-bare --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-bare -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+# Reference-only until VS-stage paging is implemented.
+.PHONY: build-rv64-h-vs-sv39-tests
+build-rv64-h-vs-sv39-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-vs-sv39
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_vs_sv39.S \
+		-o $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf \
+		$(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin \
+		> $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin.hex
 
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build

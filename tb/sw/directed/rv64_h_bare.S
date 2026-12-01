@@ -1,4 +1,4 @@
-/* Future H smoke tests. Both translation stages stay Bare. */
+/* H smoke tests. Both translation stages stay Bare. */
 .option norvc
 .option norelax
 

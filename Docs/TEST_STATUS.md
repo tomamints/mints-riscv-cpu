@@ -28,7 +28,7 @@ all regressions on the latest commit.
 | [Linux RVV userspace](#experimental-linux-rvv-userspace) | Pass in Verilator and Spike | GCC-vectorized C, two-task timer preemption and Linux signal return on a single hart, with unchanged default and FPGA profiles |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 23/23 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
+| Directed RV64 regression | 24/24 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
 | RV64 ACT4 fixed-fixture replay | 356/359 | Same Zicond and external-interrupt ELFs on 32- and 64-byte blocks. 14 additional passes and no regressions against 342/359. All 35 interrupt cases pass. |
 | RV64 ACT4 replay without external stimulus | 354/357 | Older, pre-Zicond fixture, 32-byte blocks. Same three PMP-boundary failures. |
 | RV64 ACT4 integrated scalar | 726/729 | F/D/Zcd, B/Zcb, Zfhmin, Zfa, MOPs, and hints enabled together with 64-byte blocks. All 370 added case names pass. The same three PMP failures remain. |
@@ -1580,35 +1580,61 @@ ACT4_PROFILE=rv64vx64fullvprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 | Software and implementation | A single-hart Linux workload switches vector state in Verilator and Spike | A production V-enabled Linux profile or FPGA operation |
 | Zvkt | Sampled retirement timing with differing operands | A guarantee across the required instructions and supported execution conditions |
 
-## Bare-mode H reference tests
+## Experimental Bare-mode H
 
-The [ratified H specification](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html)
-defines VS-mode CSR substitution and trap routing through both
-delegation levels. The three reference-only ELFs exercise those rules
-with both translation stages Bare.
+`EXPERIMENTAL_H_BARE=1` adds guest context and a separate VS CSR bank.
+HS and M can enter and resume VS/VU with an xRET. Guest traps can go to
+VS, HS, or M, and software can assert virtual software, timer, and
+external interrupts. The [ratified H specification](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html)
+defines the CSR aliases, trap delegation and translated interrupt causes.
 
 | ELF | Checks |
 | --- | --- |
-| `hs` | HS enters VS with `sret`. Guest ECALL returns to HS. HS and VS scratch values remain distinct across the round trip |
-| `vs` | A breakpoint delegates to the guest handler and guest `sret` resumes execution. A later guest ECALL exits to HS |
-| `machine` | A guest ECALL reaches M when not delegated. M observes MPV=1 and MPP=S, then returns to VS with `mret` |
+| `hs`, `machine` | Guest ECALL exits to HS or M as configured. The host and guest scratch registers stay distinct, and return resumes the guest |
+| `vs`, `vu` | Delegated breakpoint and user ECALL reach VS. SRET restores VS or VU as appropriate |
+| `guards` | Blocked guest CSR, SRET, WFI and counter operations deliver the expected exception. Host TVM does not block allowed accesses to guest SATP. An enabled guest reads the offset time |
+| `irq_vs`, `irq_vtimer`, `irq_vext` | Injected virtual software, timer and external interrupts reach the correct VS vectored slots. Guest writes can clear software pending but not timer or external pending |
+| `irq_hs` | HS software interrupt takes priority over a nondelegated virtual software interrupt, even with HS SIE clear while the guest runs |
+| `bare_mem` | HS Sv39 faults on an unmapped address while the guest fetches and loads there with both guest stages Bare. An M-mode load with MPRV/MPV set also uses that Bare view |
 
-Spike 1.1.1-dev and Sail 0.16 each pass all three ELFs. On the current
-MiNTs RTL all three stop with an illegal instruction at the initial
-`csrw vsatp, zero`, before entering the guest. These are acceptance
-fixtures, not evidence that H or Sha is implemented. They do not test
-guest address translation, virtual interrupts or booting a guest OS.
+The same ten ELFs pass in MiNTs Verilator, Spike 1.1.1-dev, and Sail
+0.16. MiNTs also passes all ten with RAM response delays of 3–12 cycles
+and up to 7 cycles of ready backpressure (seed 23). With the option off,
+the default RV64 directed regression passes 24/24, and the standard
+Linux 6.12 simulator configuration reaches `BUSYBOX-TEST-PASS`.
+
+This is a simulator-only slice, not a full H or Sha implementation.
+`vsatp` and `hgatp` both remain Bare-only. There is no guest paging,
+guest-page-fault handling, hypervisor memory-access instruction support,
+or physical-device assignment. Bare guests do not gain memory isolation
+from address translation. `misa.H` stays clear, and the default and
+DE0-CV configurations do not enable this option. No guest OS boot is
+claimed.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
-  make build-rv64-h-bare-tests TEST_BUILD_DIR=build/h-bare/test
-for case in hs vs machine; do
-  elf="build/h-bare/test/rv64-h-bare/$case.elf"
-  "$SPIKE_BIN" --isa=RV64IMACH_Zicsr_Zifencei --priv=MSU -m128 "$elf" || exit
-  sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
-    --inst-limit 100000 "$elf" || exit
+  make -j4 test-rv64-h-bare EXPERIMENTAL_H_BARE=1 \
+  OBJ_DIR=build/h-bare/obj TEST_BUILD_DIR=build/h-bare/test \
+  TEST_OUT=build/h-bare/results
+
+for elf in build/h-bare/test/rv64-h-bare/*.elf; do
+  "$SPIKE_BIN" --isa=RV64IMACH_Zicsr_Zifencei_Zicntr --priv=MSU -m128 "$elf" || exit
+  sail_log=$(sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
+    --inst-limit 100000 "$elf") || exit
+  printf '%s\n' "$sail_log"
+  printf '%s\n' "$sail_log" | grep -qx SUCCESS || exit
 done
 ```
+
+### VS-stage paging reference fixture
+
+`make build-rv64-h-vs-sv39-tests` generates a separate `context.elf`. It
+uses the same virtual address and ASID for different executable and
+data pages in HS and VS. It warms the host translation caches, enters
+the guest, and checks the host mappings again after guest exit. G-stage
+stays Bare. This fixture passes in Spike and Sail with the commands
+above. On MiNTs Bare-mode RTL it stops at the first guest fetch because
+VS-stage paging is not implemented. It is not part of the Bare regression.
 
 ## Main-memory and trap-value audit
 
