@@ -88,6 +88,7 @@ case "$profile" in
         ;;
     rv64vx32audit) fixed_vector_suites=Vx32 ;;
     rv64vxaudit) fixed_vector_suites=Vx8,Vx16,Vx32,Vx64 ;;
+    rv64vx64fullvprobe) fixed_vector_suites=Vx64 ;;
     rv64vfwideprobe) fixed_vector_suites=Vf32 ;;
     rv64vfaudit) fixed_vector_suites=Vf32,Vf64 ;;
     rv64vopsprobe)
@@ -122,7 +123,7 @@ case "$profile" in
 esac
 if [[ -n $fixed_vector_suites ]]; then
     default_suites=$fixed_vector_suites
-    if [[ $profile == rv64vf* ]]; then bash tools/setup-hardfloat.sh; fi
+    if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -243,6 +244,15 @@ if [[ -z $replay ]]; then
                            "$src"/*-vsmul.*.S "$src"/*-vssr*.S "$src"/*-vnclip*.S "$src"/*-vnsr*.S "$dst/"
                     fi
                 done
+                act_args+=(--enable-experimental-extensions --test-dir "$selected")
+            elif [[ $3 == rv64vx64fullvprobe ]]; then
+                # The embedded-vector audits do not select these SEW=64 forms.
+                source=/work/vector-source
+                selected=/work/vector-selected
+                mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions Vx64
+                mkdir -p "$selected/rv64i/Vx64"
+                ln -s /act4/tests/env "$selected/env"
+                cp "$source"/rv64i/Vx64/Vx64-vmulh*.S "$source"/rv64i/Vx64/Vx64-vsmul*.S "$selected/rv64i/Vx64/"
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             elif [[ $3 == rv64vls*audit || $3 == rv64vx*audit || $3 == rv64vfwideprobe || $3 == rv64vfaudit ]]; then
                 source=/work/vector-source

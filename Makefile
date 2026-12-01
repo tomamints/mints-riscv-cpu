@@ -458,6 +458,19 @@ test-rv64-rva23-dev: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-rva23-dev --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-rva23-dev -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+# Reference fixtures for a future H implementation. Do not add this to the
+# default regressions while the MiNTs simulator lacks VS mode.
+.PHONY: build-rv64-h-bare-tests
+build-rv64-h-bare-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-bare
+	set -e; for name in hs vs machine; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-bare/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_bare.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_CFG)" = 1
@@ -496,7 +509,7 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-ldst
 	set -e; for name in geometry fault_load fault_store policy mask_source context mask_state whole_empty \
 		whole_fault_load whole_fault_store stride strided_fault_load strided_fault_store mask_alu mask_alu_policy \
-		indexed first_fault indexed_fault_load indexed_fault_store \
+		indexed first_fault indexed_fault_load indexed_fault_store indexed_overlap_fault_load \
 		segment segment_policy segment_fault_load segment_fault_store \
 		segment_indexed_fault_load segment_indexed_fault_store vector_div vector_mul vector_reduce vector_wide; do \
 		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; strided=0; indexed=0; segment_indexed=0; \
@@ -510,6 +523,7 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 			vector_mul|vector_reduce|vector_wide) src=tb/sw/directed/rv64_vector_mul_reduce.S;; \
 			whole_*) test_name=$${name#whole_}; whole=1;; \
 			strided_*) test_name=$${name#strided_}; strided=1;; \
+			indexed_overlap_fault_load) test_name=fault_load; indexed=2;; \
 			indexed_*) test_name=$${name#indexed_}; indexed=1;; \
 		esac; \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \

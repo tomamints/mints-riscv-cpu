@@ -221,7 +221,7 @@ supervisor:
     vsetivli zero, 4, e64, m2, tu, mu
 #if STRIDED_ACCESS
     li t3, 8
-#elif INDEXED_ACCESS
+#elif INDEXED_ACCESS == 1
     la t3, index_offsets
     vle64.v v16, (t3)
 #endif
@@ -247,9 +247,18 @@ fault_vector:
     vmv.x.s t0, v12
     check t0, -1
     vmv.v.i v8, -1
+#if INDEXED_ACCESS == 2
+    /* e64,m2 places data in v8-v9. e32,m1 indices may occupy the high
+       part of that destination group. The first two result elements
+       change v8 only, leaving the offsets used after the fault intact. */
+    la t3, index_offsets32
+    vle32.v v9, (t3)
+#endif
 fault_vector:
 #if STRIDED_ACCESS
     vlse64.v v8, (a1), t3
+#elif INDEXED_ACCESS == 2
+    vloxei32.v v8, (a1), v9
 #elif INDEXED_ACCESS
     vloxei64.v v8, (a1), v16
 #else
@@ -529,6 +538,7 @@ input:
 output: .space 80
 stride_constant: .dword 4
 index_offsets: .dword 8, 0, 16, 24
+index_offsets32: .word 8, 0, 16, 24
 
 #if defined(TEST_policy)
 .balign 4096

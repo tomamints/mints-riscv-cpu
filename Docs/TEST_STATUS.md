@@ -1170,9 +1170,9 @@ a reserved 128-bit source width.
 The pinned ACT4 profile passes **171/171** selected fixed-point and
 narrowing-shift cases from Vx8/Vx16/Vx32/Vx64. The embedded-vector reference
 configuration does not select SEW=64 `vsmul`. That form is covered by the
-Verilator/Spike/Sail directed test. A separate run with a full-V Sail
-reference also passes the three SEW=64 `vsmul` ACT4 payloads. Neither run
-establishes full V conformance.
+Verilator/Spike/Sail directed test and by the
+[full-V reference probe](#remaining-v-coverage). Neither run establishes
+full V conformance.
 
 ```sh
 ACT4_PROFILE=rv64vfixedprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
@@ -1250,7 +1250,14 @@ encodings, disallowed overlap and nonzero `vstart` on a mask scan.
 
 The indexed tests cover discontiguous accesses, masked and prestart
 lanes, repeated destinations in ordered stores, legal mixed-width
-overlap and Sv39 restart without replaying completed elements.
+overlap and Sv39 restart without replaying completed elements. The
+`indexed_overlap_fault_load` case combines those conditions in one ELF:
+an ordered indexed load uses EEW=32 indices in the high register of
+an EEW=64 destination group. The first two results must survive an Sv39
+fault at element 2, and the remaining two indices must survive until
+restart. The handler changes the memory backing the completed prefix to
+detect unwanted replay. A negative control that clears `vstart` before
+returning fails as expected.
 The fault-only-first case checks first-element traps, later trimming,
 zero length, masking and prestart. It finds a string terminator in the
 valid prefix using `vmseq.vi` and `vfirst.m`.
@@ -1283,7 +1290,7 @@ high product. `vector_reduce` covers all eight single-width reductions,
 both widening sums, odd scalar registers under LMUL=2, destination/source
 overlap, masking and zero-length behavior.
 
-Verilator passes **29/29** with the default RAM model and **29/29** with a
+Verilator passes **30/30** with the default RAM model and **30/30** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1291,12 +1298,14 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same twenty-three ELFs listed in
-the reference commands below. MiNTs and Spike also pass `mask_source`
-and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
-`mask_source`; the specification's overlap rule applies to vector
-destinations, and this store only reads `v0`. With the current Sail
-configuration, `whole_empty` traps on the whole-register load with
+Spike 1.1.1-dev and Sail 0.16 both pass the 24 ELFs listed in
+`common_cases` below. MiNTs and Spike also complete `mask_source` and
+`whole_empty`. The masked store in `mask_source` reads `v0` as both
+EEW=8 data and an EEW=1 mask. The [vector register operand rules](https://docs.riscv.org/reference/isa/v20240411/unpriv/v-st-ext.html)
+reserve this encoding, so Sail's illegal-instruction trap is not a
+disagreement on legal V behavior. The case records MiNTs behavior for
+that encoding without imposing it as a reference expectation. With the
+current Sail configuration, `whole_empty` traps on the whole-register load with
 `vstart=2` and an effective length of two. MiNTs and Spike complete it
 without memory access. The `policy`, `mask_alu_policy` and `segment_policy` cases are
 MiNTs-directed negative and restart tests and are not scored against
@@ -1310,7 +1319,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
 stride strided_fault_load strided_fault_store mask_alu indexed first_fault indexed_fault_load indexed_fault_store
-segment segment_fault_load segment_fault_store segment_indexed_fault_load segment_indexed_fault_store
+indexed_overlap_fault_load segment segment_fault_load segment_fault_store segment_indexed_fault_load segment_indexed_fault_store
 vector_div vector_mul vector_reduce"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
@@ -1516,10 +1525,10 @@ run passes **167/167** selected by the probe configuration (101 Vf32 and
 66 Vf64), including all four estimate fixtures. This is not coverage of
 all vector instructions, configurations or native FP16 arithmetic.
 
-The current vector-directed suites pass **58/58** with both the default
-RAM model and a 64-byte-cache simulator with request backpressure and
-variable memory response delay. These counts include configuration,
-integer, load/store and FP tests.
+The vector-directed suites pass **61/61** with both the default RAM
+model and a 64-byte-cache simulator with request backpressure and variable
+memory response delay. The total includes 1 configuration, 18 integer,
+30 load/store and 12 FP cases.
 
 The pinned `rv64vopsprobe` ACT4 profile passes **187/187** selected upstream fixtures:
 **71** from Vf16/Vf32/Vf64 (comparisons, reductions, conversions and
@@ -1540,6 +1549,65 @@ ACT4_PROFILE=rv64zvfhminprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
 ACT4_PROFILE=rv64vopsprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 ACT4_PROFILE=rv64vfwideprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 ACT4_PROFILE=rv64vfaudit TEST_TIMEOUT=90 bash tools/run-act4.sh
+```
+
+## Remaining V coverage
+
+The simulator runs with VLEN=128 and ELEN=64. The ACT4 probes use scoped
+reference configurations and are not a whole-profile pass. The Linux
+userspace test uses a test device tree. MiNTs still leaves `misa.V` clear
+and does not advertise V in the default or DE0-CV profiles.
+
+The embedded-vector integer audit passes **822/822**. Comparing the
+generated sources with the selected ELFs identifies nine additional
+SEW=64 cases excluded by that reference configuration: the six high-product
+forms (`vmulh`, `vmulhsu`, `vmulhu`) and three fractional-multiply
+(`vsmul`) cases. The opt-in probe passes **9/9** using full-V Sail
+expectations and the vector FP simulator. Together both runs cover the
+831 source fixtures in these four pinned Vx suites, using two different
+reference configurations. Replacing the first `vmulh.vv` with a NOP in a
+copy of one payload causes its result check to fail, confirming that
+the tested code is reached. This does not enable `misa.V`.
+
+```sh
+ACT4_PROFILE=rv64vx64fullvprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
+```
+
+| Area | Evidence | What the evidence does not establish |
+| --- | --- | --- |
+| Base V instruction behavior | The pinned integer, FP and memory suites plus directed overlap, mask and restart cases | A full-V reference configuration across all tested instruction suites and complete cross-extension coverage |
+| Memory and restart | Selected synchronous page faults preserve completed elements, including masked segments and an overlapping index/destination group | The implementation defers interrupts until a vector instruction finishes. Interrupt latency under prolonged memory stalls, and integration of vector alignment behavior with the platform memory guarantees, have not been established |
+| Software and implementation | A single-hart Linux workload switches vector state in Verilator and Spike | A production V-enabled Linux profile or FPGA operation |
+| Zvkt | Sampled retirement timing with differing operands | A guarantee across the required instructions and supported execution conditions |
+
+## Bare-mode H reference tests
+
+The [ratified H specification](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html)
+defines VS-mode CSR substitution and trap routing through both
+delegation levels. The three reference-only ELFs exercise those rules
+with both translation stages Bare.
+
+| ELF | Checks |
+| --- | --- |
+| `hs` | HS enters VS with `sret`. Guest ECALL returns to HS. HS and VS scratch values remain distinct across the round trip |
+| `vs` | A breakpoint delegates to the guest handler and guest `sret` resumes execution. A later guest ECALL exits to HS |
+| `machine` | A guest ECALL reaches M when not delegated. M observes MPV=1 and MPP=S, then returns to VS with `mret` |
+
+Spike 1.1.1-dev and Sail 0.16 each pass all three ELFs. On the current
+MiNTs RTL all three stop with an illegal instruction at the initial
+`csrw vsatp, zero`, before entering the guest. These are acceptance
+fixtures, not evidence that H or Sha is implemented. They do not test
+guest address translation, virtual interrupts or booting a guest OS.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make build-rv64-h-bare-tests TEST_BUILD_DIR=build/h-bare/test
+for case in hs vs machine; do
+  elf="build/h-bare/test/rv64-h-bare/$case.elf"
+  "$SPIKE_BIN" --isa=RV64IMACH_Zicsr_Zifencei --priv=MSU -m128 "$elf" || exit
+  sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
+    --inst-limit 100000 "$elf" || exit
+done
 ```
 
 ## Main-memory and trap-value audit

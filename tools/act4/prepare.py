@@ -15,7 +15,7 @@ def main():
         "rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar",
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
-        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit",
+        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -29,7 +29,8 @@ def main():
     rva23extra = args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
-    vector_fp_probe = args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe", "rv64vfwideprobe", "rv64vfaudit")
+    full_v_probe = args.profile == "rv64vx64fullvprobe"
+    vector_fp_probe = full_v_probe or args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe", "rv64vfwideprobe", "rv64vfaudit")
     vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64vls32audit", "rv64vlsaudit", "rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vx32audit", "rv64vxaudit")
     fp_enabled = scalar_enabled or vector_fp_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or vector_fp_probe or args.profile == "rv64zfhmin"
@@ -148,9 +149,14 @@ def main():
         config_path = output / "mints-rv64.yaml"
         dependencies = ("Zve32x", "Zve64x", "Zvl32b", "Zvl64b", "Zvl128b")
         dependencies += ("Zve32f", "Zve64f", "Zve64d", "Zvfhmin") if vector_fp_probe else ("Zvbb", "Zvkb")
+        if full_v_probe:
+            dependencies = ("V",) + dependencies
         declarations = "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in dependencies)
         vector_params = (here / "vector-probe-params.inc").read_text()
         text = config_path.read_text().replace("implemented_extensions:\n", "implemented_extensions:\n" + declarations)
+        if full_v_probe:
+            text = text.replace("  MSTATUS_VS_LEGAL_VALUES: [0]", """  MSTATUS_VS_LEGAL_VALUES: [0, 1, 2, 3]
+  MUTABLE_MISA_V: false""")
         config_path.write_text(text.replace("params:\n", "params:\n" + vector_params, 1)
                                .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental vector probe"))
         if vls_probe:
@@ -230,7 +236,8 @@ def main():
     if vector_probe:
         base["mstatus"]["vs_legal_states"] = "ExtContext_FourState"
         vector = extensions["V"]
-        vector.update(support_level="Float_double" if vector_fp_probe else "Integer", vlen_exp=7, elen_exp=6)
+        support_level = "Full" if full_v_probe else ("Float_double" if vector_fp_probe else "Integer")
+        vector.update(support_level=support_level, vlen_exp=7, elen_exp=6)
         vector["vstart"]["zero_required"].update(arith=False, scalar_move=False)
         if vector_fp_probe:
             extensions["Zvfhmin"]["supported"] = True
