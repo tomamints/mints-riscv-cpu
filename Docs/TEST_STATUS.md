@@ -983,25 +983,25 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **13/13** in Verilator, including **10,130**
+The vector integer tests pass **14/14** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen` and `extend`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen` and `extend`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend` and `permute`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend` and `permute`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
 ACT4 replay stays at **848/851**, with no changed case outcomes.
 
 The Zvkt timing test holds instruction flow, geometry and mask fixed and
-changes the data operands. **54 masked/unmasked encodings × 64 operand
-pairs** match across **7,644** retirement timestamps both with and
-without the RAM latency shim. This includes all six narrowing shift forms
-and samples the implemented integer/Zvbb instructions. It does not
+changes the data operands. **58 masked/unmasked encodings × 64 operand
+pairs** match across **8,156** retirement timestamps both with and
+without the RAM latency shim. This includes the six narrowing shift forms and both
+single-position integer slides, and samples other integer/Zvbb instructions. It does not
 establish Zvkt conformance.
 
 ```sh
@@ -1017,17 +1017,34 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather pack fixed clip widen extend; do
+for case in integer layout zvbb seeded gather pack fixed clip widen extend permute; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather pack fixed clip widen extend; do
+for case in integer layout resume zvbb seeded gather pack fixed clip widen extend permute; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 ```
+
+## Experimental vector merge and single-position slides
+
+`vmerge` selects between two operands per body element rather than
+disabling writes where the mask is zero. It supports vector, scalar and
+immediate inputs. `vslide1up` and `vslide1down` shift the vector one place
+and insert a scalar at index zero or `vl-1`, respectively. In a masked
+slide, an inactive lane retains its old value. In-place slide1down is
+supported; slide1up with an overlapping source is reserved.
+
+The FP32/FP64 forms use a scalar FP register. `vfmerge.vfm`, `vfmv.v.f`
+and `vfslide1up/down.vf` copy raw FP payloads and do not change
+`fflags`. A bad scalar FP32 NaN box supplies a canonical NaN instead.
+The integer and FP directed ELFs pass in Verilator, Spike and Sail.
+The tests distinguish mask selection from write suppression and check a
+register boundary, `vl=0`, NaN payloads and an invalid scalar NaN box.
+The integer resume test also exercises a nonzero `vstart`.
 
 ## Experimental vector widening and integer extension
 
@@ -1196,7 +1213,7 @@ Verilator passes **27/27** with the default RAM model and **27/27** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
-(**13/13**), scalar directed (**24/24**) and sampled vector timing tests.
+(**14/14**), scalar directed (**24/24**) and sampled vector timing tests.
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
@@ -1292,9 +1309,9 @@ neither update the accumulator nor contribute exception flags.
 
 Vector instructions use `frm` for rounding. Only active lanes contribute
 to the sticky `fflags`, which are committed at instruction retirement.
-Both FS and VS must be enabled. The eight directed ELFs pass with the
+Both FS and VS must be enabled. The nine directed ELFs pass with the
 default and delayed RAM configurations. Spike and Sail also pass the
-arithmetic, flags, conversion, iterative, comparison, reduction and integer conversion ELFs.
+arithmetic, flags, conversion, iterative, comparison, reduction, integer conversion and permutation ELFs.
 Comparison cases distinguish quiet from signaling NaNs and exercise a mask
 destination equal to `v0`. Reduction cases check ordered rounding,
 widening, an empty mask and `vl=0`. Tests cover all eight FMA forms, an operand
@@ -1323,11 +1340,12 @@ pass (**2/2**). A selected upstream Vf32 check passes all six fixtures
 `vfclass.v`). Replaying byte-identical scalar F/D/Zcd and Zfhmin ELFs
 with vector FP enabled still gives **204/204** and **14/14**.
 
-The pinned `rv64vopsprobe` ACT4 profile passes **87/87** selected upstream fixtures:
-**63** from Vf16/Vf32/Vf64 (comparisons, reductions and conversions) and
-**24** from Vx8/Vx16/Vx32/Vx64 (gather, compress and iota). Vf16 is limited
-to operations between 16-bit integers and FP32, not native FP16 arithmetic.
-The probe does not run the rest of those suites.
+The pinned `rv64vopsprobe` ACT4 profile passes **115/115** selected upstream fixtures:
+**71** from Vf16/Vf32/Vf64 (comparisons, reductions, conversions and
+permutations) and **44** from Vx8/Vx16/Vx32/Vx64 (gather, compress, iota,
+merge and single-position slides). Vf16 is limited to operations between
+16-bit integers and FP32, not native FP16 arithmetic. The probe does not
+run the rest of those suites.
 The vector builds are experimental and do not advertise V.
 
 ```sh

@@ -546,6 +546,52 @@ _start:
     check t0, 7
     j pass
 
+#elif defined(TEST_permute)
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, float32_a
+    vle32.v v8, (a1)
+    li t0, 0x7f800055              # A valid FP32 NaN box, signaling payload.
+    fmv.w.x ft0, t0
+    li t0, 5
+    vmv.s.x v0, t0
+    csrwi fcsr, 1                 # Keep a preexisting flag; don't add NV.
+    vfmerge.vfm v24, v8, ft0, v0
+    four 0x7f800055, 0xc0000000, 0x7f800055, 0x00000000
+    li t0, 0x3f800000             # Bad FP32 box (upper 32 bits are zero).
+    fmv.d.x ft1, t0
+    vfmv.v.f v24, ft1
+    four 0x7fc00000, 0x7fc00000, 0x7fc00000, 0x7fc00000
+    vfmv.v.f v24, ft0
+    four 0x7f800055, 0x7f800055, 0x7f800055, 0x7f800055
+    vfslide1up.vf v24, v8, ft0
+    four 0x7f800055, 0x3fc00000, 0xc0000000, 0x40800000
+    li t0, 10
+    vmv.s.x v0, t0
+    vfslide1down.vf v24, v8, ft1, v0.t
+    four 0x7f800055, 0x40800000, 0xc0000000, 0x7fc00000
+    csrr t0, fflags
+    check t0, 1
+
+    # The 64-bit case spans two registers. A true 64-bit payload has
+    # no narrow NaN box and must be copied bit-for-bit.
+    vsetivli zero, 3, e64, m2, tu, mu
+    la a1, float64_a
+    vle64.v v8, (a1)
+    li t0, 0x7ff0000000000055
+    fmv.d.x ft0, t0
+    vfslide1down.vf v8, v8, ft0
+    vse64.v v8, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0xc000000000000000
+    ld t0, 8(a3)
+    check t0, 0x4010000000000000
+    ld t0, 16(a3)
+    check t0, 0x7ff0000000000055
+    csrr t0, fflags
+    check t0, 1
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000
@@ -555,6 +601,11 @@ fp_off:
     vfadd.vv v24, v8, v16
     j fail
 after_fp_off:
+    expect_trap perm_fp_off, after_perm_fp_off
+perm_fp_off:
+    vfmv.v.f v24, ft0
+    j fail
+after_perm_fp_off:
     li t0, 0x2000
     csrs mstatus, t0
     csrwi frm, 7
@@ -578,7 +629,7 @@ vs_off:
     vfadd.vv v24, v8, v16
     j fail
 after_vs_off:
-    check s3, 4
+    check s3, 5
     csrr t0, fflags
     check t0, 0
     j pass

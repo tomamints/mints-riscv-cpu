@@ -235,10 +235,12 @@ if [[ -z $replay ]]; then
                             ;;
                         Vf32|Vf64)
                             cp "$src"/*-vmf*.S "$src"/*-vfred*.S "$src"/*-vfwred*.S \
-                               "$src"/*-vfcvt*.S "$src"/*-vfwcvt*.S "$src"/*-vfncvt*.S "$dst/"
+                               "$src"/*-vfcvt*.S "$src"/*-vfwcvt*.S "$src"/*-vfncvt*.S \
+                               "$src"/*-vfmerge*.S "$src"/*-vfslide1*.S "$src"/*-vfmv.v.f-*.S "$dst/"
                             ;;
                         Vx*)
-                            cp "$src"/*-vrgather*.S "$src"/*-vcompress*.S "$src"/*-viota*.S "$dst/"
+                            cp "$src"/*-vrgather*.S "$src"/*-vcompress*.S "$src"/*-viota*.S \
+                               "$src"/*-vmerge*.S "$src"/*-vslide1*.S "$dst/"
                             ;;
                     esac
                 done

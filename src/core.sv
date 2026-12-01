@@ -1114,6 +1114,7 @@ module core (
 		.fp_single(vector_fp_single), .fp_cvt_half(vector_fp_cvt_sew16),
 		.fp_lhs(vector_fp_lhs), .fp_rhs(vector_fp_rhs), .fp_old_dest(vector_fp_old_dest),
 		.fp_accumulator(vector_fp_accumulator),
+		.fp_scalar(fp_regfile[mems_inst_bits[19:15]]),
 		.fp_result(vector_fp_iter ? mems_fp_iter_result : vector_fp_cvt ? mems_fp_cvt_result :
 			vector_fp_cmp ? {63'b0, mems_fp_int_result[0] ^ (vector_fp_funct == 6'h1c)} :
 			vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith),

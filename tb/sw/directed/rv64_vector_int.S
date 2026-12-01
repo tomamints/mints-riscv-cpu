@@ -210,6 +210,19 @@ _start:
     element v16, 128, 0
     element v16, -1, 0
 
+    # A resumed permutation preserves the destination's prestart lanes.
+    vsetivli zero, 6, e8, m1, tu, mu
+    vid.v v8
+    vmv.v.i v16, -7
+    li t0, 42
+    csrwi vstart, 2
+    vslide1up.vx v16, v8, t0
+    csrr t1, vstart
+    check t1, 0
+    first v16, -7
+    element v16, 1, -7
+    element v16, 2, 1
+    element v16, 5, 4
     j pass
 
 #elif defined(TEST_interrupt)
@@ -676,8 +689,85 @@ after_long:
     element v16, 31, -97
     j pass
 
+#elif defined(TEST_permute)
+    vsetivli zero, 8, e8, m1, tu, mu
+    vmv.v.i v20, -7
+    vmv.v.i v8, 10
+    vmv.v.i v16, -4
+    vsetivli zero, 4, e8, m1, tu, mu
+    li t0, 5
+    vmv.s.x v0, t0
+    vmerge.vvm v20, v8, v16, v0
+    first v20, -4
+    element v20, 1, 10
+    element v20, 2, -4
+    element v20, 3, 10
+    element v20, 4, -7
+    li t0, 255
+    vmerge.vxm v20, v8, t0, v0
+    first v20, -1
+    element v20, 1, 10
+    vmerge.vim v20, v8, -8, v0
+    first v20, -8
+    element v20, 1, 10
+
+    # Full vs2 contains elements after VL. Slide1down inserts the
+    # scalar at VL - 1 rather than loading a valid tail source.
+    vsetivli zero, 16, e8, m1, tu, mu
+    vid.v v8
+    vmv.v.i v20, -7
+    vsetivli zero, 6, e8, m1, tu, mu
+    li t0, 55
+    vslide1up.vx v20, v8, t0
+    first v20, 55
+    element v20, 1, 0
+    element v20, 5, 4
+    element v20, 6, -7
+    li t0, 0x2a
+    vmv.s.x v0, t0
+    li t0, 99
+    vslide1down.vx v20, v8, t0, v0.t
+    first v20, 55
+    element v20, 1, 2
+    element v20, 2, 1
+    element v20, 3, 4
+    element v20, 4, 3
+    element v20, 5, 99
+    element v20, 6, -7
+    vslide1down.vx v8, v8, t0
+    first v8, 1
+    element v8, 4, 5
+    element v8, 5, 99
+
+    vsetivli zero, 8, e32, m2, tu, mu
+    vid.v v8
+    vslide1up.vx v20, v8, t0
+    first v20, 99
+    element v20, 4, 3
+    element v20, 7, 6
+    vslide1down.vx v20, v8, t0
+    element v20, 3, 4
+    element v20, 7, 99
+
+    vsetivli zero, 0, e32, m2, tu, mu
+    vslide1up.vx v20, v8, zero
+    vsetivli zero, 8, e32, m2, tu, mu
+    first v20, 1
+    element v20, 7, 99
+    j pass
+
 #elif defined(TEST_traps)
     vsetivli zero, 4, e8, m1, tu, mu
+    illegal slide1up_overlap, after_slide1up_overlap
+slide1up_overlap:
+    .insn r 0x57, 6, 0x1d, x8, x4, x8 /* vslide1up.vx aliases vs2 */
+    j fail
+after_slide1up_overlap:
+    illegal merge_writes_mask, after_merge_writes_mask
+merge_writes_mask:
+    .insn r 0x57, 0, 0x2e, x0, x4, x8 /* vmerge writes the same v0 used as mask */
+    j fail
+after_merge_writes_mask:
     illegal wide_low_overlap, after_wide_low_overlap
 wide_low_overlap:
     .insn r 0x57, 2, 0x61, x8, x4, x8 /* narrow v8 overlaps the low half of wide vd */

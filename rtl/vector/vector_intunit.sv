@@ -20,7 +20,7 @@ module vector_intunit (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	output logic fp_single, fp_cvt_half,
 	output UInt64 fp_lhs, fp_rhs, fp_old_dest, fp_accumulator,
-	input UInt64 fp_result,
+	input UInt64 fp_scalar, fp_result,
 	input logic [4:0] fp_lane_flags,
 	output logic [4:0] fp_flags_acc,
 	output logic fp_iter_req, fp_iter_consume,
@@ -71,8 +71,9 @@ module vector_intunit (
 	wire fp_iter = op == VINT_FP_ITER;
 	wire fp_cmp = op == VINT_FP_CMP;
 	wire fp_reduce = op == VINT_FP_REDUCE;
+	wire fp_perm = op == VINT_FP_PERM;
 	wire fp_red_wide = fp_reduce && bits[31:30] == 2'b11;
-	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce;
+	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce || fp_perm;
 	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
 	wire fp_widen = fp_cvt && vs1[4:3] == 2'b01;
 	wire fp_narrow = fp_cvt && vs1[4:3] == 2'b10;
@@ -90,6 +91,7 @@ module vector_intunit (
 	wire fp_iter = 1'b0;
 	wire fp_cmp = 1'b0;
 	wire fp_reduce = 1'b0;
+	wire fp_perm = 1'b0;
 	wire fp_red_wide = 1'b0;
 	wire bad_fp_width = 1'b0;
 `endif
@@ -104,6 +106,10 @@ module vector_intunit (
 	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
 	wire compress = op == VINT_COMPRESS;
 	wire iota = op == VINT_IOTA;
+	wire fp_merge_move = fp_perm && bits[31:26] == 6'h17;
+	wire merge = op == VINT_MERGE || (fp_merge_move && !bits[25]);
+	wire slide_one = op == VINT_SLIDE1 || (fp_perm && !fp_merge_move);
+	wire slide_one_up = slide_one && !bits[26];
 	logic [6:0] select_count;
 	wire mask_cmp = op == VINT_MASK_CMP;
 	wire mask_logic = op == VINT_MASK_LOGIC;
@@ -255,7 +261,8 @@ module vector_intunit (
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
 		((mask_cmp || fp_cmp) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
-		(op == VINT_SLIDEUP && vd == vs2) ||
+		((op == VINT_SLIDEUP || slide_one_up) && vd == vs2) ||
+		((merge || (slide_one && !bits[25])) && (vs2 == 0 || (vv && vs1 == 0))) ||
 		(!bits[25] && vd == 0 && !mask_write && !mask_scan && !reduction
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			&& op != VINT_STORE // A store can use v0 as both data and mask.
@@ -297,6 +304,7 @@ module vector_intunit (
 	wire slide_in_range = slide_offset < UIntX'(vlmax) && slide_index < vlmax;
 	wire UIntX gather_index = vv ? rhs : slide_offset;
 	wire [6:0] source_element = gather ? gather_index[6:0] :
+		slide_one ? (slide_one_up ? element - 7'd1 : element + 7'd1) :
 		op == VINT_SLIDEDOWN ? slide_index[6:0] :
 		op == VINT_SLIDEUP ? element - 7'(slide_offset) : element;
 	wire [1:0] source_sew = extend_int ? sew - ext_log_ratio : sew + 2'(narrow || wide_vs2);
@@ -402,13 +410,26 @@ module vector_intunit (
 			return UIntX'(count);
 		return result;
 	endfunction
+	wire select_mask = vregs[0][element];
+	wire inject_slide_scalar = slide_one_up ? element == 0 : last_element;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	// Copy binary32 payloads without arithmetic; an invalid scalar NaN
+	// box supplies the canonical NaN. No lane changes FP exception flags.
+	wire UIntX fp_scalar_bits = (sew == 2'd2 && !(&fp_scalar[63:32])) ?
+		UIntX'(32'h7fc0_0000) : fp_scalar;
+`endif
 	logic [XLEN-1:0] elem_result;
 	always_comb begin
 		case (op)
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 			VINT_FP, VINT_FP_CVT: elem_result = fp_result;
+			VINT_FP_PERM: elem_result = fp_merge_move ?
+				((bits[25] || select_mask) ? fp_scalar_bits : lhs) :
+				(inject_slide_scalar ? fp_scalar_bits : lhs);
 `endif
 			VINT_MOV: elem_result = rhs;
+			VINT_MERGE: elem_result = select_mask ? rhs : lhs;
+			VINT_SLIDE1: elem_result = inject_slide_scalar ? rhs : lhs;
 			VINT_SLIDEUP, VINT_COMPRESS: elem_result = lhs;
 			VINT_IOTA: elem_result = UIntX'(select_count);
 			VINT_INDEX: elem_result = UIntX'(element);
@@ -478,7 +499,8 @@ module vector_intunit (
 	wire [4:0] write_reg = vd + field_reg + dest_register_offset;
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
-	wire lane_enabled = compress ? src_mask_right : (bits[25] || vregs[0][element]);
+	// A merge uses the mask as a mux select, not as a lane write enable.
+	wire lane_enabled = compress ? src_mask_right : (merge || bits[25] || select_mask);
 	wire last_element = ({1'b0, element} + 8'd1) == effective_vl;
 	// Use the existing iterative restoring divider once per active lane.
 	// Signed magnitudes are formed after masking each operand to its SEW.
@@ -670,7 +692,7 @@ module vector_intunit (
 						if (lane_enabled) begin
 							if (sat_lane) sat_acc <= 1'b1;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-							if (vec_fp) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
+							if (vec_fp && !fp_perm) fp_flags_acc <= fp_flags_acc | fp_lane_flags;
 `endif
 							// Compress advances on each selected lane. Iota reports
 							// the count before including the current active bit.

@@ -30,6 +30,7 @@ BITMANIP = (
 VECTOR = (
     [f"{op}.vv v24,v8,v16" for op in "vadd vsub vand vor vxor vsll vsrl vsra".split()]
     + ["vrsub.vx v24,v8,s1", "vslidedown.vi v24,v8,1"]
+    + ["vslide1up.vx v24,v8,s1", "vslide1down.vx v24,v8,s1"]
     + [f"{op}.vv v24,v8,v16" for op in "vandn vrol vror vwsll".split()]
     + [f"{op}.v v24,v8" for op in "vbrev vbrev8 vrev8 vclz vctz vcpop".split()]
     + ["vror.vi v24,v8,37"]

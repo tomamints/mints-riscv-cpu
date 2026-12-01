@@ -53,9 +53,9 @@ package corectrl;
 		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16,
 		VINT_COMPRESS, VINT_IOTA,
 		VINT_FX_ADD, VINT_FX_AVG, VINT_FX_MUL, VINT_FX_SHIFT, VINT_FX_CLIP, VINT_NSHIFT,
-		VINT_WADDSUB, VINT_EXTEND
+		VINT_WADDSUB, VINT_EXTEND, VINT_MERGE, VINT_SLIDE1
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE
+		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
@@ -97,6 +97,9 @@ package corectrl;
 				6'h00, 6'h02, 6'h04, 6'h06, 6'h08, 6'h09, 6'h0a, 6'h24,
 				6'h28, 6'h29, 6'h2a, 6'h2b, 6'h2c, 6'h2d, 6'h2e, 6'h2f:
 					return VINT_FP;
+				6'h0e, 6'h0f: if (bits[14:12] == 3'b101) return VINT_FP_PERM; // vfslide1
+				6'h17: if (bits[14:12] == 3'b101 && (!bits[25] || bits[24:20] == 0))
+					return VINT_FP_PERM; // vfmerge / vfmv.v.f
 				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
 				6'h12: if (bits[14:12] == 3'b001) begin
 					// VFUNARY0 valid suboperations. SEW is checked in the vector unit.
@@ -153,8 +156,12 @@ package corectrl;
 			6'h0e: begin
 				if (vx || vi) return VINT_SLIDEUP;
 				if (vv) return VINT_GATHER16;
+				if (bits[14:12] == 3'b110) return VINT_SLIDE1;
 			end
-			6'h0f: if (vx || vi) return VINT_SLIDEDOWN;
+			6'h0f: begin
+				if (vx || vi) return VINT_SLIDEDOWN;
+				if (bits[14:12] == 3'b110) return VINT_SLIDE1;
+			end
 			6'h10: begin
 				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)
 					return VINT_MASK_COUNT;
@@ -185,9 +192,11 @@ package corectrl;
 					return VINT_INDEX;
 			end
 			6'h15: if (vv || vx) return VINT_ROL;
-			6'h17: if (bits[25]) begin
-				if (bits[14:12] == 3'b010) return VINT_COMPRESS;
-				if (bits[24:20] == 0 && (vv || vx || vi)) return VINT_MOV;
+			6'h17: begin
+				if (bits[25]) begin
+					if (bits[14:12] == 3'b010) return VINT_COMPRESS;
+					if (bits[24:20] == 0 && (vv || vx || vi)) return VINT_MOV;
+				end else if (vv || vx || vi) return VINT_MERGE;
 			end
 			6'h18, 6'h19, 6'h1a, 6'h1b, 6'h1c, 6'h1d, 6'h1e, 6'h1f: begin
 				if (bits[14:12] == 3'b010 && bits[25]) return VINT_MASK_LOGIC;
@@ -247,7 +256,8 @@ package corectrl;
 	function automatic logic vector_reads_gpr(input VecIntOp op, input Inst bits);
 		return vector_is_memory(op) || op == VINT_INSERT ||
 			((op == VINT_DIVREM || op == VINT_MUL || op == VINT_MAC || op == VINT_WMUL ||
-			  op == VINT_WMAC || op == VINT_FX_AVG || op == VINT_WADDSUB) && bits[14:12] == 3'b110) ||
+			  op == VINT_WMAC || op == VINT_FX_AVG || op == VINT_WADDSUB ||
+			  op == VINT_SLIDE1) && bits[14:12] == 3'b110) ||
 			(op != VINT_NONE && bits[14:12] == 3'b100);
 	endfunction
 `endif
