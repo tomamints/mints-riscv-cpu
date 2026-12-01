@@ -983,25 +983,26 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **14/14** in Verilator, including **10,130**
+The vector integer tests pass **16/16** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend` and `permute`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend` and `permute`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry` and `prefix`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry` and `prefix`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
 ACT4 replay stays at **848/851**, with no changed case outcomes.
 
 The Zvkt timing test holds instruction flow, geometry and mask fixed and
-changes the data operands. **58 masked/unmasked encodings × 64 operand
-pairs** match across **8,156** retirement timestamps both with and
-without the RAM latency shim. This includes the six narrowing shift forms and both
-single-position integer slides, and samples other integer/Zvbb instructions. It does not
+changes the data operands. **73 encodings × 64 operand
+pairs** match across **10,076** retirement timestamps both with and
+without the RAM latency shim. This includes all 15 carry/borrow forms with `v0` held fixed,
+the narrowing shifts and the single-position integer slides. It also
+samples other integer and Zvbb instructions. It does not
 establish Zvkt conformance.
 
 ```sh
@@ -1017,17 +1018,37 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather pack fixed clip widen extend permute; do
+for case in integer layout zvbb seeded gather pack fixed clip widen extend permute carry prefix; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather pack fixed clip widen extend permute; do
+for case in integer layout resume zvbb seeded gather pack fixed clip widen extend permute carry prefix; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 ```
+
+## Experimental vector carry/borrow and mask prefix
+
+`vadc` and `vsbc` consume one bit of `v0` per element and write the
+arithmetic result to every body element. `vmadc` and `vmsbc` write the
+carry or borrow bits into a mask register and can run with or without
+a carry/borrow input. A program can pass a carry mask from the addition
+of low words to the addition of high words in matching lanes. No carry
+propagates automatically between adjacent lanes.
+
+The three mask-prefix operations (`vmsbf.m`, `vmsif.m`, and `vmsof.m`)
+select lanes before, through, or at the first active set source bit. A masked-off set bit does not end the search
+and a masked-off destination is preserved under the undisturbed policy.
+Nonzero `vstart` and reserved register overlaps trap for the prefix forms.
+
+The directed ELFs pass in Verilator, Spike and Sail. They cover carry
+chaining, reading and updating `v0` in the same mask-producing instruction,
+carry beyond bit 63, and a subtract with borrow whose low word wraps to
+zero. Mask-prefix tests cover empty source masks and odd mask register numbers
+under LMUL=2.
 
 ## Experimental vector merge and single-position slides
 
@@ -1213,7 +1234,7 @@ Verilator passes **27/27** with the default RAM model and **27/27** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
-(**14/14**), scalar directed (**24/24**) and sampled vector timing tests.
+(**16/16**), scalar directed (**24/24**) and sampled vector timing tests.
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
@@ -1340,10 +1361,10 @@ pass (**2/2**). A selected upstream Vf32 check passes all six fixtures
 `vfclass.v`). Replaying byte-identical scalar F/D/Zcd and Zfhmin ELFs
 with vector FP enabled still gives **204/204** and **14/14**.
 
-The pinned `rv64vopsprobe` ACT4 profile passes **115/115** selected upstream fixtures:
+The pinned `rv64vopsprobe` ACT4 profile passes **187/187** selected upstream fixtures:
 **71** from Vf16/Vf32/Vf64 (comparisons, reductions, conversions and
-permutations) and **44** from Vx8/Vx16/Vx32/Vx64 (gather, compress, iota,
-merge and single-position slides). Vf16 is limited to operations between
+permutations) and **116** from Vx8/Vx16/Vx32/Vx64 (gather, compress, iota,
+merge, single-position slides, carry/borrow and mask prefix). Vf16 is limited to operations between
 16-bit integers and FP32, not native FP16 arithmetic. The probe does not
 run the rest of those suites.
 The vector builds are experimental and do not advertise V.

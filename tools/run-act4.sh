@@ -240,7 +240,9 @@ if [[ -z $replay ]]; then
                             ;;
                         Vx*)
                             cp "$src"/*-vrgather*.S "$src"/*-vcompress*.S "$src"/*-viota*.S \
-                               "$src"/*-vmerge*.S "$src"/*-vslide1*.S "$dst/"
+                               "$src"/*-vmerge*.S "$src"/*-vslide1*.S \
+                               "$src"/*-vadc.*.S "$src"/*-vmadc.*.S "$src"/*-vsbc.*.S "$src"/*-vmsbc.*.S \
+                               "$src"/*-vmsbf.m-*.S "$src"/*-vmsif.m-*.S "$src"/*-vmsof.m-*.S "$dst/"
                             ;;
                     esac
                 done

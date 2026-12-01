@@ -42,7 +42,7 @@ package corectrl;
 `endif
 
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
-	typedef enum logic [5:0] {
+	typedef enum logic [6:0] {
 		VINT_NONE, VINT_MOV, VINT_EXTRACT, VINT_INSERT, VINT_INDEX,
 		VINT_ADD, VINT_SUB, VINT_RSUB, VINT_AND, VINT_OR, VINT_XOR,
 		VINT_MIN, VINT_MINU, VINT_MAX, VINT_MAXU,
@@ -53,7 +53,8 @@ package corectrl;
 		VINT_MUL, VINT_MAC, VINT_WMUL, VINT_WMAC, VINT_REDUCE, VINT_WREDUCE, VINT_GATHER, VINT_GATHER16,
 		VINT_COMPRESS, VINT_IOTA,
 		VINT_FX_ADD, VINT_FX_AVG, VINT_FX_MUL, VINT_FX_SHIFT, VINT_FX_CLIP, VINT_NSHIFT,
-		VINT_WADDSUB, VINT_EXTEND, VINT_MERGE, VINT_SLIDE1
+		VINT_WADDSUB, VINT_EXTEND, VINT_MERGE, VINT_SLIDE1,
+		VINT_CARRY, VINT_MASK_PREFIX
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM
 `endif
@@ -163,6 +164,7 @@ package corectrl;
 				if (bits[14:12] == 3'b110) return VINT_SLIDE1;
 			end
 			6'h10: begin
+				if (!bits[25] && (vv || vx || vi)) return VINT_CARRY; // vadc
 				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)
 					return VINT_MASK_COUNT;
 				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd17)
@@ -172,8 +174,10 @@ package corectrl;
 				if (bits[25] && bits[14:12] == 3'b110 && bits[24:20] == 0)
 					return VINT_INSERT;
 			end
-			6'h12: if (bits[14:12] == 3'b010) begin
-				case (bits[19:15])
+			6'h11: if (vv || vx || vi) return VINT_CARRY; // vmadc
+			6'h12: begin
+				if (!bits[25] && (vv || vx)) return VINT_CARRY; // vsbc
+				if (bits[14:12] == 3'b010) case (bits[19:15])
 					5'h02, 5'h03, 5'h04, 5'h05, 5'h06, 5'h07: return VINT_EXTEND;
 					5'h08: return VINT_BREV8;
 					5'h09: return VINT_REV8;
@@ -184,8 +188,11 @@ package corectrl;
 					default: ;
 				endcase
 			end
+			6'h13: if (vv || vx) return VINT_CARRY; // vmsbc
 			6'h14: begin
 				if (vv || vx) return VINT_ROR;
+				if (bits[14:12] == 3'b010 && bits[19:15] inside {5'd1, 5'd2, 5'd3})
+					return VINT_MASK_PREFIX;
 				if (bits[14:12] == 3'b010 && bits[19:15] == 5'd16)
 					return VINT_IOTA;
 				if (bits[14:12] == 3'b010 && bits[24:20] == 0 && bits[19:15] == 5'd17)

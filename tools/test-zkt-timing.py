@@ -38,6 +38,17 @@ VECTOR = (
     + [f"{op}.{form} v24,v8,{count}" for op in ("vnsrl", "vnsra")
        for form, count in (("wv", "v16"), ("wx", "s1"), ("wi", "7"))]
 )
+VECTOR_CARRY = [
+    f"{op}.{form} v24,v8," + {"v": "v16", "x": "s1", "i": "-1"}[form[1]]
+    + (",v0" if form.endswith("m") else "")
+    for op, forms in (
+        ("vadc", ("vvm", "vxm", "vim")),
+        ("vsbc", ("vvm", "vxm")),
+        ("vmadc", ("vv", "vx", "vi", "vvm", "vxm", "vim")),
+        ("vmsbc", ("vv", "vx", "vvm", "vxm")),
+    )
+    for form in forms
+]
 ITERATIONS = 64
 MASK = (1 << 64) - 1
 
@@ -165,7 +176,7 @@ def main():
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR]) if args.vector_int else (
+    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR] + VECTOR_CARRY) if args.vector_int else (
         BASE + COMPRESSED + (BITMANIP if args.bitmanip else []))
     symbols, fixed = run(args, ops, "fixed", False)
     varied_symbols, varied = run(args, ops, "varied", True)

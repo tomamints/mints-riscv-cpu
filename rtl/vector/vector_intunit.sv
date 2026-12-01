@@ -114,8 +114,13 @@ module vector_intunit (
 	wire mask_cmp = op == VINT_MASK_CMP;
 	wire mask_logic = op == VINT_MASK_LOGIC;
 	wire mask_scan = op == VINT_MASK_FIRST || op == VINT_MASK_COUNT;
-	wire mask_write = mask_cmp || mask_logic || fp_cmp;
-	wire use_vs2 = !memory_op && !mask_scan && !mask_logic && !iota &&
+	wire carry_op = op == VINT_CARRY;
+	wire carry_mask = carry_op && bits[26];
+	wire carry_sub = carry_op && bits[27];
+	wire mask_prefix = op == VINT_MASK_PREFIX;
+	logic prefix_seen;
+	wire mask_write = mask_cmp || mask_logic || fp_cmp || carry_mask || mask_prefix;
+	wire use_vs2 = !memory_op && !mask_scan && !mask_logic && !iota && !mask_prefix &&
 		op != VINT_MOV && op != VINT_INDEX && op != VINT_INSERT;
 	logic [7:0] mask_scan_result; // 128 is both max count and the not-found sentinel.
 
@@ -252,17 +257,18 @@ module vector_intunit (
 		(widen && (sew == 2'd3 || group_size == 5'd8 || (!wide_vs2 && bad_widen_overlap(vs2)) ||
 			(vv && bad_widen_overlap(vs1)))) ||
 		bad_ext || bad_wide_sources ||
-		((mask_scan || reduction || compress || iota) && vstart != 0) ||
+		((mask_scan || mask_prefix || reduction || compress || iota) && vstart != 0) ||
+		(mask_prefix && (vd == vs2 || (!bits[25] && vd == 0))) ||
 		bad_compress || bad_iota || (red_widen && sew == 2'd3) ||
 		bad_narrow || bad_fp_width ||
 		((fp_cvt || fx_add || fx_avg || fx_mul || fx_clip || fx_shift || narrow_shift || wide_sum || extend_int) &&
 			!bits[25] && (vs2 == 0 || (vv && vs1 == 0))) ||
 		(fp_red_wide && ((vs1 & ~group_mask) == vs2)) ||
 		(reduction && !bits[25] && (vs1 == 0 || vs2 == 0)) ||
-		((mask_cmp || fp_cmp) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
+		((mask_cmp || fp_cmp || carry_mask) && (overlaps_high_source(vs2) || (vv && overlaps_high_source(vs1)) ||
 			(!bits[25] && (vs2 == 0 || (vv && vs1 == 0))))) ||
 		((op == VINT_SLIDEUP || slide_one_up) && vd == vs2) ||
-		((merge || (slide_one && !bits[25])) && (vs2 == 0 || (vv && vs1 == 0))) ||
+		((merge || ((slide_one || carry_op) && !bits[25])) && (vs2 == 0 || (vv && vs1 == 0))) ||
 		(!bits[25] && vd == 0 && !mask_write && !mask_scan && !reduction
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			&& op != VINT_STORE // A store can use v0 as both data and mask.
@@ -325,13 +331,18 @@ module vector_intunit (
 	wire [5:0] shift_amount = (vi ? {(op == VINT_ROR && bits[26]), vs1} : rhs[5:0]) & shift_mask;
 	wire [6:0] opposite_shift = elem_bits - {1'b0, shift_amount};
 
-	// Use the same XLEN adder for both ordinary and widened results. The
-	// sequencer changes the write width and placement, not the lane cadence.
+	// Share the adder for plain, widened and carry/borrow arithmetic.
+	// In subtraction, a missing carry-out from the XLEN complement
+	// addition means a borrow, also when SEW is narrower than XLEN.
 	wire add_signed = wide_sum && bits[26];
-	wire add_sub = op == VINT_SUB || (wide_sum && bits[27]);
+	wire add_sub = op == VINT_SUB || (wide_sum && bits[27]) || carry_sub;
+	wire carry_in = carry_op && !bits[25] && select_mask;
 	wire UIntX add_lhs = add_signed ? UIntX'(signed_lhs) : lhs;
 	wire UIntX add_rhs = add_signed ? UIntX'(signed_rhs) : rhs;
-	wire UIntX add_result = add_lhs + (add_sub ? ~add_rhs : add_rhs) + UIntX'(add_sub);
+	wire [XLEN:0] add_full = {1'b0, add_lhs} + {1'b0, (add_sub ? ~add_rhs : add_rhs)} +
+		{ {XLEN{1'b0}}, (add_sub ^ carry_in) };
+	wire UIntX add_result = UIntX'(add_full);
+	wire carry_out = carry_sub ? !add_full[XLEN] : add_full[elem_bits];
 
 	// Put the discarded bits at the top so the guard and sticky tests use
 	// a single window, including when some of the discarded bits are zero.
@@ -435,7 +446,7 @@ module vector_intunit (
 			VINT_INDEX: elem_result = UIntX'(element);
 			VINT_SLIDEDOWN: elem_result = slide_in_range ? lhs : '0;
 			VINT_GATHER, VINT_GATHER16: elem_result = gather_index < UIntX'(vlmax) ? lhs : '0;
-			VINT_ADD, VINT_SUB, VINT_WADDSUB: elem_result = add_result;
+			VINT_ADD, VINT_SUB, VINT_WADDSUB, VINT_CARRY: elem_result = add_result;
 			VINT_EXTEND: elem_result = vs1[0] ? UIntX'(signed_lhs) : lhs;
 			VINT_FX_ADD: elem_result = sat_sum;
 			VINT_FX_AVG: elem_result = avg_result;
@@ -466,12 +477,20 @@ module vector_intunit (
 	wire src_mask_right = vregs[vs1][element];
 	logic mask_result;
 	always_comb begin
-		// Compare results use the packed mask destination, not SEW-sized lanes.
+		// Packed masks may come from a comparison, an arithmetic carry,
+		// a predicate operation, or a scan to the first true bit.
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 		if (fp_cmp) mask_result = fp_result[0];
 		else
 `endif
-		if (mask_cmp) begin
+		if (carry_mask) mask_result = carry_out;
+		else if (mask_prefix) begin
+			case (vs1[1:0])
+				2'd1: mask_result = !prefix_seen && !src_mask_left; // vmsbf
+				2'd2: mask_result = !prefix_seen && src_mask_left;  // vmsof
+				default: mask_result = !prefix_seen;              // vmsif
+			endcase
+		end else if (mask_cmp) begin
 			case (bits[28:26])
 				3'd0: mask_result = lhs == rhs;
 				3'd1: mask_result = lhs != rhs;
@@ -499,8 +518,8 @@ module vector_intunit (
 	wire [4:0] write_reg = vd + field_reg + dest_register_offset;
 	wire [127:0] write_mask = 128'(dest_elem_mask) << dest_bit_offset;
 	wire [127:0] write_bits = 128'(elem_result & dest_elem_mask) << dest_bit_offset;
-	// A merge uses the mask as a mux select, not as a lane write enable.
-	wire lane_enabled = compress ? src_mask_right : (merge || bits[25] || select_mask);
+	// Merge and carry/borrow use v0 as data, not as a lane enable.
+	wire lane_enabled = compress ? src_mask_right : (merge || carry_op || bits[25] || select_mask);
 	wire last_element = ({1'b0, element} + 8'd1) == effective_vl;
 	// Use the existing iterative restoring divider once per active lane.
 	// Signed magnitudes are formed after masking each operand to its SEW.
@@ -629,6 +648,7 @@ module vector_intunit (
 			state <= Idle;
 			element <= '0;
 			mask_scan_result <= '0;
+			prefix_seen <= 1'b0;
 			select_count <= '0;
 			sat_acc <= 1'b0;
 			red_acc <= '0;
@@ -647,6 +667,7 @@ module vector_intunit (
 			case (state)
 				Idle: begin
 					element <= vstart;
+					prefix_seen <= 1'b0;
 					select_count <= '0;
 					sat_acc <= 1'b0;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
@@ -697,6 +718,7 @@ module vector_intunit (
 							// Compress advances on each selected lane. Iota reports
 							// the count before including the current active bit.
 							if (compress || (iota && src_mask_left)) select_count <= select_count + 7'd1;
+							if (mask_prefix && src_mask_left) prefix_seen <= 1'b1;
 							if (mask_scan) begin
 								if (src_mask_left) begin
 									if (op == VINT_MASK_COUNT) mask_scan_result <= mask_scan_result + 8'd1;

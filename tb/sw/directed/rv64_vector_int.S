@@ -756,7 +756,149 @@ after_long:
     element v20, 7, 99
     j pass
 
+#elif defined(TEST_carry)
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0x070101800000ffff
+    vmv.s.x v8, t0
+    li t0, 0x0701028000010001
+    vmv.s.x v16, t0
+    vsetivli zero, 8, e8, m1, tu, mu
+
+    # Carry bits from the low words become input to independent high
+    # words. Both mask states must write a result, including zeros in v0.
+    vmadc.vv v0, v8, v16
+    first v0, 0x11
+    vmv.v.i v4, 10
+    li t0, 20
+    vmv.v.x v5, t0
+    vmv.v.i v12, -7
+    vadc.vvm v12, v4, v5, v0
+    first v12, 31
+    element v12, 1, 30
+    element v12, 4, 31
+    element v12, 7, 30
+
+    # vmadc can read and write v0 in the same instruction.
+    li t0, 0xa
+    vmv.s.x v0, t0
+    vmadc.vvm v0, v8, v16, v0
+    first v0, 0x13
+    vadc.vim v12, v4, -1, v0
+    first v12, 10
+    element v12, 2, 9
+    element v12, 4, 10
+
+    vmsbc.vv v0, v8, v16
+    first v0, 0x24
+    vmv.v.i v5, 3
+    vsbc.vvm v12, v4, v5, v0
+    first v12, 7
+    element v12, 2, 6
+    element v12, 5, 6
+    element v12, 7, 7
+    li t0, 0xc8
+    vmv.s.x v0, t0
+    vmsbc.vvm v0, v8, v16, v0
+    first v0, -20             /* 0xec */
+
+    # Check the carry beyond XLEN, and the extreme borrow case
+    # 0 - UINT64_MAX - 1, whose low word is zero.
+    vsetivli zero, 2, e64, m1, tu, mu
+    li t0, 1
+    vmv.s.x v0, t0
+    vmv.v.i v8, -1
+    vmadc.vxm v9, v8, zero, v0
+    vmv.x.s t5, v9
+    andi t5, t5, 3
+    check t5, 1
+    vadc.vxm v12, v8, zero, v0
+    first v12, 0
+    element v12, 1, -1
+    vmv.v.i v8, 0
+    li t0, -1
+    vmsbc.vxm v9, v8, t0, v0
+    vmv.x.s t5, v9
+    andi t5, t5, 3
+    check t5, 3
+    vsbc.vxm v12, v8, t0, v0
+    first v12, 0
+    element v12, 1, 1
+    j pass
+
+#elif defined(TEST_prefix)
+    # Mask sources/destinations are single registers, independent of LMUL.
+    vsetivli zero, 8, e8, m2, tu, mu
+    li t0, 0x24
+    vmv.s.x v3, t0
+    vmsbf.m v5, v3
+    first v5, 3
+    vmsif.m v5, v3
+    first v5, 7
+    vmsof.m v5, v3
+    first v5, 4
+
+    # Source bit 2 is excluded by v0, so the first active bit is bit 5.
+    # Under mask-undisturbed policy, bits 2, 4 and 7 stay set in the output.
+    li t0, 0x6b
+    vmv.s.x v0, t0
+    li t0, 0x94
+    vmv.s.x v5, t0
+    vmsbf.m v5, v3, v0.t
+    first v5, -97             /* 0x9f */
+    vmsif.m v5, v3, v0.t
+    first v5, -65             /* 0xbf */
+    vmsof.m v5, v3, v0.t
+    first v5, -76             /* 0xb4 */
+
+    vmv.s.x v3, zero
+    vmsbf.m v5, v3
+    first v5, -1
+    vmsif.m v5, v3
+    first v5, -1
+    vmsof.m v5, v3
+    first v5, 0
+    li t0, 0x5a
+    vmv.s.x v5, t0
+    vsetivli zero, 0, e8, m2, tu, mu
+    vmsbf.m v5, v3
+    vsetivli zero, 8, e8, m2, tu, mu
+    first v5, 0x5a
+    j pass
+
 #elif defined(TEST_traps)
+    vsetivli zero, 4, e8, m2, tu, mu
+    illegal carry_bad_vm, after_carry_bad_vm
+carry_bad_vm:
+    .insn r 0x57, 0, 0x21, x12, x4, x8 /* vadc with vm=1 */
+    j fail
+after_carry_bad_vm:
+    illegal carry_bad_dest, after_carry_bad_dest
+carry_bad_dest:
+    .insn r 0x57, 0, 0x20, x0, x4, x8 /* vadc overwrites its carry register */
+    j fail
+after_carry_bad_dest:
+    illegal carry_bad_overlap, after_carry_bad_overlap
+carry_bad_overlap:
+    .insn r 0x57, 0, 0x23, x9, x4, x8 /* mask destination in high half of source */
+    j fail
+after_carry_bad_overlap:
+    illegal prefix_alias, after_prefix_alias
+prefix_alias:
+    .insn r 0x57, 2, 0x29, x5, x2, x5 /* vmsof uses the same source and destination */
+    j fail
+after_prefix_alias:
+    illegal prefix_bad_dest, after_prefix_bad_dest
+prefix_bad_dest:
+    .insn r 0x57, 2, 0x28, x0, x1, x5 /* masked vmsbf cannot overwrite v0 */
+    j fail
+after_prefix_bad_dest:
+    csrwi vstart, 1
+    illegal prefix_vstart, after_prefix_vstart
+prefix_vstart:
+    vmsif.m v5, v3
+    j fail
+after_prefix_vstart:
+    csrwi vstart, 0
     vsetivli zero, 4, e8, m1, tu, mu
     illegal slide1up_overlap, after_slide1up_overlap
 slide1up_overlap:
