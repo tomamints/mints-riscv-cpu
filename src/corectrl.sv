@@ -56,7 +56,7 @@ package corectrl;
 		VINT_WADDSUB, VINT_EXTEND, VINT_MERGE, VINT_SLIDE1,
 		VINT_CARRY, VINT_MASK_PREFIX, VINT_WHOLE_COPY
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM, VINT_FP_SCALAR
+		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM, VINT_FP_SCALAR, VINT_FP_WIDE, VINT_FP_ESTIMATE
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
@@ -117,11 +117,14 @@ package corectrl;
 				6'h1d, 6'h1f: if (bits[14:12] == 3'b101) return VINT_FP_CMP;
 				6'h01, 6'h03, 6'h05, 6'h07, 6'h31, 6'h33:
 					if (bits[14:12] == 3'b001) return VINT_FP_REDUCE;
+				6'h30, 6'h32, 6'h34, 6'h36, 6'h38, 6'h3c, 6'h3d, 6'h3e, 6'h3f:
+					return VINT_FP_WIDE;
 				6'h20: return VINT_FP_ITER; // vfdiv
 				6'h21: if (bits[14:12] == 3'b101) return VINT_FP_ITER; // vfrdiv.vf
 				6'h13: if (bits[14:12] == 3'b001) begin
 					if (bits[19:15] == 5'd16) return VINT_FP;      // vfclass.v
 					if (bits[19:15] == 5'd0) return VINT_FP_ITER;  // vfsqrt.v
+					if (bits[19:15] inside {5'd4, 5'd5}) return VINT_FP_ESTIMATE; // vfrsqrt7/vfrec7
 				end
 				default: ;
 			endcase

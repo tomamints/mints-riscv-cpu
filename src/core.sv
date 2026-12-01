@@ -878,8 +878,8 @@ module core (
 		: '0;
 	fp_convert fpu_convert (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		.fp_src(vector_fp_cvt || vector_fp_red_wide ? vector_fp_lhs : mems_fp_raw),
-		.single_precision(vector_fp_cvt ? vector_fp_cvt_single : !vector_fp_red_wide && fp_is_single(mems_ctrl.fp_op)),
+		.fp_src(vector_fp_cvt || vector_fp_widen_lhs ? vector_fp_lhs : mems_fp_raw),
+		.single_precision(vector_fp_cvt ? vector_fp_cvt_single : !vector_fp_widen_lhs && fp_is_single(mems_ctrl.fp_op)),
 		.int_src(vector_fp_cvt ? vector_fp_lhs : memq_rdata.rs1_data),
 		.to_int(vector_fp_cvt ? vector_fp_to_int : fp_is_to_int(mems_ctrl.fp_op)),
 		.from_int(vector_fp_cvt ? vector_fp_from_int : fp_is_from_int(mems_ctrl.fp_op)),
@@ -946,21 +946,46 @@ module core (
 	logic vector_fp_iter_req, vector_fp_iter_consume;
 	wire vector_fp_cmp = mems_ctrl.vector_int_op == VINT_FP_CMP;
 	wire vector_fp_reduce = mems_ctrl.vector_int_op == VINT_FP_REDUCE;
+	wire vector_fp_estimate = mems_ctrl.vector_int_op == VINT_FP_ESTIMATE;
+	wire vector_fp_wide = mems_ctrl.vector_int_op == VINT_FP_WIDE;
 	wire mems_vector_fp = mems_ctrl.vector_int_op == VINT_FP || vector_fp_cvt || vector_fp_iter ||
-		vector_fp_cmp || vector_fp_reduce;
+		vector_fp_cmp || vector_fp_reduce || vector_fp_wide || vector_fp_estimate;
 	wire [5:0] vector_fp_funct = mems_inst_bits[31:26];
 	wire vector_fp_red_wide = vector_fp_reduce && vector_fp_funct[5:4] == 2'b11;
+	wire vector_fp_wide_vs2 = vector_fp_funct inside {6'h34, 6'h36};
+	wire vector_fp_widen_lhs = vector_fp_red_wide || (vector_fp_wide && !vector_fp_wide_vs2);
 	wire vector_fp_reverse_sub = vector_fp_funct == 6'h27;
 	wire vector_fp_reverse = vector_fp_reverse_sub || (vector_fp_cmp && vector_fp_funct inside {6'h1d, 6'h1f});
-	wire vector_fp_fused = vector_fp_funct[5:3] == 3'b101;
+	wire vector_fp_fused = vector_fp_funct[5:3] == 3'b101 ||
+		(vector_fp_wide && vector_fp_funct[5:2] == 4'b1111);
 	wire vector_fp_dest_factor = vector_fp_fused && !vector_fp_funct[2];
 	wire vector_fp_class = mems_ctrl.vector_int_op == VINT_FP && vector_fp_funct == 6'h13;
 	wire vector_fp_equal = vector_fp_funct inside {6'h18, 6'h1c};
 	logic vector_fp_single;
 	UInt64 vector_fp_lhs, vector_fp_rhs, vector_fp_old_dest, vector_fp_accumulator;
-	logic [4:0] vector_fp_flags;
+	logic [4:0] vector_fp_flags, vector_fp_estimate_flags;
+	UInt64 vector_fp_estimate_result;
+	fp_estimate estimate (
+		.operand(vector_fp_lhs), .single_precision(vector_fp_single),
+		.rsqrt(!mems_inst_bits[15]), .rm(mems_fp_rm),
+		.result(vector_fp_estimate_result), .flags(vector_fp_estimate_flags)
+	);
 	wire UInt64 vector_fp_second = mems_inst_bits[14] ?
 		fp_regfile[mems_inst_bits[19:15]] : vector_fp_rhs;
+	// Reuse the scalar converter for the first narrow source. The second
+	// source needs only the exact S-to-D conversion, not a second full FPU.
+	UInt64 vector_fp_second_wide;
+	logic [4:0] vector_fp_second_flags;
+	logic [32:0] vector_fp_second_rec_s;
+	logic [64:0] vector_fp_second_rec_d;
+	wire [31:0] vector_fp_second_s = (&vector_fp_second[63:32]) ?
+		vector_fp_second[31:0] : 32'h7fc0_0000;
+	fNToRecFN #(8, 24) vector_fp_second_decode (.in(vector_fp_second_s), .out(vector_fp_second_rec_s));
+	recFNToRecFN #(8, 24, 11, 53) vector_fp_second_widen (
+		.control(1'b1), .in(vector_fp_second_rec_s), .roundingMode(3'b000),
+		.out(vector_fp_second_rec_d), .exceptionFlags(vector_fp_second_flags)
+	);
+	recFNToFN #(11, 53) vector_fp_second_encode (.in(vector_fp_second_rec_d), .out(vector_fp_second_wide));
 `endif
 	always_comb begin
 		fpu_a = mems_fp_raw;
@@ -992,7 +1017,13 @@ module core (
 			fpu_compare = vector_fp_cmp;
 			fpu_class = vector_fp_class;
 			fpu_subop = fpu_minmax ? {2'b0, vector_fp_funct[1]} : {1'b0, vector_fp_funct[1:0]};
-			if (vector_fp_cmp) begin
+			if (vector_fp_wide) begin
+				fpu_a = vector_fp_wide_vs2 ? vector_fp_lhs : mems_fp_cvt_result;
+				fpu_b = vector_fp_second_wide;
+				fpu_single = 1'b0;
+				fpu_subtract = vector_fp_funct inside {6'h32, 6'h36};
+				fpu_multiply = vector_fp_funct == 6'h38;
+			end else if (vector_fp_cmp) begin
 				// EQ/NE use the quiet scalar equality compare. GT/GE swap inputs.
 				fpu_subop = vector_fp_equal ? 3'd2 : 3'(vector_fp_funct inside {6'h1b, 6'h1d});
 			end else if (vector_fp_reduce) begin
@@ -1127,9 +1158,12 @@ module core (
 		.fp_scalar(fp_regfile[mems_inst_bits[19:15]]),
 		.fp_result(vector_fp_iter ? mems_fp_iter_result : vector_fp_cvt ? mems_fp_cvt_result :
 			vector_fp_cmp ? {63'b0, mems_fp_int_result[0] ^ (vector_fp_funct == 6'h1c)} :
+			vector_fp_estimate ? vector_fp_estimate_result :
 			vector_fp_class ? UInt64'(mems_fp_int_result) : mems_fp_arith),
 		.fp_lane_flags(vector_fp_iter ? mems_fp_iter_flags : vector_fp_cvt ? mems_fp_cvt_flags :
-			(mems_fp_flags | (vector_fp_red_wide ? mems_fp_cvt_flags : 5'b0))),
+			vector_fp_estimate ? vector_fp_estimate_flags :
+			(mems_fp_flags | (vector_fp_widen_lhs ? mems_fp_cvt_flags : 5'b0) |
+				(vector_fp_wide ? vector_fp_second_flags : 5'b0))),
 		.fp_flags_acc(vector_fp_flags),
 		.fp_iter_req(vector_fp_iter_req), .fp_iter_consume(vector_fp_iter_consume),
 		.fp_iter_done(mems_fp_iter_done),

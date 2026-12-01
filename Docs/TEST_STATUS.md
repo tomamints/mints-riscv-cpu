@@ -983,6 +983,15 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
+The pinned `rv64vxaudit` ACT4 profile passes **822/822** integer-vector
+fixtures selected by the probe configuration without an instruction-name
+filter. The counts are 216 Vx8, 218 Vx16, 220 Vx32 and 168 Vx64. This
+does not include the vector memory suites or establish full V conformance.
+
+```sh
+ACT4_PROFILE=rv64vxaudit TEST_TIMEOUT=90 bash tools/run-act4.sh
+```
+
 The vector integer tests pass **18/18** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
@@ -1395,6 +1404,30 @@ pass (**2/2**). A selected upstream Vf32 check passes all six fixtures
 `vfclass.v`). Replaying byte-identical scalar F/D/Zcd and Zfhmin ELFs
 with vector FP enabled still gives **204/204** and **14/14**.
 
+At SEW=32, the widening FP add/subtract, multiply and fused multiply-add
+instructions produce FP64 lanes directly. The `.w` forms can consume an
+existing FP64 vector, and the fused forms keep their FP64 accumulator.
+The pinned `rv64vfwideprobe` passes **18/18** upstream fixtures. A separate
+directed ELF passes in Verilator, Spike and Sail. It checks a sum that
+would overflow in FP32, preserved FP64 accumulator bits, a subnormal,
+signed zero, masked signaling NaNs and invalid scalar NaN boxing.
+
+The vector FP unit also implements `vfrec7.v` and `vfrsqrt7.v` at
+SEW=32/64 using the ISA lookup tables. These estimates let software start
+refinement without waiting for the iterative divider or square root.
+They do not replace an exact divide or square root. A shared directed ELF
+checks subnormal inputs and outputs, overflow under different rounding
+modes, masked negative inputs, signed zero and signaling NaN handling
+in Verilator, Spike and Sail. The unfiltered pinned `rv64vfaudit` ACT4
+run passes **167/167** selected by the probe configuration (101 Vf32 and
+66 Vf64), including all four estimate fixtures. This is not coverage of
+all vector instructions, configurations or native FP16 arithmetic.
+
+The current vector-directed suites pass **58/58** with both the default
+RAM model and a 64-byte-cache simulator with request backpressure and
+variable memory response delay. These counts include configuration,
+integer, load/store and FP tests.
+
 The pinned `rv64vopsprobe` ACT4 profile passes **187/187** selected upstream fixtures:
 **71** from Vf16/Vf32/Vf64 (comparisons, reductions, conversions and
 permutations) and **116** from Vx8/Vx16/Vx32/Vx64 (gather, compress, iota,
@@ -1412,6 +1445,8 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 ACT4_PROFILE=rv64zvfhminprobe TEST_TIMEOUT=30 bash tools/run-act4.sh
 ACT4_PROFILE=rv64vopsprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
+ACT4_PROFILE=rv64vfwideprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
+ACT4_PROFILE=rv64vfaudit TEST_TIMEOUT=90 bash tools/run-act4.sh
 ```
 
 ## Main-memory and trap-value audit

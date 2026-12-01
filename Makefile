@@ -222,6 +222,9 @@ HARDFLOAT_V = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_primitives.v HardFloat_raw
 	build/external/HardFloat-1-verilator/divSqrtRecFN_small.v
 HARDFLOAT_HEADERS = $(addprefix $(HARDFLOAT_SRC)/,HardFloat_consts.vi HardFloat_localFuncs.vi RISCV/HardFloat_specialize.vi)
 FP_ARITH_RTL = rtl/fpu/fp_arith.sv rtl/fpu/fp_divsqrt.sv rtl/fpu/fp_convert.sv
+ifeq ($(EXPERIMENTAL_VECTOR_FP),1)
+FP_ARITH_RTL += rtl/fpu/fp_estimate.sv
+endif
 ifeq ($(EXPERIMENTAL_ZFA),1)
 FP_ARITH_RTL += rtl/fpu/fp_zfa_round.sv
 endif
@@ -521,7 +524,7 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 test-rv64-vector-fp: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_FP)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-fp
-	set -e; for name in arith flags convert iterative compare reduce integer_convert permute scalar_move policy; do \
+	set -e; for name in arith flags convert iterative compare reduce integer_convert widen_arith estimate permute scalar_move policy; do \
 		elf=$(TEST_BUILD_DIR)/rv64-vector-fp/$$name.elf; \
 		$(RISCV_GCC) -march=rv64gcv_zvfhmin -mabi=lp64d -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_vector_fp.S -o "$$elf"; \

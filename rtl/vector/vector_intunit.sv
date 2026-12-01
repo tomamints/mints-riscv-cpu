@@ -64,10 +64,10 @@ module vector_intunit (
 	wire fx_shift = op == VINT_FX_SHIFT;
 	wire narrow_shift = op == VINT_NSHIFT;
 	wire wide_sum = op == VINT_WADDSUB;
-	wire wide_vs2 = wide_sum && bits[28]; // .wv/.wx read an already-wide vs2.
 	wire extend_int = op == VINT_EXTEND;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	wire fp_cvt = op == VINT_FP_CVT;
+	wire fp_wide_arith = op == VINT_FP_WIDE;
 	wire fp_iter = op == VINT_FP_ITER;
 	wire fp_cmp = op == VINT_FP_CMP;
 	wire fp_reduce = op == VINT_FP_REDUCE;
@@ -76,9 +76,9 @@ module vector_intunit (
 	wire fp_extract = fp_scalar_move && !bits[14];
 	wire fp_insert = fp_scalar_move && bits[14];
 	wire fp_red_wide = fp_reduce && bits[31:30] == 2'b11;
-	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce || fp_perm || fp_scalar_move;
+	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce || fp_perm || fp_scalar_move || fp_wide_arith || op == VINT_FP_ESTIMATE;
 	wire fp_vector_rhs = !fp_cvt && !fp_scalar_move && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
-	wire fp_widen = fp_cvt && vs1[4:3] == 2'b01;
+	wire fp_widen = fp_wide_arith || (fp_cvt && vs1[4:3] == 2'b01);
 	wire fp_narrow = fp_cvt && vs1[4:3] == 2'b10;
 	wire fp_cvt_uses_half = vs1 inside {5'h0c, 5'h14};
 	wire fp_cvt_short_int = vs1 inside {5'h0a, 5'h0b, 5'h10, 5'h11, 5'h16, 5'h17};
@@ -87,6 +87,7 @@ module vector_intunit (
 		(sew == 2'd3 && (fp_widen || fp_narrow))) : vec_fp && sew < 2'd2;
 `else
 	wire fp_cvt = 1'b0;
+	wire fp_wide_arith = 1'b0;
 	wire vec_fp = 1'b0;
 	wire fp_vector_rhs = 1'b0;
 	wire fp_widen = 1'b0;
@@ -99,6 +100,9 @@ module vector_intunit (
 	wire fp_red_wide = 1'b0;
 	wire bad_fp_width = 1'b0;
 `endif
+	// A .w source already has double-width elements.
+	wire wide_vs2 = (wide_sum && bits[28]) ||
+		(fp_wide_arith && (bits[31:26] inside {6'h34, 6'h36}));
 	wire reduction = op == VINT_REDUCE || op == VINT_WREDUCE || fp_reduce;
 	wire red_widen = op == VINT_WREDUCE || fp_red_wide;
 	wire opm_rhs = divrem || (multiply && !fx_mul) || fx_avg || wide_sum;
@@ -446,7 +450,7 @@ module vector_intunit (
 	always_comb begin
 		case (op)
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-			VINT_FP, VINT_FP_CVT: elem_result = fp_result;
+			VINT_FP, VINT_FP_CVT, VINT_FP_WIDE, VINT_FP_ESTIMATE: elem_result = fp_result;
 			VINT_FP_PERM: elem_result = fp_merge_move ?
 				((bits[25] || select_mask) ? fp_scalar_bits : lhs) :
 				(inject_slide_scalar ? fp_scalar_bits : lhs);
@@ -578,7 +582,7 @@ module vector_intunit (
 	assign fp_lhs = source_sew == 2'd1 ? {48'hffff_ffff_ffff, lhs[15:0]} :
 		source_sew == 2'd2 ? {32'hffff_ffff, lhs[31:0]} : lhs;
 	assign fp_rhs = fp_single ? {32'hffff_ffff, rhs[31:0]} : rhs;
-	assign fp_old_dest = fp_single ? {32'hffff_ffff, lane_old_dest[31:0]} : lane_old_dest;
+	assign fp_old_dest = dest_sew == 2'd2 ? {32'hffff_ffff, lane_old_dest[31:0]} : lane_old_dest;
 	// Retry if the shared iterative unit is still draining an older
 	// canceled operation. It accepts only one outstanding request.
 	assign fp_iter_req = valid && fp_iter && ((state == Run && lane_enabled) || state == DivWait);

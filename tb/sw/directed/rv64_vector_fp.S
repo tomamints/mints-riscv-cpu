@@ -546,6 +546,117 @@ _start:
     check t0, 7
     j pass
 
+#elif defined(TEST_widen_arith)
+    /* Compute in D, rather than rounding to S and widening the result. */
+    csrwi fcsr, 0
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, wide32_edges
+    vle32.v v8, (a1)
+    vfwadd.vv v24, v8, v8
+    vsetivli zero, 4, e64, m2, tu, mu
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x47ffffffe0000000
+    ld t0, 8(a3)
+    check t0, 0x36b0000000000000
+    ld t0, 16(a3)
+    check t0, 0x8000000000000000
+    ld t0, 24(a3)
+    check t0, 0x7ff8000000000000
+    csrr t0, fflags
+    check t0, 16
+
+    /* A wide accumulator retains bits beyond single precision. */
+    splat v24, 0x3cf0000000000000
+    csrwi fcsr, 0
+    vsetivli zero, 4, e32, m1, tu, mu
+    splat v8, 0x40000000
+    splat v16, 0x40400000
+    vfwmacc.vv v24, v8, v16
+    li t0, 0x3f800000
+    fmv.w.x ft0, t0
+    vfwsub.wf v24, v24, ft0
+    vsetivli zero, 4, e64, m2, tu, mu
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 24(a3)
+    check t0, 0x4014000000000004
+    csrr t0, fflags
+    check t0, 0
+
+    /* A masked-out sNaN must not set NV, when supplied as either vector operand. */
+    vsetivli zero, 4, e32, m1, tu, mu
+    li t0, 1
+    vmv.s.x v0, t0
+    la a1, wide32_edges
+    vle32.v v8, (a1)
+    vfwadd.vv v24, v8, v16, v0.t
+    vfwadd.vv v24, v16, v8, v0.t
+    csrr t0, fflags
+    check t0, 1
+    csrwi fcsr, 0
+
+    /* Invalid boxing is treated as qNaN, not as the sNaN low bits. */
+    li t0, 0x7f800001
+    fmv.d.x ft0, t0
+    vfwmul.vf v24, v16, ft0
+    csrr t0, fflags
+    check t0, 0
+    vsetivli zero, 4, e64, m2, tu, mu
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 24(a3)
+    check t0, 0x7ff8000000000000
+    j pass
+
+#elif defined(TEST_estimate)
+    csrwi fcsr, 0
+    vsetivli zero, 4, e32, m1, tu, mu
+    la a1, est32_limits
+    vle32.v v8, (a1)
+    vfrec7.v v24, v8
+    four 0x7e900000, 0x00214000, 0x7f800000, 0xff800000
+    csrr t0, fflags
+    check t0, 5             # OF | NX, only from the tiny inputs
+    csrwi fflags, 0
+    csrwi frm, 1           # RTZ
+    vfrec7.v v24, v8
+    four 0x7e900000, 0x00214000, 0x7f7fffff, 0xff7fffff
+    csrr t0, fflags
+    check t0, 5
+
+    csrwi fcsr, 0
+    la a1, rsqrt32_inputs
+    vle32.v v8, (a1)
+    li t0, 3
+    vmv.s.x v0, t0
+    splat v24, 0xbe800000
+    vfrsqrt7.v v24, v8, v0.t
+    four 0x3f7f0000, 0x3eff0000, 0xbe800000, 0xbe800000
+    csrr t0, fflags
+    check t0, 0
+    csrwi frm, 3           # RUP does not change rsqrt
+    vfrsqrt7.v v24, v8
+    four 0x3f7f0000, 0x3eff0000, 0x7fc00000, 0xff800000
+    csrr t0, fflags
+    check t0, 24           # NV | DZ
+
+    csrwi fcsr, 0
+    vsetivli zero, 2, e64, m1, tu, mu
+    la a1, est64_special
+    vle64.v v8, (a1)
+    vfrec7.v v24, v8
+    vse64.v v24, (a3)
+    fence rw, rw
+    ld t0, 0(a3)
+    check t0, 0x3fefe00000000000
+    ld t0, 8(a3)
+    check t0, 0x7ff8000000000000
+    csrr t0, fflags
+    check t0, 16
+    j pass
+
 #elif defined(TEST_permute)
     vsetivli zero, 4, e32, m1, tu, mu
     la a1, float32_a
@@ -713,6 +824,10 @@ report:
 
 .section .data,"aw"
 .balign 16
+est64_special: .dword 0x3ff0000000000000, 0x7ff0000000000001
+est32_limits: .word 0x00718abc, 0x7f765432, 0x00000001, 0x80000001
+rsqrt32_inputs: .word 0x3f800000, 0x40800000, 0xbf800000, 0x80000000
+wide32_edges: .word 0x7f7fffff, 0x00000001, 0x80000000, 0x7f800001
 float32_a: .word 0x3fc00000, 0xc0000000, 0x40800000, 0
 float32_b: .word 0x40000000, 0x40400000, 0xbf000000, 0x80000000
 float64_a: .dword 0x3ff8000000000000, 0xc000000000000000, 0x4010000000000000, 0
