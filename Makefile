@@ -497,12 +497,14 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 	set -e; for name in geometry fault_load fault_store policy mask_source context mask_state whole_empty \
 		whole_fault_load whole_fault_store stride strided_fault_load strided_fault_store mask_alu mask_alu_policy \
 		indexed first_fault indexed_fault_load indexed_fault_store \
-		segment segment_policy segment_fault_load segment_fault_store vector_div vector_mul vector_reduce vector_wide; do \
-		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; strided=0; indexed=0; \
+		segment segment_policy segment_fault_load segment_fault_store \
+		segment_indexed_fault_load segment_indexed_fault_store vector_div vector_mul vector_reduce vector_wide; do \
+		src=tb/sw/directed/rv64_vector_ldst.S; test_name=$$name; whole=0; strided=0; indexed=0; segment_indexed=0; \
 		case $$name in \
 			context|mask_state|whole_empty) src=tb/sw/directed/rv64_vector_state.S;; \
 			mask_alu*) src=tb/sw/directed/rv64_vector_mask_alu.S;; \
 			indexed|first_fault) src=tb/sw/directed/rv64_vector_extra_mem.S;; \
+			segment_indexed_*) src=tb/sw/directed/rv64_vector_segment.S; test_name=segment_$${name#segment_indexed_}; segment_indexed=1;; \
 			segment*) src=tb/sw/directed/rv64_vector_segment.S;; \
 			vector_div) src=tb/sw/directed/rv64_vector_div.S;; \
 			vector_mul|vector_reduce|vector_wide) src=tb/sw/directed/rv64_vector_mul_reduce.S;; \
@@ -513,7 +515,8 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$test_name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
-			-DWHOLE_REGISTER=$$whole -DSTRIDED_ACCESS=$$strided -DINDEXED_ACCESS=$$indexed "$$src" -o "$$elf"; \
+			-DWHOLE_REGISTER=$$whole -DSTRIDED_ACCESS=$$strided -DINDEXED_ACCESS=$$indexed \
+			-DINDEXED_SEGMENT=$$segment_indexed "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done
@@ -533,6 +536,37 @@ test-rv64-vector-fp: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-fp --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-fp -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+RV64_VECTOR_C_ELF = $(TEST_BUILD_DIR)/rv64-vector-c/smoke.elf
+RV64_VECTOR_C_SRCS = tb/sw/directed/rv64_vector_c_entry.S tb/sw/directed/rv64_vector_c.c
+
+# Build with a vectorizing RISC-V compiler, e.g. GCC 16 in the ACT4 image.
+# Refuse to count a scalar-only lowering as a passing vector workload.
+$(RV64_VECTOR_C_ELF): $(RV64_VECTOR_C_SRCS) tb/sw/directed/rv64_arch.ld Makefile
+	mkdir -p $(dir $@)
+	$(RISCV_GCC) -O3 -march=rv64gcv -mabi=lp64d -mrvv-vector-bits=scalable \
+		-ffp-contract=fast -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
+		-nostdlib -mcmodel=medany -mno-relax -msmall-data-limit=0 \
+		-T tb/sw/directed/rv64_arch.ld $(RV64_VECTOR_C_SRCS) -o $@.tmp
+	$(RISCV_PREFIX)objdump -d $@.tmp > $@.dis
+	set -e; for pair in 'add_wide:^vwaddu[.]vv$$' 'split_pairs:^vlseg2e32[.]v$$' \
+		'accumulate_wide:^(vfwcvt[.]f[.]f[.]v|vfwmacc[.]vv)$$'; do \
+		func=$${pair%%:*}; pattern=$${pair#*:}; \
+		$(RISCV_PREFIX)objdump -d --disassemble="$$func" $@.tmp | \
+			awk -v pattern="$$pattern" '$$3 ~ pattern { found = 1 } END { exit !found }' || \
+			{ echo "Expected vector instruction missing in $$func, see $@.dis" >&2; exit 1; }; \
+	done
+	mv $@.tmp $@
+
+.PHONY: build-rv64-vector-c test-rv64-vector-c
+build-rv64-vector-c: $(RV64_VECTOR_C_ELF)
+
+test-rv64-vector-c: $(SIM) bootrom-build $(RV64_VECTOR_C_ELF)
+	test "$(EXPERIMENTAL_VECTOR_FP)" = 1
+	$(RISCV_OBJCOPY) -O binary $(RV64_VECTOR_C_ELF) $(RV64_VECTOR_C_ELF).bin
+	$(PYTHON) tools/bin2hex.py 8 $(RV64_VECTOR_C_ELF).bin > $(RV64_VECTOR_C_ELF).bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(dir $(RV64_VECTOR_C_ELF)) --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-c -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-zvkt-slice-timing
 test-zvkt-slice-timing: $(SIM) bootrom-build

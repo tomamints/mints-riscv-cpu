@@ -1262,6 +1262,15 @@ memory values confirm that the faulting segment is replayed but its
 predecessor is not. Additional segment FOF checks cover silent trimming
 after a complete segment and a trap in the second field of segment zero.
 
+The ordered indexed segment load and store use a separate masked case.
+The second field of segment 2 faults on an Sv39 page boundary, while
+the two inactive segment offsets point at an unmapped page and must not
+fault. The handler checks `vstart=2`, repairs the mapping, and changes
+the preceding segment's data. This distinguishes a segment restart from
+accidentally reexecuting the prefix. Both ELFs match Spike and Sail.
+The store test also fails if the handler deliberately clears `vstart`
+before returning.
+
 The `vector_div` case checks signed and unsigned vector division and
 remainder at SEW 8/16/32/64, including zero divisors, the minimum signed
 integer divided by -1, masking and forwarding a scalar divisor.
@@ -1273,7 +1282,7 @@ high product. `vector_reduce` covers all eight single-width reductions,
 both widening sums, odd scalar registers under LMUL=2, destination/source
 overlap, masking and zero-length behavior.
 
-Verilator passes **27/27** with the default RAM model and **27/27** with a
+Verilator passes **29/29** with the default RAM model and **29/29** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
@@ -1281,7 +1290,7 @@ passes the existing vector configuration (**1/1**), vector integer
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
-Spike 1.1.1-dev and Sail 0.16 both pass the same twenty-one ELFs listed in
+Spike 1.1.1-dev and Sail 0.16 both pass the same twenty-three ELFs listed in
 the reference commands below. MiNTs and Spike also pass `mask_source`
 and `whole_empty`. Sail 0.16 traps on `vse8.v v0, (rs1), v0.t` in
 `mask_source`; the specification's overlap rule applies to vector
@@ -1300,7 +1309,8 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 common_cases="geometry fault_load fault_store context mask_state whole_fault_load whole_fault_store
 stride strided_fault_load strided_fault_store mask_alu indexed first_fault indexed_fault_load indexed_fault_store
-segment segment_fault_load segment_fault_store vector_div vector_mul vector_reduce"
+segment segment_fault_load segment_fault_store segment_indexed_fault_load segment_indexed_fault_store
+vector_div vector_mul vector_reduce"
 for case in $common_cases mask_source whole_empty; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei --priv=MSU -m128 \
     "build/vector-ldst/test/rv64-vector-ldst/$case.elf" || exit
@@ -1350,6 +1360,46 @@ Those cases now reach and pass the transfer checks.
 
 ```sh
 ACT4_PROFILE=rv64vls32probe TEST_TIMEOUT=30 bash tools/run-act4.sh
+```
+
+### Upstream vector memory audit
+
+The pinned audit passes **1,240/1,240** vector memory fixtures without an
+instruction-name filter, with **310/310** each in Vls8, Vls16, Vls32 and
+Vls64. It covers unit-stride, strided, indexed, mask and whole-register
+memory operations, including segment and fault-only-first forms. The
+suite names identify test-plan widths, not the only encoded load/store
+widths covered by their fixtures. The byte-identical Vls32 ELFs also pass
+**310/310** with the seeded delayed RAM model.
+
+```sh
+ACT4_PROFILE=rv64vlsaudit TEST_TIMEOUT=90 bash tools/run-act4.sh
+# Optional single-width audit
+ACT4_PROFILE=rv64vls32audit TEST_TIMEOUT=90 bash tools/run-act4.sh
+```
+
+## Compiler-generated RVV workload
+
+`rv64_vector_c.c` is a freestanding RV64GCV workload, not a Linux ABI
+test. GCC 16.1.0 vectorizes three portable C loops. They widen unsigned
+byte sums, split interleaved pairs, and accumulate products of FP32
+inputs into FP64 results. The build checks the emitted instructions in
+each kernel before accepting the ELF. The compiled kernels use
+`vwaddu.vv`, `vlseg2e32.v`, and `vfwcvt.f.f.v` followed by FP64
+`vfmadd.vv`. An otherwise identical scalar-only build is rejected.
+
+The same ELF checks against a scalar oracle at twelve lengths from 0 to
+127 and verifies that unused output slots remain untouched. It passes in
+Verilator with both RAM models, in Spike, and in Sail. The workload
+enters M-mode with VS and FS enabled and does not depend on ISA discovery
+or operating-system vector context management.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo --entrypoint bash mints-act4:sail-0.16 \
+  -ec 'make build-rv64-vector-c TEST_BUILD_DIR=build/rvv-c/test'
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-vector-c EXPERIMENTAL_VECTOR_FP=1 \
+  OBJ_DIR=build/rvv-c/obj TEST_BUILD_DIR=build/rvv-c/test TEST_OUT=build/rvv-c/results
 ```
 
 ## Experimental vector floating point

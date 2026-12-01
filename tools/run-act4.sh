@@ -79,6 +79,8 @@ case "$profile" in
     rv64imac) default_suites=all ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
+    rv64vls32audit) fixed_vector_suites=Vls32 ;;
+    rv64vlsaudit) default_suites=Vls8,Vls16,Vls32,Vls64 ;;
     rv64vfixedprobe|rv64vwideprobe) default_suites=Vx8,Vx16,Vx32,Vx64 ;;
     rv64zvfhminprobe)
         default_suites=Zvfhmin
@@ -130,6 +132,10 @@ if [[ $profile == rv64zvbbprobe ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
         exit 2
     fi
+fi
+if [[ $profile == rv64vlsaudit && ! ${ACT4_SUITES:-$default_suites} =~ ^Vls(8|16|32|64)(,Vls(8|16|32|64))*$ ]]; then
+    echo "rv64vlsaudit only accepts Vls8, Vls16, Vls32 or Vls64 suites" >&2
+    exit 2
 fi
 if [[ $profile == rv64vls32probe && ${ACT4_SUITES:-$default_suites} != Vls32 ]]; then
     echo "rv64vls32probe only selects the fixed Vls32 subset" >&2
@@ -238,7 +244,7 @@ if [[ -z $replay ]]; then
                     fi
                 done
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
-            elif [[ $3 == rv64vx*audit || $3 == rv64vfwideprobe || $3 == rv64vfaudit ]]; then
+            elif [[ $3 == rv64vls*audit || $3 == rv64vx*audit || $3 == rv64vfwideprobe || $3 == rv64vfaudit ]]; then
                 source=/work/vector-source
                 selected=$source
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"

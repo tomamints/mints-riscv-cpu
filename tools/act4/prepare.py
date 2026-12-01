@@ -13,7 +13,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--profile", choices=(
         "rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar",
-        "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64zvfhminprobe",
+        "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
         "rv64vfaudit", "rv64vx32audit", "rv64vxaudit",
     ), default="rv64imac")
@@ -30,7 +30,7 @@ def main():
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
     vector_fp_probe = args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe", "rv64vfwideprobe", "rv64vfaudit")
-    vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vx32audit", "rv64vxaudit")
+    vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64vls32audit", "rv64vlsaudit", "rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vx32audit", "rv64vxaudit")
     fp_enabled = scalar_enabled or vector_fp_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or vector_fp_probe or args.profile == "rv64zfhmin"
     zfa_enabled = scalar_enabled or args.profile == "rv64zfa"

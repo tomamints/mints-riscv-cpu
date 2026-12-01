@@ -3,6 +3,14 @@
 .option norelax
 .equ PAGE_TWO, 0x40001000
 
+#if INDEXED_SEGMENT
+.equ ACTIVE_VL, 4
+.equ FAULTING_SEGMENT, 2
+#else
+.equ ACTIVE_VL, 2
+.equ FAULTING_SEGMENT, 1
+#endif
+
 .macro check reg, value
     li t6, \value
     bne \reg, t6, fail
@@ -210,7 +218,15 @@ s_test:
     la a2, prefix
     la a3, second_page
     la a4, output
-    vsetivli zero, 2, e32, m1, tu, mu
+    vsetivli zero, ACTIVE_VL, e32, m1, tu, mu
+#if INDEXED_SEGMENT
+    /* Segment 2 crosses the page boundary. Inactive offsets point to
+       an unmapped page and must not be accessed before or after sret. */
+    la a5, restart_offsets
+    vle16.v v4, (a5)
+    li t0, 5
+    vmv.s.x v0, t0
+#endif
 #if defined(TEST_segment_fault_store)
     vid.v v8
     li t0, 50
@@ -219,10 +235,22 @@ s_test:
     li t0, 60
     vadd.vx v9, v9, t0
 fault_op:
-    vsseg2e32.v v8, (a1)
+#if INDEXED_SEGMENT
+    vsoxseg2ei16.v v8, (a1), v4, v0.t
 #else
+    vsseg2e32.v v8, (a1)
+#endif
+#else
+#if INDEXED_SEGMENT
+    vmv.v.i v8, -9
+    vmv.v.i v9, -9
+#endif
 fault_op:
+#if INDEXED_SEGMENT
+    vloxseg2ei16.v v8, (a1), v4, v0.t
+#else
     vlseg2e32.v v8, (a1)
+#endif
 #endif
     check s8, 1
     csrr t0, vstart
@@ -231,13 +259,21 @@ fault_op:
     word_at a2, 0, 71
     word_at a2, 4, 81
 #if defined(TEST_segment_fault_store)
-    word_at a2, 8, 51
-    word_at a3, 0, 61
+    word_at a2, 8, (50 + FAULTING_SEGMENT)
+    word_at a3, 0, (60 + FAULTING_SEGMENT)
 #else
     vsseg2e32.v v8, (a4)
     fence rw, rw
     word_at a4, 0, 7
     word_at a4, 4, 8
+#if INDEXED_SEGMENT
+    word_at a4, 8, -9
+    word_at a4, 12, -9
+    word_at a4, 16, 91
+    word_at a4, 20, 10
+    word_at a4, 24, -9
+    word_at a4, 28, -9
+#else
     word_at a4, 8, 91
     word_at a4, 12, 10
 
@@ -263,6 +299,7 @@ zero_segment:
 after_zero:
     check s8, 2
 #endif
+#endif
     j pass
 
 .balign 4
@@ -270,8 +307,8 @@ s_trap:
     csrr t0, stval
     check t0, PAGE_TWO
     csrr t0, vl
-    check t0, 2
-#if defined(TEST_segment_fault_load)
+    check t0, ACTIVE_VL
+#if defined(TEST_segment_fault_load) && !INDEXED_SEGMENT
     bnez s8, zero_trap
 #endif
     check s8, 0
@@ -285,7 +322,7 @@ s_trap:
     check t0, 13
 #endif
     csrr t0, vstart
-    check t0, 1
+    check t0, FAULTING_SEGMENT
     fence rw, rw
 #if defined(TEST_segment_fault_store)
     word_at a2, 0, 50
@@ -306,7 +343,7 @@ s_trap:
     li s8, 1
     sret
 
-#if defined(TEST_segment_fault_load)
+#if defined(TEST_segment_fault_load) && !INDEXED_SEGMENT
 zero_trap:
     check s8, 1
     csrr t0, sepc
@@ -352,6 +389,9 @@ report:
 .balign 16
 rows: .word 11,12,13,21,22,23,31,32,33,41,42,43
 offsets: .half 36,0,24,12
+#if INDEXED_SEGMENT
+restart_offsets: .half 0, 0x1010, 8, 0x1014
+#endif
 .balign 16
 packed_words: .dword 1,2,3,4,5,6,7,8
 packed_bytes: .byte 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
