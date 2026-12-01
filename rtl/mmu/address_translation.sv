@@ -23,6 +23,10 @@ module address_translation #(
 	input logic req_sum,
 	input logic req_mxr,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input UIntX hgatp,
+	input logic gstage_mxr,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
 	output Pbmt rsp_pbmt,
@@ -37,6 +41,10 @@ module address_translation #(
 	output Sv39Fault rsp_fault_detail,
 	output CsrCause rsp_fault_cause,
 	output Addr rsp_fault_value,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output Addr rsp_fault_gpa_shift,
+	output UIntX rsp_fault_inst,
+`endif
 
 	output logic ptw_mem_valid,
 	output Addr ptw_mem_addr,
@@ -61,6 +69,18 @@ module address_translation #(
 	logic pending_sum;
 	logic pending_mxr;
 	UIntX pending_satp;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	UIntX pending_hgatp;
+	logic pending_gstage_mxr;
+	Addr result_gpa_shift, walk_gpa_shift;
+	UIntX result_fault_inst, walk_fault_inst;
+	wire use_gstage = req_priv_mode != M && hgatp[63:60] == 4'd8;
+	wire pending_gstage = pending_hgatp[63:60] == 4'd8 && pending_priv_mode != M;
+	assign rsp_fault_gpa_shift = fast_rsp_valid ? '0 : result_gpa_shift;
+	assign rsp_fault_inst = fast_rsp_valid ? '0 : result_fault_inst;
+`else
+	wire use_gstage = 1'b0;
+`endif
 	logic ptw_started;
 
 	Addr result_pa;
@@ -158,13 +178,12 @@ module address_translation #(
 	// The TLB tag contains only VPN[26:0]. Reject a non-canonical Sv39
 	// address before it can alias an existing entry with the same VPN.
 	assign req_needs_ptw =
-		satp[63:60] == 4'd8 &&
+		use_gstage || (satp[63:60] == 4'd8 &&
 		req_priv_mode != M &&
-		req_va[63:39] == {25{req_va[38]}};
+		req_va[63:39] == {25{req_va[38]}});
 
 	assign fast_rsp_is_bare =
-		satp[63:60] == 4'd0 ||
-		req_priv_mode == M;
+		!use_gstage && (satp[63:60] == 4'd0 || req_priv_mode == M);
 
 	assign fast_rsp_is_unsupported =
 		!req_needs_ptw && !fast_rsp_is_bare;
@@ -177,12 +196,12 @@ module address_translation #(
 		state == Idle &&
 		req_valid &&
 		req_needs_ptw &&
+		!use_gstage &&
 		!flush &&
 		!tlb_flush;
 
 	assign fast_rsp_is_tlb_hit =
-		req_needs_ptw &&
-		tlb_hit;
+		req_needs_ptw && !use_gstage && tlb_hit;
 
 	/*
 	 * Bare/M-modeまたはunsupported mode:
@@ -370,12 +389,60 @@ module address_translation #(
 		.allow(ptw_mem_pmp_allow)
 	);
 
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	// Never overlap the two physical walkers. Both observe a late
+	// response so the originally accepted read can drain on redirect.
+	logic base_ready, base_done, base_fault, base_mem_valid;
+	Sv39Fault base_fault_detail;
+	CsrCause base_fault_cause;
+	Addr base_pa, base_fault_value, base_mem_addr;
+	logic base_leaf_valid;
+	UIntX base_leaf_pte;
+	logic [1:0] base_leaf_level;
+	logic nested_ready, nested_done, nested_fault, nested_mem_valid;
+	Sv39Fault nested_fault_detail;
+	CsrCause nested_fault_cause;
+	Addr nested_pa, nested_fault_value, nested_mem_addr;
+	assign ptw_ready = base_ready && nested_ready;
+	assign ptw_done = pending_gstage ? nested_done : base_done;
+	assign ptw_fault = pending_gstage ? nested_fault : base_fault;
+	assign ptw_fault_detail = pending_gstage ? nested_fault_detail : base_fault_detail;
+	assign ptw_fault_cause = pending_gstage ? nested_fault_cause : base_fault_cause;
+	assign ptw_fault_value = pending_gstage ? nested_fault_value : base_fault_value;
+	assign ptw_pa = pending_gstage ? nested_pa : base_pa;
+	assign ptw_leaf_valid = !pending_gstage && base_leaf_valid;
+	assign ptw_leaf_pte = pending_gstage ? '0 : base_leaf_pte;
+	assign ptw_leaf_level = pending_gstage ? '0 : base_leaf_level;
+	assign ptw_mem_valid_raw = nested_mem_valid || base_mem_valid;
+	assign ptw_mem_addr = nested_mem_valid ? nested_mem_addr : base_mem_addr;
+
+	guest_address_walk nested_walk (
+		.clk(clk), .rst(rst), .flush(flush),
+		.start(ptw_start && pending_gstage), .ready(nested_ready),
+		.va(pending_va), .access_type(pending_access_type), .priv_mode(pending_priv_mode),
+		.sum(pending_sum), .vs_mxr(pending_mxr), .hs_mxr(pending_gstage_mxr),
+		.vsatp(pending_satp), .hgatp(pending_hgatp),
+		.done(nested_done), .fault(nested_fault), .fault_detail(nested_fault_detail),
+		.fault_cause(nested_fault_cause), .fault_value(nested_fault_value),
+		.fault_gpa_shift(walk_gpa_shift), .fault_inst(walk_fault_inst), .pa(nested_pa),
+		.mem_valid(nested_mem_valid), .mem_addr(nested_mem_addr),
+		.mem_ready(ptw_mem_ready_to_ptw && nested_mem_valid),
+		.mem_rvalid(ptw_mem_rvalid_to_ptw), .mem_error(ptw_mem_error_to_ptw),
+		.mem_rdata(ptw_mem_rdata_to_ptw)
+	);
+`endif
+
 	sv39_ptw ptw (
 		.clk(clk),
 		.rst(rst),
 		.flush(flush),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.start(ptw_start && !pending_gstage),
+		.ready(base_ready),
+`else
 		.start(ptw_start),
 		.ready(ptw_ready),
+`endif
 		.va(pending_va),
 		.access_type(pending_access_type),
 		.priv_mode(pending_priv_mode),
@@ -385,6 +452,20 @@ module address_translation #(
 `endif
 		.sum(pending_sum),
 		.mxr(pending_mxr),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.done(base_done),
+		.fault(base_fault),
+		.fault_detail(base_fault_detail),
+		.pa(base_pa),
+		.fault_cause(base_fault_cause),
+		.fault_value(base_fault_value),
+		.leaf_valid(base_leaf_valid),
+		.leaf_pte(base_leaf_pte),
+		.leaf_level(base_leaf_level),
+		.mem_valid(base_mem_valid),
+		.mem_addr(base_mem_addr),
+		.mem_ready(ptw_mem_ready_to_ptw && base_mem_valid),
+`else
 		.done(ptw_done),
 		.fault(ptw_fault),
 		.fault_detail(ptw_fault_detail),
@@ -397,6 +478,7 @@ module address_translation #(
 		.mem_valid(ptw_mem_valid_raw),
 		.mem_addr(ptw_mem_addr),
 		.mem_ready(ptw_mem_ready_to_ptw),
+`endif
 		.mem_rvalid(ptw_mem_rvalid_to_ptw),
 		.mem_error(ptw_mem_error_to_ptw),
 		.mem_rdata(ptw_mem_rdata_to_ptw),
@@ -728,6 +810,12 @@ module address_translation #(
 			pending_sum <= 1'b0;
 			pending_mxr <= 1'b0;
 			pending_satp <= '0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			pending_hgatp <= '0;
+			pending_gstage_mxr <= 1'b0;
+			result_gpa_shift <= '0;
+			result_fault_inst <= '0;
+`endif
 			ptw_started <= 1'b0;
 			result_pa <= '0;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -749,6 +837,12 @@ module address_translation #(
 			pending_sum <= 1'b0;
 			pending_mxr <= 1'b0;
 			pending_satp <= '0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			pending_hgatp <= '0;
+			pending_gstage_mxr <= 1'b0;
+			result_gpa_shift <= '0;
+			result_fault_inst <= '0;
+`endif
 			ptw_started <= 1'b0;
 			result_pa <= '0;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -772,6 +866,12 @@ module address_translation #(
 						pending_sum <= req_sum;
 						pending_mxr <= req_mxr;
 						pending_satp <= satp;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+						pending_hgatp <= hgatp;
+						pending_gstage_mxr <= gstage_mxr;
+						result_gpa_shift <= '0;
+						result_fault_inst <= '0;
+`endif
 						ptw_started <= 1'b0;
 						result_fault_value <= req_va;
 						refill_pa <= '0;
@@ -817,6 +917,10 @@ module address_translation #(
 
 					if (ptw_done) begin
 						result_pa <= ptw_pa;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+						result_gpa_shift <= pending_gstage ? walk_gpa_shift : '0;
+						result_fault_inst <= pending_gstage ? walk_fault_inst : '0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 						result_pbmt <= ptw_fault ? PBMT_PMA : Pbmt'(ptw_leaf_pte[62:61]);
 `endif

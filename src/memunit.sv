@@ -17,6 +17,10 @@ module memunit (
 `endif
 	input PrivMode priv_mode,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input UIntX hgatp,
+	input logic gstage_mxr,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
 	output logic pbmt_uncached,
@@ -151,6 +155,10 @@ module memunit (
 	logic translation_fault;
 	Sv39Fault translation_fault_detail;
 	CsrCause translation_fault_cause;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	Addr translation_gpa_shift, fault_gpa_shift;
+	UIntX translation_fault_inst, fault_inst;
+`endif
 	Addr translation_pa;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	Pbmt translation_pbmt, req_pbmt;
@@ -361,7 +369,11 @@ module memunit (
 				AMOOp'(ctrl.funct7[6:2]));
 
 		assign satp_sv39 = satp[63:60] == 4'd8;
-		assign need_translate = satp_sv39 && (priv_mode != M);
+		assign need_translate = (satp_sv39
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			|| hgatp[63:60] == 4'd8
+`endif
+			) && (priv_mode != M);
 		assign translation_req_valid = valid && state == TranslateWait;
 		assign translation_rsp_ready = valid && state == TranslateWait;
 		assign translation_access_type = req_needs_write_permission ? PMP_ACCESS_WRITE : PMP_ACCESS_READ;
@@ -561,6 +573,10 @@ module memunit (
 		.req_sum(sstatus_sum),
 		.req_mxr(sstatus_mxr),
 		.satp(satp),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.hgatp(hgatp),
+		.gstage_mxr(gstage_mxr),
+`endif
 		.pmpcfg0(pmpcfg0),
 		.pmp_regions(pmp_regions),
 		.rsp_valid(translation_rsp_valid),
@@ -574,6 +590,10 @@ module memunit (
 		.rsp_fault_detail(translation_fault_detail),
 		.rsp_fault_cause(translation_fault_cause),
 		.rsp_fault_value(translation_fault_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.rsp_fault_gpa_shift(translation_gpa_shift),
+		.rsp_fault_inst(translation_fault_inst),
+`endif
 		.ptw_mem_valid(translation_mem_valid),
 		.ptw_mem_addr(translation_mem_addr),
 		.ptw_mem_ready(membus.ready),
@@ -713,6 +733,10 @@ module memunit (
 			expt.valid = 1'b1;
 			expt.cause = fault_cause;
 			expt.value = fault_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			expt.gpa_shift = fault_gpa_shift;
+			expt.fault_inst = fault_inst;
+`endif
 `ifndef SYNTHESIS
 			if ($test$plusargs("TRACE_SV39")) begin
 				$display("[SV39] FAULT cause=%0d detail=%0d value=%h",
@@ -761,6 +785,10 @@ module memunit (
 			fault_detail <= SV39_FAULT_NONE;
 			fault_cause <= CsrCause'(0);
 			fault_value <= '0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			fault_gpa_shift <= '0;
+			fault_inst <= '0;
+`endif
 			perf_mem_translation_wait_cycle <= '0;
 			perf_mem_access_ready_wait_cycle <= '0;
 			perf_mem_response_wait_cycle <= '0;
@@ -905,6 +933,10 @@ module memunit (
 				case (state)
 					Init: begin
 						if (is_new && (inst_is_memop(ctrl) || inst_cbo(ctrl) != CBO_NONE)) begin
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+							fault_gpa_shift <= '0;
+							fault_inst <= '0;
+`endif
 							req_wen <= inst_is_store(ctrl) || inst_cbo(ctrl) == CBO_ZERO;
 `ifdef SVCPU_EXPERIMENTAL_CMO
 							req_cbo_op <= inst_cbo(ctrl);
@@ -1030,6 +1062,10 @@ module memunit (
 									fault_cause <= translation_fault_cause;
 `endif
 									fault_value <= translation_fault_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+									fault_gpa_shift <= translation_gpa_shift;
+									fault_inst <= translation_fault_inst;
+`endif
 									state <= Fault;
 `ifdef SVCPU_EXPERIMENTAL_CMO
 								end else if (req_cbo_op != CBO_NONE) begin

@@ -85,6 +85,10 @@ module core (
 	output UIntX pmpcfg0_fetch_value,
 	output PmpRegion [7:0] pmp_regions_fetch_value,
 	output UIntX satp_fetch_value,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output UIntX hgatp_fetch_value,
+	output logic gstage_mxr,
+`endif
 	output logic translation_flush_fetch_value,
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 	output logic guest_fetch_translation_flush,
@@ -580,6 +584,9 @@ module core (
 		// PMP entries decoded once and shared by every pmp_checker
 		PmpRegion [7:0] pmp_regions;
 		UIntX satp_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		UIntX hgatp_data_value;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 		logic guest_data_translation_flush;
 `endif
@@ -1205,6 +1212,9 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 		|| mems_inst_bits[31:20] == VSATP
 `endif
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		|| mems_inst_bits[31:20] == HGATP
+`endif
 		);
 	assign mems_sfence_vma = inst_is_sfence_vma(mems_inst_bits) || inst_is_sinval_vma(mems_inst_bits)
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
@@ -1417,6 +1427,10 @@ module core (
 `endif
 				.priv_mode(csru_mem_priv_mode),
 			.satp   (satp_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			.hgatp(hgatp_data_value),
+			.gstage_mxr(gstage_mxr),
+`endif
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
 			.translation_flush(translation_flush_fetch_value
@@ -1530,6 +1544,11 @@ module core (
 			.pmpaddr6_value(pmpaddr6_value),
 			.pmpaddr7_value(pmpaddr7_value),
 			.satp_value(satp_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			.fetch_hgatp_value(hgatp_fetch_value),
+			.data_hgatp_value(hgatp_data_value),
+			.gstage_mxr(gstage_mxr),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 			.fetch_satp_value(satp_fetch_value),
 			.guest_fetch_translation_flush(guest_fetch_translation_flush),

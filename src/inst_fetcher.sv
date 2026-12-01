@@ -33,6 +33,10 @@ module inst_fetcher #(
     input  UIntX             pmpcfg0,
     input PmpRegion [7:0] pmp_regions,
     input  UIntX             satp,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+    input  UIntX             hgatp,
+    input  logic             gstage_mxr,
+`endif
     input  logic             sstatus_sum,
     input  logic             sstatus_mxr,
     input  logic             translation_flush,
@@ -347,7 +351,16 @@ module inst_fetcher #(
             (
                 adjusted.cause == INSTRUCTION_ACCESS_FAULT ||
                 adjusted.cause == INSTRUCTION_PAGE_FAULT
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+                || adjusted.cause == INSTRUCTION_GUEST_PAGE_FAULT
+`endif
             )) begin
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+            // Fetch translates aligned chunks. Only a final GPA, not
+            // an implicit PTE address, follows the instruction's offset.
+            if (adjusted.cause == INSTRUCTION_GUEST_PAGE_FAULT && adjusted.fault_inst == 0)
+                adjusted.gpa_shift = expt.gpa_shift + ((issue_addr - expt.value) >> 2);
+`endif
             adjusted.value = issue_addr;
         end
         return adjusted;
@@ -567,6 +580,10 @@ module inst_fetcher #(
     Sv39Fault fetch_translation_fault_detail;
     CsrCause fetch_translation_fault_cause;
     Addr fetch_translation_fault_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+    Addr fetch_fault_gpa_shift;
+    UIntX fetch_fault_inst;
+`endif
     logic fetch_translation_mem_valid;
     logic fetch_translation_mem_ready;
     logic fetch_translation_mem_rvalid;
@@ -641,7 +658,11 @@ module inst_fetcher #(
 `endif
 
     assign satp_sv39 = satp[63:60] == 4'd8;
-    assign need_translate = satp_sv39 && (priv_mode != M);
+    assign need_translate = (satp_sv39
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        || hgatp[63:60] == 4'd8
+`endif
+        ) && (priv_mode != M);
 `ifndef SYNTHESIS
     assign trace_fetch_event =
         $test$plusargs("TRACE_FETCH_ALL") ||
@@ -698,6 +719,10 @@ module inst_fetcher #(
         .req_va(fetch_pc),
         .req_priv_mode(priv_mode),
         .satp(satp),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .hgatp(hgatp),
+        .gstage_mxr(gstage_mxr),
+`endif
         .pmpcfg0(pmpcfg0),
         .pmp_regions(pmp_regions),
         .rsp_valid(fetch_translation_rsp_valid),
@@ -711,6 +736,10 @@ module inst_fetcher #(
         .rsp_fault_detail(fetch_translation_fault_detail),
         .rsp_fault_cause(fetch_translation_fault_cause),
         .rsp_fault_value(fetch_translation_fault_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .rsp_fault_gpa_shift(fetch_fault_gpa_shift),
+        .rsp_fault_inst(fetch_fault_inst),
+`endif
         .ptw_mem_valid(fetch_translation_mem_valid),
         .ptw_mem_addr(fetch_translation_mem_addr),
         .ptw_mem_ready(fetch_translation_mem_ready),
@@ -1067,6 +1096,10 @@ module inst_fetcher #(
                                 fetch_fault_expt.valid <= 1'b1;
                                 fetch_fault_expt.cause <= fetch_translation_fault_cause;
                                 fetch_fault_expt.value <= fetch_translation_fault_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+                                fetch_fault_expt.gpa_shift <= fetch_fault_gpa_shift;
+                                fetch_fault_expt.fault_inst <= fetch_fault_inst;
+`endif
                                 fetch_pc <= fetch_pc + 2;
                                 fetch_state <= FetchFault;
                             end else begin

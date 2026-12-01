@@ -1,6 +1,9 @@
 import eei::*;
 
-module sv39_ptw (
+module sv39_ptw #(
+	parameter bit SV39X4 = 1'b0,
+	parameter bit PTE_ADDR_PHYSICAL = 1'b1
+) (
 	input logic clk,
 	input logic rst,
 	input logic flush,
@@ -66,7 +69,8 @@ module sv39_ptw (
 	UIntX result_leaf_pte;
 	logic [1:0] result_leaf_level;
 
-	logic [8:0] vpn;
+	localparam int VPN_INDEX_WIDTH = SV39X4 ? 11 : 9;
+	logic [VPN_INDEX_WIDTH-1:0] vpn;
 	Addr pte_addr;
 	logic pte_v, pte_r, pte_w, pte_x, pte_u, pte_a, pte_d;
 	logic pte_v_invalid;
@@ -95,7 +99,7 @@ module sv39_ptw (
 
 	logic pte_pma_allow;
 	// The platform keeps page tables in ordinary memory, never in MMIO.
-	assign pte_pma_allow = mmap_is_ram(pte_addr) || mmap_is_rom(pte_addr);
+	assign pte_pma_allow = !PTE_ADDR_PHYSICAL || mmap_is_ram(pte_addr) || mmap_is_rom(pte_addr);
 	assign mem_valid = state == Req && pte_pma_allow;
 	assign mem_addr = pte_addr;
 	assign mem_fire = mem_valid && mem_ready;
@@ -104,14 +108,14 @@ module sv39_ptw (
 	assign perf_state_check = state == Check;
 	assign perf_state_done = state == Done;
 
-	assign start_va_canonical = is_sv39_canonical(va);
+	assign start_va_canonical = SV39X4 ? (va[63:41] == 0) : is_sv39_canonical(va);
 
 	always_comb begin
 		unique case (level)
-			2'd2: vpn = req_va[38:30];
-			2'd1: vpn = req_va[29:21];
-			2'd0: vpn = req_va[20:12];
-			default: vpn = 9'd0;
+			2'd2: vpn = VPN_INDEX_WIDTH'(SV39X4 ? req_va[40:30] : {2'b0, req_va[38:30]});
+			2'd1: vpn = VPN_INDEX_WIDTH'(req_va[29:21]);
+			2'd0: vpn = VPN_INDEX_WIDTH'(req_va[20:12]);
+			default: vpn = '0;
 		endcase
 	end
 

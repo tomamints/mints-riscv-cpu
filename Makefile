@@ -79,10 +79,14 @@ EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
 EXPERIMENTAL_H_BARE ?= 0
 EXPERIMENTAL_H_VS_SV39 ?= 0
+EXPERIMENTAL_H_G_SV39X4 ?= 0
+ifeq ($(EXPERIMENTAL_H_G_SV39X4),1)
+override EXPERIMENTAL_H_VS_SV39 = 1
+endif
 ifeq ($(EXPERIMENTAL_H_VS_SV39),1)
 override EXPERIMENTAL_H_BARE = 1
 endif
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE H_VS_SV39,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE H_VS_SV39 H_G_SV39X4,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -506,6 +510,23 @@ test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
 	test "$(EXPERIMENTAL_H_VS_SV39)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-vs-sv39 --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-vs-sv39 -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-h-g-sv39x4-tests
+build-rv64-h-g-sv39x4-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-g-sv39x4
+	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-g-sv39x4/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_g_sv39x4.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+.PHONY: test-rv64-h-g-sv39x4
+test-rv64-h-g-sv39x4: $(SIM) bootrom-build build-rv64-h-g-sv39x4-tests
+	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-g-sv39x4 --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-g-sv39x4 -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build

@@ -1,0 +1,299 @@
+/* Guest physical pages in root slot 512, backed by unrelated system pages. */
+.option norvc
+.option norelax
+
+.equ GPA_BASE,  0x8000000000
+.equ GPA_CODE,  GPA_BASE + 0x0000
+.equ GPA_DATA,  GPA_BASE + 0x1000
+.equ GPA_ROOT,  GPA_BASE + 0x2000
+.equ GPA_MID,   GPA_BASE + 0x3000
+.equ GPA_LEAF,  GPA_BASE + 0x4000
+.equ VS_CODE,   0x40000000
+.equ VS_DATA,   0x40001000
+
+.macro expect reg, val
+    li t6, \val
+    bne \reg, t6, fail
+.endm
+
+.macro map_phys name, flags, table, offset
+    la t0, \name
+    srli t0, t0, 2
+    ori t0, t0, \flags
+    la t1, \table
+    li t2, \offset
+    add t1, t1, t2
+    sd t0, 0(t1)
+.endm
+
+.macro map_gpa gpa, flags, table, offset
+    li t0, (\gpa >> 2) | \flags
+    la t1, \table
+    sd t0, \offset(t1)
+.endm
+
+.section .text.init,"ax"
+.globl _start
+_start:
+    la t0, machine_trap
+    csrw mtvec, t0
+    li t0, -1
+    csrw pmpaddr0, t0
+    csrwi pmpcfg0, 31
+    csrw satp, zero
+    csrw hedeleg, zero
+
+    map_phys g_mid, 1, g_root, 4096 /* 11-bit top index 512. */
+    map_phys g_leaf, 1, g_mid, 0
+#if defined(TEST_fetch_fault)
+    map_phys guest_payload, 0xd3, g_leaf, 0  /* G read-only. */
+#else
+    map_phys guest_payload, 0xdf, g_leaf, 0
+#endif
+#if defined(TEST_load_fault) || defined(TEST_retry)
+    map_phys page_data, 0xc7, g_leaf, 8      /* G U=0, never guest-accessible. */
+#elif defined(TEST_store_fault)
+    map_phys page_data, 0xd3, g_leaf, 8
+#else
+    map_phys page_data, 0xd7, g_leaf, 8
+#endif
+#if !defined(TEST_implicit_fault)
+    map_phys vs_root, 0xd3, g_leaf, 16
+#endif
+    map_phys vs_mid, 0xd3, g_leaf, 24
+    map_phys vs_leaf, 0xd3, g_leaf, 32
+
+#if !defined(TEST_g_only)
+    map_gpa GPA_MID, 1, vs_root, 8
+    map_gpa GPA_LEAF, 1, vs_mid, 0
+    map_gpa GPA_CODE, 0xcb, vs_leaf, 0
+#if defined(TEST_split_fetch)
+    map_gpa GPA_DATA, 0xcb, vs_leaf, 8
+#elif !defined(TEST_vs_fault)
+    map_gpa GPA_DATA, 0xc7, vs_leaf, 8
+#endif
+    li t0, (1 << 63) | (GPA_ROOT >> 12)
+    csrw vsatp, t0
+#else
+    csrw vsatp, zero
+#endif
+    fence rw, rw
+    la t0, g_root
+    srli t0, t0, 12
+    li t1, 1 << 63
+    or t0, t0, t1
+    csrw hgatp, t0
+    csrr t1, hgatp
+    bne t0, t1, fail
+    hfence.gvma zero, zero
+
+#if defined(TEST_mprv)
+    li t0, (1 << 39) | (1 << 17) | (1 << 11)
+    csrw mstatus, t0
+    li a1, VS_DATA
+    ld t0, 0(a1)
+    expect t0, 0x1234
+    li t0, 0x4567
+    sd t0, 0(a1)
+    fence rw, rw
+    csrw mstatus, zero
+    la t0, page_data
+    ld t0, 0(t0)
+    expect t0, 0x4567
+    j pass
+#endif
+
+#if defined(TEST_pmp_fault)
+    /* M can set the tables up, but an implicit system-physical read
+       of the 16 KiB G root must be denied by PMP before reaching RAM. */
+    la t0, g_root
+    srli t0, t0, 2
+    li t1, 0x7ff
+    or t0, t0, t1
+    csrw pmpaddr0, t0
+    li t0, -1
+    csrw pmpaddr1, t0
+    li t0, 0x1f18
+    csrw pmpcfg0, t0
+#endif
+
+    li t0, (1 << 23) | (1 << 21) | (1 << 20) | (1 << 13) | (1 << 10) | (1 << 1)
+#if defined(TEST_implicit_fault)
+    li t0, 0                   /* Test the M trap bank for an implicit fault. */
+#endif
+    csrw medeleg, t0
+    li t0, 1 << 11
+    csrw mstatus, t0
+    li s0, 0
+    la t0, host
+    csrw mepc, t0
+    mret
+
+.balign 4
+host:
+    la t0, host_trap
+    csrw stvec, t0
+    li t0, 0x180
+    csrs hstatus, t0
+    li t0, 0x100
+    csrs sstatus, t0
+#if defined(TEST_g_only)
+    li a1, GPA_DATA
+    li t0, GPA_CODE
+#else
+    li a1, VS_DATA
+    li t0, VS_CODE
+#endif
+#if defined(TEST_fetch_fault)
+    addi t0, t0, 4             /* Trap value must not be the 8-byte chunk base. */
+#elif defined(TEST_split_fetch)
+    li t0, VS_CODE + 4094
+#endif
+#if defined(TEST_vs_fault)
+    csrwi htval, 7              /* An ordinary VS-stage fault clears this. */
+#endif
+    csrw sepc, t0
+    li a2, 0x4567
+    sret
+
+.balign 4
+host_trap:
+    csrr t0, scause
+#if defined(TEST_retry)
+    bnez s0, after_retry
+    expect t0, 21
+    csrr t0, htval
+    expect t0, (GPA_DATA >> 2)
+    map_phys page_data, 0xd7, g_leaf, 8
+    hfence.gvma zero, zero
+    li s0, 1
+    sret
+after_retry:
+#endif
+#if defined(TEST_nested) || defined(TEST_g_only) || defined(TEST_retry)
+    expect t0, 10
+    expect s2, 0x1234
+    la t0, page_data
+    ld t1, 0(t0)
+    expect t1, 0x4567
+#elif defined(TEST_load_fault) || defined(TEST_store_fault) || defined(TEST_vs_fault)
+#if defined(TEST_load_fault)
+    expect t0, 21
+#elif defined(TEST_store_fault)
+    expect t0, 23
+#else
+    expect t0, 13
+#endif
+    csrr t0, stval
+    expect t0, VS_DATA
+    csrr t0, htval
+#if defined(TEST_vs_fault)
+    expect t0, 0
+    csrr t0, htinst
+    beqz t0, vs_inst_ok
+    expect t0, 0x3903          /* Optional transformed LD s2 for this trap. */
+vs_inst_ok:
+#else
+    expect t0, (GPA_DATA >> 2)
+#endif
+    csrr t0, hstatus
+    andi t0, t0, 0x1c0
+    expect t0, 0x1c0
+    la t0, page_data
+    ld t1, 0(t0)
+    expect t1, 0x1234          /* A denied write cannot reach system memory. */
+#elif defined(TEST_fetch_fault)
+    expect t0, 20
+    csrr t0, sepc
+    expect t0, VS_CODE + 4
+    csrr t0, stval
+    expect t0, VS_CODE + 4
+    csrr t0, htval
+    expect t0, ((GPA_CODE + 4) >> 2)
+#elif defined(TEST_split_fetch)
+    expect t0, 20
+    csrr t0, sepc
+    expect t0, VS_CODE + 4094
+    csrr t0, stval
+    expect t0, VS_DATA
+    csrr t0, htval
+    expect t0, (GPA_DATA >> 2)
+#elif defined(TEST_pmp_fault)
+    expect t0, 1
+    csrr t0, stval
+    expect t0, VS_CODE
+    csrr t0, htval
+    expect t0, 0
+    csrr t0, htinst
+    expect t0, 0
+#else
+    j fail
+#endif
+    j pass
+
+.balign 4
+machine_trap:
+#if defined(TEST_implicit_fault)
+    csrr t0, mcause
+    expect t0, 20
+    csrr t0, mtval
+    expect t0, VS_CODE
+    csrr t0, mtval2
+    expect t0, ((GPA_ROOT + 8) >> 2)
+    csrr t0, mtinst
+    expect t0, 0x3000
+    csrr t0, mstatus
+    srli t0, t0, 38
+    andi t0, t0, 3
+    expect t0, 3              /* Both MPV and GVA. */
+    j pass
+#else
+    j fail
+#endif
+
+pass:
+    li a0, 1
+    j report
+.balign 4
+fail:
+    li a0, 3
+report:
+    la t0, tohost
+    sw a0, 0(t0)
+    j report
+
+.section .tohost,"aw"
+.balign 8
+.globl tohost, fromhost
+tohost: .dword 0
+fromhost: .dword 0
+
+.section .data,"aw"
+.balign 16384
+g_root: .zero 16384
+.balign 4096
+g_mid:  .zero 4096
+g_leaf: .zero 4096
+vs_root: .zero 4096
+vs_mid:  .zero 4096
+vs_leaf: .zero 4096
+
+.balign 4096
+guest_payload:
+#if defined(TEST_split_fetch)
+    .space 4094
+    .half 0x0013              /* Low half of a 32-bit NOP. */
+#else
+#if defined(TEST_store_fault)
+    sd a2, 0(a1)
+#else
+    ld s2, 0(a1)
+    sd a2, 0(a1)
+    fence rw, rw
+#endif
+    ecall
+1:  j 1b
+#endif
+
+.balign 4096
+page_data: .dword 0x1234

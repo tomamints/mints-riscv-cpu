@@ -260,6 +260,10 @@ module core_top #(
     UIntX pmpcfg0_fetch_value;
     PmpRegion [7:0] pmp_regions_fetch_value;
     UIntX satp_fetch_value;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+    UIntX hgatp_fetch_value;
+    logic gstage_mxr;
+`endif
     logic translation_flush_fetch_value;
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
     logic guest_fetch_translation_flush;
@@ -811,6 +815,10 @@ module core_top #(
         .pmpcfg0   (pmpcfg0_fetch_value),
         .pmp_regions(pmp_regions_fetch_value),
         .satp      (satp_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .hgatp(hgatp_fetch_value),
+        .gstage_mxr(gstage_mxr),
+`endif
         .sstatus_sum(sstatus_sum_fetch_value),
         .sstatus_mxr(sstatus_mxr_fetch_value),
         .translation_flush(translation_flush_fetch_value),
@@ -899,6 +907,10 @@ module core_top #(
         .pmpcfg0_fetch_value(pmpcfg0_fetch_value),
         .pmp_regions_fetch_value(pmp_regions_fetch_value),
         .satp_fetch_value(satp_fetch_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .hgatp_fetch_value(hgatp_fetch_value),
+        .gstage_mxr(gstage_mxr),
+`endif
         .translation_flush_fetch_value(translation_flush_fetch_value),
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
         .guest_fetch_translation_flush(guest_fetch_translation_flush),

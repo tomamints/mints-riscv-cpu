@@ -14,6 +14,10 @@ module data_translation (
 	input logic req_sum,
 	input logic req_mxr,
 	input UIntX satp,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input UIntX hgatp,
+	input logic gstage_mxr,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
 	output Pbmt rsp_pbmt,
@@ -28,6 +32,10 @@ module data_translation (
 	output Sv39Fault rsp_fault_detail,
 	output CsrCause rsp_fault_cause,
 	output Addr rsp_fault_value,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output Addr rsp_fault_gpa_shift,
+	output UIntX rsp_fault_inst,
+`endif
 
 	output logic ptw_mem_valid,
 	output Addr ptw_mem_addr,
@@ -52,6 +60,10 @@ module data_translation (
 		.req_sum(req_sum),
 		.req_mxr(req_mxr),
 		.satp(satp),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.hgatp(hgatp),
+		.gstage_mxr(gstage_mxr),
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 		.pbmte(pbmte),
 		.rsp_pbmt(rsp_pbmt),
@@ -65,6 +77,10 @@ module data_translation (
 		.rsp_fault_detail(rsp_fault_detail),
 		.rsp_fault_cause(rsp_fault_cause),
 		.rsp_fault_value(rsp_fault_value),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.rsp_fault_gpa_shift(rsp_fault_gpa_shift),
+		.rsp_fault_inst(rsp_fault_inst),
+`endif
 		.ptw_mem_valid(ptw_mem_valid),
 		.ptw_mem_addr(ptw_mem_addr),
 		.ptw_mem_ready(ptw_mem_ready),

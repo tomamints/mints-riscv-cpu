@@ -66,6 +66,11 @@ module csrunit (
 	output UIntX pmpaddr6_value,
 	output UIntX pmpaddr7_value,
 	output UIntX satp_value,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output UIntX fetch_hgatp_value,
+	output UIntX data_hgatp_value,
+	output logic gstage_mxr,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 	output UIntX fetch_satp_value,
 	output logic guest_fetch_translation_flush,
@@ -112,17 +117,24 @@ module csrunit (
 		HIDELEG_ADDR = 12'h603, HIE_ADDR = 12'h604, HTIMEDELTA_ADDR = 12'h605,
 		HCOUNTEREN_ADDR = 12'h606, HGEIE_ADDR = 12'h607, HTVAL_ADDR = 12'h643,
 		HIP_ADDR = 12'h644, HVIP_ADDR = 12'h645, HTINST_ADDR = 12'h64a,
-		HGATP_ADDR = 12'h680, HGEIP_ADDR = 12'he12,
+		HGEIP_ADDR = 12'he12,
 		MTINST_ADDR = 12'h34a, MTVAL2_ADDR = 12'h34b;
 	localparam UIntX H_STATUS_MASK = UIntX'(64'h0070_01c0); // VTSR, VTW, VTVM, SPVP, SPV, GVA
 	localparam UIntX H_VSXL = UIntX'(2) << 32;
 	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff);
 	localparam UIntX H_MSTATUS_MASK = (UIntX'(1) << 39) | (UIntX'(1) << 38); // MPV, GVA
-	localparam UIntX H_MEDELEG_MASK = (UIntX'(1) << 10) | (UIntX'(1) << 22);
+	localparam UIntX H_MEDELEG_MASK = (UIntX'(1) << 10) | (UIntX'(1) << 22)
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		| (UIntX'(1) << 20) | (UIntX'(1) << 21) | (UIntX'(1) << 23)
+`endif
+		;
 	localparam UIntX H_IRQ_MASK = UIntX'(64'h444); // VSEI, VSTI, VSSI
 	localparam UIntX H_VSSIP_MASK = UIntX'(4);
 	localparam UIntX H_VS_ECALL = UIntX'(10), H_VIRTUAL_INSTRUCTION = UIntX'(22);
 	logic guest_active;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	UIntX hgatp, htval, mtval2, htinst, mtinst;
+`endif
 	UIntX hstatus, hedeleg, hideleg, htimedelta, hvip;
 	UInt32 hcounteren;
 	UIntX vsstatus, vstvec, vsscratch, vsepc, vscause, vstval;
@@ -456,7 +468,7 @@ module csrunit (
 	assign expt_tvm_priv = mode == S && !guest_active && mstatus_tvm &&
 		(is_sfence_vma || is_hfence_gvma || (ctrl.is_csr && (csr_addr == SATP
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
-		|| csr_addr == HGATP_ADDR
+		|| csr_addr == HGATP
 `endif
 		)));
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
@@ -537,6 +549,11 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 	assign satp_value = guest_data ? vsatp : satp;
 	assign fetch_satp_value = guest_active ? vsatp : satp;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	assign fetch_hgatp_value = guest_active ? hgatp : '0;
+	assign data_hgatp_value = guest_data ? hgatp : '0;
+	assign gstage_mxr = mstatus[19];
+`endif
 
 	// The current TLBs do not have a host/guest tag (including global
 	// entries). Suppress lookups and discard old translations when their
@@ -819,6 +836,10 @@ module csrunit (
 			LOAD_ADDRESS_MISALIGNED, LOAD_ACCESS_FAULT, LOAD_PAGE_FAULT,
 			STORE_AMO_ADDRESS_MISALIGNED, STORE_AMO_ACCESS_FAULT, STORE_AMO_PAGE_FAULT:
 				trap_guest_address = raise_expt && guest_data;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			INSTRUCTION_GUEST_PAGE_FAULT, LOAD_GUEST_PAGE_FAULT,
+			STORE_AMO_GUEST_PAGE_FAULT: trap_guest_address = raise_expt;
+`endif
 			default: trap_guest_address = 1'b0;
 		endcase
 	end
@@ -939,10 +960,16 @@ module csrunit (
 `else
 			VSATP: rdata = '0;
 `endif
-			// G-stage stays Bare. No device assignment (GEILEN=0) or
-			// nonzero transformed instruction / GPA trap values.
-			HGATP_ADDR, HGEIE_ADDR, HGEIP_ADDR, HTVAL_ADDR,
-			HTINST_ADDR, MTVAL2_ADDR, MTINST_ADDR: rdata = '0;
+			HGEIE_ADDR, HGEIP_ADDR: rdata = '0; // GEILEN=0.
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			HGATP: rdata = hgatp;
+			HTVAL_ADDR: rdata = htval;
+			MTVAL2_ADDR: rdata = mtval2;
+			HTINST_ADDR: rdata = htinst;
+			MTINST_ADDR: rdata = mtinst;
+`else
+			HGATP, HTVAL_ADDR, HTINST_ADDR, MTVAL2_ADDR, MTINST_ADDR: rdata = '0;
+`endif
 `endif
 			INSTRET : rdata = minstret;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
@@ -1026,6 +1053,9 @@ module csrunit (
 			SATP : wmask = SATP_WMASK;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: wmask = H_STATUS_MASK;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			HGATP, HTVAL_ADDR, MTVAL2_ADDR, HTINST_ADDR, MTINST_ADDR: wmask = '1;
+`endif
 			HEDELEG_ADDR: wmask = H_HEDELEG_MASK;
 			HIDELEG_ADDR, HVIP_ADDR, HIE_ADDR: wmask = H_IRQ_MASK;
 			HIP_ADDR: wmask = H_VSSIP_MASK;
@@ -1197,6 +1227,13 @@ module csrunit (
 			mode     <=  M;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			guest_active <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			hgatp <= '0;
+			htval <= '0;
+			mtval2 <= '0;
+			htinst <= '0;
+			mtinst <= '0;
+`endif
 			hstatus <= H_VSXL;
 			hedeleg <= '0;
 			hideleg <= '0;
@@ -1375,6 +1412,10 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 							mstatus[39] <= guest_active;
 							mstatus[38] <= trap_guest_address;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+							mtval2 <= raise_expt && expt_info.valid ? expt_info.gpa_shift : '0;
+							mtinst <= raise_expt && expt_info.valid ? expt_info.fault_inst : '0;
+`endif
 `endif
 							mepc <= xepc;
 							mcause <= trap_cause;
@@ -1394,6 +1435,10 @@ module csrunit (
 							hstatus[7] <= guest_active;
 							if (guest_active) hstatus[8] <= mode[0];
 							hstatus[6] <= trap_guest_address;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+							htval <= raise_expt && expt_info.valid ? expt_info.gpa_shift : '0;
+							htinst <= raise_expt && expt_info.valid ? expt_info.fault_inst : '0;
+`endif
 `endif
 							sepc <= xepc;
 							scause <= trap_cause;
@@ -1573,6 +1618,20 @@ module csrunit (
 							MSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata);
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 							HSTATUS_ADDR: hstatus <= wdata;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+							HGATP: begin
+								// WARL Bare/Sv39x4, 16 KiB root, VMIDLEN=0.
+								case (wdata[63:60])
+									4'd0: hgatp <= '0;
+									4'd8: hgatp <= {4'd8, 16'b0, wdata[43:2], 2'b0};
+									default: ;
+								endcase
+							end
+							HTVAL_ADDR: htval <= wdata;
+							MTVAL2_ADDR: mtval2 <= wdata;
+							HTINST_ADDR: htinst <= wdata == UIntX'(64'h3000) ? wdata : '0;
+							MTINST_ADDR: mtinst <= wdata == UIntX'(64'h3000) ? wdata : '0;
+`endif
 							HEDELEG_ADDR: hedeleg <= wdata;
 							HIDELEG_ADDR: hideleg <= wdata;
 							HCOUNTEREN_ADDR: hcounteren <= wdata[31:0];
@@ -1773,7 +1832,7 @@ module csrunit (
 					VSSTATUS_ADDR, VSIE_ADDR, VSTVEC_ADDR, VSSCRATCH_ADDR, VSEPC_ADDR,
 					VSCAUSE_ADDR, VSTVAL_ADDR, VSIP_ADDR, VSATP, HSTATUS_ADDR,
 					HEDELEG_ADDR, HIDELEG_ADDR, HIE_ADDR, HTIMEDELTA_ADDR, HCOUNTEREN_ADDR,
-					HGEIE_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP_ADDR,
+					HGEIE_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP,
 					HGEIP_ADDR, MTINST_ADDR, MTVAL2_ADDR,
 `endif
 					CYCLE,

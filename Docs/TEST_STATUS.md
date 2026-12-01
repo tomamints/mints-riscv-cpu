@@ -1650,11 +1650,9 @@ The Bare-only build independently passes 10/10 and the default RV64
 build passes 24/24. In a negative control, disabling the world-switch
 TLB invalidation makes `context` fail on the first guest entry.
 
-G-stage remains Bare, so this configuration does not provide the memory
-isolation of a complete hypervisor. G-stage paging, guest-page faults,
-HLV/HLVX/HSV, and a guest OS boot remain unverified or unimplemented.
-`misa.H` remains clear. This does not modify the default or DE0-CV profile
-or claim H/Sha conformance.
+In the VS-stage-only configuration, G-stage stays Bare, so it does
+not isolate guest-physical memory. See the separate opt-in G-stage
+configuration below.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1665,6 +1663,52 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 
 The four ELFs in `build/h-vs-sv39/test/rv64-h-vs-sv39` can be passed
 to the same Spike and Sail commands as the Bare-mode fixtures.
+
+### Experimental nested VS/G-stage Sv39x4
+
+`EXPERIMENTAL_H_G_SV39X4=1` enables both stages. With `hgatp.MODE=Sv39x4`,
+instruction fetch and load/store requests apply G-stage translation to
+each guest-physical VS page-table read as well as to the final guest
+physical address. VS-stage can also be Bare. Sv39x4 uses a 16 KiB root
+and a 41-bit GPA. G-stage enforces its own R/W/X, U and A/D checks, then
+PMP still checks the system physical access regardless of either
+translation. See the [H stage and guest-page-fault rules](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html).
+
+| ELF | Checks |
+| --- | --- |
+| `nested`, `g_only` | Guest code, data and VS page tables map to distinct system-physical pages through an upper Sv39x4 root slot. G-stage also works with VS Bare |
+| `load_fault`, `store_fault`, `fetch_fault` | G permissions reject load, store and fetch with causes 21, 23 and 20. The fault carries the original VA and shifted GPA, and the denied store leaves memory intact |
+| `split_fetch` | A 32-bit instruction spans two pages. Its entry PC is preserved and the G fault reports the second page's VA/GPA |
+| `implicit_fault` | A missing G mapping for a VS PTE reports the original fetch cause and VA, the PTE's shifted GPA in `mtval2`, and the implicit-read pseudoinstruction in `mtinst` |
+| `vs_fault`, `pmp_fault` | An ordinary VS page fault and a system-physical PMP denial are not incorrectly reported as G-stage page faults |
+| `mprv` | MPRV/MPV data reads and writes apply both stages without redirecting M-mode instruction fetch |
+| `retry` | HS repairs the G mapping, fences, then resumes the previously faulting guest load |
+
+The same 11 ELFs pass in MiNTs Verilator, Spike and Sail. MiNTs also
+passes 11/11 with seeded RAM delays of 3–12 cycles and up to 7 cycles
+of request backpressure (seed 23). The same G-enabled build passes
+the four earlier VS-stage and ten Bare fixtures, with G-stage Bare
+in those fixtures. The default RV64 regression remains 24/24.
+For the ordinary VS-stage load page fault, the test accepts either zero
+or the permitted transformed LD in `htinst`. It checks the required
+pseudoinstruction exactly for the implicit G-stage fault.
+
+This implementation uses a serialized walk per translation path and
+does not cache combined translations. It implements VMIDLEN=0, uses
+the existing fault-on-clear-A/D policy and treats PBMT as disabled for
+nested walks. HLV/HLVX/HSV, guest OS boot, FPGA verification and full
+H/Sha conformance are not established. `misa.H` stays clear, and this
+option is off in the default and DE0-CV builds.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-g-sv39x4 test-rv64-h-vs-sv39 test-rv64-h-bare \
+  EXPERIMENTAL_H_G_SV39X4=1 OBJ_DIR=build/h-g/obj \
+  TEST_BUILD_DIR=build/h-g/test TEST_OUT=build/h-g/results
+```
+
+The 11 ELFs in `build/h-g/test/rv64-h-g-sv39x4` can be passed to
+the same Spike and Sail commands as the Bare-mode fixtures.
 
 ## Main-memory and trap-value audit
 

@@ -577,6 +577,10 @@ package corectrl;
 		logic    valid;
 		CsrCause cause;
 		UIntX    value; //mtvalの固有情報
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		UIntX    gpa_shift;
+		UIntX    fault_inst;
+`endif
 	} ExceptionInfo;
 
 	function automatic logic inst_is_memop(input InstCtrl ctrl);
