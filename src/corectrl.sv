@@ -54,9 +54,9 @@ package corectrl;
 		VINT_COMPRESS, VINT_IOTA,
 		VINT_FX_ADD, VINT_FX_AVG, VINT_FX_MUL, VINT_FX_SHIFT, VINT_FX_CLIP, VINT_NSHIFT,
 		VINT_WADDSUB, VINT_EXTEND, VINT_MERGE, VINT_SLIDE1,
-		VINT_CARRY, VINT_MASK_PREFIX
+		VINT_CARRY, VINT_MASK_PREFIX, VINT_WHOLE_COPY
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM
+		, VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM, VINT_FP_SCALAR
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		, VINT_LOAD, VINT_STORE
@@ -99,6 +99,8 @@ package corectrl;
 				6'h28, 6'h29, 6'h2a, 6'h2b, 6'h2c, 6'h2d, 6'h2e, 6'h2f:
 					return VINT_FP;
 				6'h0e, 6'h0f: if (bits[14:12] == 3'b101) return VINT_FP_PERM; // vfslide1
+				6'h10: if (bits[25] && (bits[14] ? bits[24:20] == 0 : bits[19:15] == 0))
+					return VINT_FP_SCALAR; // vfmv.s.f / vfmv.f.s
 				6'h17: if (bits[14:12] == 3'b101 && (!bits[25] || bits[24:20] == 0))
 					return VINT_FP_PERM; // vfmerge / vfmv.v.f
 				6'h27: if (bits[14:12] == 3'b101) return VINT_FP; // vfrsub.vf
@@ -218,7 +220,11 @@ package corectrl;
 				if (vv || vx || (vi && !bits[27])) return VINT_FX_ADD;
 			end
 			6'h25: if (vv || vx || vi) return VINT_SLL;
-			6'h27: if (vv || vx) return VINT_FX_MUL;
+			6'h27: begin
+				if (vv || vx) return VINT_FX_MUL;
+				if (vi && bits[25] && bits[19:15] inside {5'd0, 5'd1, 5'd3, 5'd7})
+					return VINT_WHOLE_COPY;
+			end
 			6'h28: if (vv || vx || vi) return VINT_SRL;
 			6'h29: if (vv || vx || vi) return VINT_SRA;
 			6'h2a, 6'h2b: if (vv || vx || vi) return VINT_FX_SHIFT;

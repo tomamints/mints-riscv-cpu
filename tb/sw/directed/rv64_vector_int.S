@@ -223,6 +223,25 @@ _start:
     element v16, 1, -7
     element v16, 2, 1
     element v16, 5, 4
+
+    # Whole copies resume by SEW, not by byte or register number.
+    vsetvli t0, zero, e8, m2, tu, mu
+    vid.v v8
+    vmv.v.i v16, -1
+    vsetivli zero, 0, e16, m1, tu, mu
+    csrwi vstart, 5
+    vmv2r.v v16, v8
+    csrr t0, vl
+    check t0, 0
+    csrr t0, vstart
+    check t0, 0
+    vsetvli t0, zero, e8, m2, tu, mu
+    element v16, 9, -1
+    element v16, 10, 10
+    element v16, 15, 15
+    element v16, 16, 16
+    element v16, 31, 31
+
     j pass
 
 #elif defined(TEST_interrupt)
@@ -865,7 +884,86 @@ after_long:
     first v5, 0x5a
     j pass
 
+#elif defined(TEST_whole_copy)
+    vsetvli t0, zero, e8, m8, tu, mu
+    vid.v v8
+    vmv.v.i v16, -1
+    vsetivli zero, 0, e32, mf2, tu, mu
+    csrr s4, vtype
+    vmv8r.v v16, v8
+    csrr t0, vtype
+    bne t0, s4, fail
+    csrr t0, vl
+    check t0, 0
+    vsetvli t0, zero, e8, m8, tu, mu
+    first v16, 0
+    element v16, 15, 15
+    element v16, 16, 16
+    element v16, 127, 127
+    vmv8r.v v16, v16
+    element v16, 127, 127
+
+    vsetivli zero, 1, e64, m1, ta, ma
+    vmv4r.v v16, v12
+    vmv2r.v v20, v10
+    vmv1r.v v22, v15
+    vsetvli t0, zero, e8, m4, tu, mu
+    first v16, 64
+    element v16, 63, 127
+    vsetvli t0, zero, e8, m2, tu, mu
+    first v20, 32
+    element v20, 31, 63
+    vsetvli t0, zero, e8, m1, tu, mu
+    first v22, 112
+    element v22, 15, 127
+    j pass
+
+#elif defined(TEST_whole_end)
+    # This implementation accepts this vstart, which is within the
+    # current m2 VLMAX but at the effective end of the one-register move.
+    vsetvli t0, zero, e8, m2, tu, mu
+    vid.v v8
+    vmv.v.i v16, -1
+    csrwi vstart, 16
+    vmv1r.v v16, v8
+    csrr t0, vstart
+    check t0, 0
+    first v16, -1
+    element v16, 15, -1
+    element v16, 16, -1
+    element v16, 31, -1
+    j pass
+
 #elif defined(TEST_traps)
+    vsetivli zero, 4, e8, m1, tu, mu
+    illegal copy_bad_dest, after_copy_bad_dest
+copy_bad_dest:
+    .insn r 0x57, 3, 0x4f, x17, x1, x8 /* vmv2r: vd must be even */
+    j fail
+after_copy_bad_dest:
+    illegal copy_bad_source, after_copy_bad_source
+copy_bad_source:
+    .insn r 0x57, 3, 0x4f, x16, x3, x9 /* vmv4r: vs2 must be a multiple of four */
+    j fail
+after_copy_bad_source:
+    illegal copy_bad_size, after_copy_bad_size
+copy_bad_size:
+    .insn r 0x57, 3, 0x4f, x16, x2, x8 /* group of three registers is reserved */
+    j fail
+after_copy_bad_size:
+    illegal copy_masked, after_copy_masked
+copy_masked:
+    .insn r 0x57, 3, 0x4e, x16, x0, x8 /* vm=0 is reserved */
+    j fail
+after_copy_masked:
+    li t0, 0x100
+    li t1, 4
+    vsetvl zero, t1, t0
+    illegal copy_vill, after_copy_vill
+copy_vill:
+    vmv1r.v v16, v8
+    j fail
+after_copy_vill:
     vsetivli zero, 4, e8, m2, tu, mu
     illegal carry_bad_vm, after_carry_bad_vm
 carry_bad_vm:

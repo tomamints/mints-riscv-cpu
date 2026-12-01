@@ -1024,7 +1024,13 @@ module core (
 		fp_uses_fpu(mems_ctrl.fp_op) ? mems_fp_arith :
 `endif
 		fp_is_load(mems_ctrl.fp_op) ? memu_rdata : memq_rdata.rs1_data;
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+	wire mems_vector_fp_extract = mems_ctrl.vector_int_op == VINT_FP_SCALAR && !mems_inst_bits[14];
+`endif
 	assign mems_fp_fdata =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		mems_vector_fp_extract ? UInt64'(vector_scalar_result) :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZFHMIN
 		(mems_ctrl.fp_op == FP_FMV_H_X || mems_ctrl.fp_op == FP_FLH)
 		? {48'hffff_ffff_ffff, mems_fp_write_src[15:0]} :
@@ -1032,7 +1038,11 @@ module core (
 		(mems_ctrl.fp_op == FP_FMV_W_X || mems_ctrl.fp_op == FP_FLW)
 		? {32'hffff_ffff, mems_fp_write_src[31:0]} : mems_fp_write_src;
 	assign mems_fp_accept = wbq_wvalid && wbq_wready && !csru_raise_trap;
-	assign mems_fp_write_commit = mems_fp_accept && fp_writes_fpr(mems_ctrl.fp_op);
+	assign mems_fp_write_commit =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		(mems_vector_commit && mems_vector_fp_extract) ||
+`endif
+		(mems_fp_accept && fp_writes_fpr(mems_ctrl.fp_op));
 	always_ff @(posedge clk) begin
 		if (rst && mems_fp_write_commit)
 			fp_regfile[mems_rd_addr] <= mems_fp_fdata;

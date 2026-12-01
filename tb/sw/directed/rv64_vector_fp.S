@@ -592,6 +592,57 @@ _start:
     check t0, 1
     j pass
 
+#elif defined(TEST_scalar_move)
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0x1234567800000000
+    vmv.s.x v9, t0
+    vsetivli zero, 3, e32, m2, tu, mu
+    li t0, 0x7f800055
+    fmv.w.x ft0, t0
+    csrwi fcsr, 1
+    vfmv.s.f v9, ft0       # v9 is a single register, not an LMUL=2 group.
+    fmv.d.x ft0, zero
+    li t0, 0x6000
+    csrc mstatus, t0
+    li t0, 0x2000
+    csrs mstatus, t0
+    vfmv.f.s ft0, v9       # f0 is writable and the following scalar sees it.
+    fmv.x.d t0, ft0
+    check t0, 0xffffffff7f800055
+    csrr t0, mstatus
+    li t1, 0x6000
+    and t0, t0, t1
+    check t0, 0x6000      # The FP destination write marks FS dirty.
+    vsetivli zero, 1, e64, m1, tu, mu
+    vmv.x.s t0, v9
+    check t0, 0x123456787f800055
+
+    vsetivli zero, 2, e32, m1, tu, mu
+    li t0, 0x3f800000
+    fmv.d.x ft1, t0       # Invalid FP32 scalar box yields the canonical NaN.
+    vfmv.s.f v9, ft1
+    vmv.x.s t0, v9
+    check t0, 0x7fc00000
+
+    vsetivli zero, 0, e32, m1, tu, mu
+    vfmv.s.f v9, ft0      # Insertion with VL=0 must not change v9.
+    vfmv.f.s ft2, v9      # Extraction still writes an FP register.
+    fmv.x.d t0, ft2
+    check t0, 0xffffffff7fc00000
+    csrr t0, vl
+    check t0, 0
+
+    vsetivli zero, 1, e64, m1, tu, mu
+    li t0, 0xfff0000000000055
+    fmv.d.x ft1, t0
+    vfmv.s.f v9, ft1
+    vfmv.f.s ft2, v9
+    fmv.x.d t0, ft2
+    check t0, 0xfff0000000000055
+    csrr t0, fflags
+    check t0, 1
+    j pass
+
 #elif defined(TEST_policy)
     vsetivli zero, 1, e32, m1, tu, mu
     li t0, 0x6000

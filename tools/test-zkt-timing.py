@@ -176,7 +176,8 @@ def main():
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR] + VECTOR_CARRY) if args.vector_int else (
+    whole = [f"vmv{n}r.v v24,v8" for n in (1, 2, 4, 8)]
+    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR] + VECTOR_CARRY + whole) if args.vector_int else (
         BASE + COMPRESSED + (BITMANIP if args.bitmanip else []))
     symbols, fixed = run(args, ops, "fixed", False)
     varied_symbols, varied = run(args, ops, "varied", True)

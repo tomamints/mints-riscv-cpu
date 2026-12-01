@@ -72,9 +72,12 @@ module vector_intunit (
 	wire fp_cmp = op == VINT_FP_CMP;
 	wire fp_reduce = op == VINT_FP_REDUCE;
 	wire fp_perm = op == VINT_FP_PERM;
+	wire fp_scalar_move = op == VINT_FP_SCALAR;
+	wire fp_extract = fp_scalar_move && !bits[14];
+	wire fp_insert = fp_scalar_move && bits[14];
 	wire fp_red_wide = fp_reduce && bits[31:30] == 2'b11;
-	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce || fp_perm;
-	wire fp_vector_rhs = !fp_cvt && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
+	wire vec_fp = op == VINT_FP || fp_cvt || fp_iter || fp_cmp || fp_reduce || fp_perm || fp_scalar_move;
+	wire fp_vector_rhs = !fp_cvt && !fp_scalar_move && bits[14:12] == 3'b001 && bits[31:26] != 6'h13;
 	wire fp_widen = fp_cvt && vs1[4:3] == 2'b01;
 	wire fp_narrow = fp_cvt && vs1[4:3] == 2'b10;
 	wire fp_cvt_uses_half = vs1 inside {5'h0c, 5'h14};
@@ -92,6 +95,7 @@ module vector_intunit (
 	wire fp_cmp = 1'b0;
 	wire fp_reduce = 1'b0;
 	wire fp_perm = 1'b0;
+	wire fp_scalar_move = 1'b0;
 	wire fp_red_wide = 1'b0;
 	wire bad_fp_width = 1'b0;
 `endif
@@ -103,7 +107,10 @@ module vector_intunit (
 	wire gather16 = op == VINT_GATHER16;
 	wire gather = op == VINT_GATHER || gather16;
 	wire vi = !memory_op && bits[14:12] == 3'b011;
-	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT;
+	wire scalar_move = op == VINT_EXTRACT || op == VINT_INSERT || fp_scalar_move;
+	wire whole_copy = op == VINT_WHOLE_COPY;
+	wire [1:0] copy_log_regs = vs1[2] ? 2'd3 : vs1[1] ? 2'd2 : vs1[0] ? 2'd1 : 2'd0;
+	wire [4:0] copy_group_mask = vs1; // The decoded immediate is NREG-1.
 	wire compress = op == VINT_COMPRESS;
 	wire iota = op == VINT_IOTA;
 	wire fp_merge_move = fp_perm && bits[31:26] == 6'h17;
@@ -153,15 +160,19 @@ module vector_intunit (
 		(indexed_mem && (log_scaled_emul < -3 || log_scaled_emul > 3)));
 	wire [4:0] index_size = log_scaled_emul < 0 ? 5'd1 : 5'd1 << log_scaled_emul[1:0];
 	wire [4:0] index_mask = index_size - 5'd1;
-	wire [7:0] effective_vl =
+	wire [7:0] ldst_vl =
 		whole_mem ? ((8'(VECTOR_VLEN/8) << whole_log_regs) >> eew) :
 		mask_mem  ? (8'(vl[7:3]) + 8'(|vl[2:0])) : vl;
 `else
 	wire [1:0] sew = vtype[4:3];
 	wire whole_mem = 1'b0;
 	wire bad_emul = 1'b0;
-	wire [7:0] effective_vl = vl;
+	wire [7:0] ldst_vl = vl;
 `endif
+	// Whole copies use SEW for vstart but ignore LMUL and vl.
+	wire [7:0] copy_elements_per_reg = 8'(VECTOR_VLEN/8) >> sew;
+	wire [7:0] effective_vl = whole_copy ? (copy_elements_per_reg << copy_log_regs) : ldst_vl;
+	wire [7:0] next_copy_element = ({1'b0, element} | (copy_elements_per_reg - 8'd1)) + 8'd1;
 	wire widen = op == VINT_WSLL || op == VINT_WMUL || op == VINT_WMAC || fp_widen || wide_sum;
 	wire [1:0] dest_sew = sew + 2'(widen);
 	// Integer LMUL requires aligned groups. Fractional LMUL names one
@@ -250,8 +261,10 @@ module vector_intunit (
 		(vs1 & ~group_mask) == vd || (vs1 & ~group_mask) == vs2);
 	wire bad_iota = iota && (vs2 & ~group_mask) == vd;
 
-	assign illegal = (vtype[XLEN-1] && !whole_mem) || bad_emul || bad_index || bad_segment || bad_gather ||
-		(!scalar_move && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
+	assign illegal = (vtype[XLEN-1] && !whole_mem) ||
+		bad_emul || bad_index || bad_segment || bad_gather ||
+		(whole_copy && ((vd | vs2) & copy_group_mask) != 0) ||
+		(!scalar_move && !whole_copy && ((!mask_write && !mask_scan && !reduction && (vd & dest_mask) != 0) ||
 			(use_vs2 && ((vs2 & vs2_group_mask) != 0)) ||
 			(vv && !gather16 && ((vs1 & group_mask) != 0)))) ||
 		(widen && (sew == 2'd3 || group_size == 5'd8 || (!wide_vs2 && bad_widen_overlap(vs2)) ||
@@ -316,8 +329,8 @@ module vector_intunit (
 	wire [1:0] source_sew = extend_int ? sew - ext_log_ratio : sew + 2'(narrow || wide_vs2);
 	wire [4:0] source_register_offset = 5'(source_element >> (3'd4 - {1'b0, source_sew}));
 	wire [3:0] source_byte_offset = source_element[3:0] << source_sew;
-	wire UIntX lhs = UIntX'(vregs[vs2 + source_register_offset] >> {source_byte_offset, 3'b0}) &
-		element_mask(source_sew);
+	wire [VECTOR_VLEN-1:0] source_vector_word = vregs[vs2 + source_register_offset];
+	wire UIntX lhs = UIntX'(source_vector_word >> {source_byte_offset, 3'b0}) & element_mask(source_sew);
 	// Share the existing second operand port with the EI16 index read.
 	wire [4:0] rhs_register_offset = gather16 ? 5'(element[6:3]) : register_offset;
 	wire [6:0] rhs_bit_offset = gather16 ? {element[2:0], 4'b0} : bit_offset;
@@ -555,7 +568,9 @@ module vector_intunit (
 		(op == VINT_WMAC && (funct6 == 6'h3d || funct6 == 6'h3f));
 	wire mul_lhs_negative = mul_signed_lhs && signed_lhs[XLEN-1];
 	wire mul_rhs_negative = mul_signed_rhs && signed_rhs[XLEN-1];
-	wire UIntX lane_old_dest = UIntX'(vregs[write_reg] >> dest_bit_offset) & dest_elem_mask;
+	wire [VECTOR_VLEN-1:0] dest_vector_word = vregs[write_reg];
+	wire [VECTOR_VLEN-1:0] copy_mask = {VECTOR_VLEN{1'b1}} << dest_bit_offset;
+	wire UIntX lane_old_dest = UIntX'(dest_vector_word >> dest_bit_offset) & dest_elem_mask;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
 	assign fp_single = sew == 2'd2;
 	assign fp_accumulator = fp_single && !fp_red_wide ? {32'hffff_ffff, red_acc[31:0]} : red_acc;
@@ -640,7 +655,11 @@ module vector_intunit (
 	wire [127:0] load_bits = 128'(element_rdata & dest_elem_mask) << dest_bit_offset;
 `endif
 	assign done = state == Done;
-	assign scalar_result = op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) :
+	assign scalar_result =
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		fp_extract ? (fp_single ? {32'hffff_ffff, vregs[vs2][31:0]} : vregs[vs2][63:0]) :
+`endif
+		op == VINT_EXTRACT ? sign_extend_element(vregs[vs2][63:0], sew) :
 		(mask_scan ? ((op == VINT_MASK_FIRST && mask_scan_result[7]) ? '1 : UIntX'(mask_scan_result)) : '0);
 
 	always_ff @(posedge clk or negedge rst) begin
@@ -681,6 +700,10 @@ module vector_intunit (
 					if (reduction) red_acc <= UIntX'(vregs[vs1][63:0]) & red_mask;
 					if (op == VINT_INSERT && {1'b0, vstart} < vl)
 						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (scalar & mask);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+					if (fp_insert && {1'b0, vstart} < vl)
+						vregs[vd][63:0] <= (vregs[vd][63:0] & ~mask) | (fp_scalar_bits & mask);
+`endif
 					if (scalar_move || {1'b0, vstart} >= effective_vl) state <= Done;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					else if (linear_mem) begin
@@ -694,7 +717,13 @@ module vector_intunit (
 					else state <= Run;
 				end
 				Run: begin
-					if ((divrem || fp_iter) && lane_enabled) state <= DivWait;
+					if (whole_copy) begin
+						// Copy an entire physical register per cycle. In the
+						// first register, preserve any elements before vstart.
+						vregs[write_reg] <= (dest_vector_word & ~copy_mask) | (source_vector_word & copy_mask);
+						if (next_copy_element >= effective_vl) state <= Done;
+						else element <= next_copy_element[6:0];
+					end else if ((divrem || fp_iter) && lane_enabled) state <= DivWait;
 					else if (multiply && lane_enabled) state <= MulWait;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 					else if (memory_op && lane_enabled) state <= MemIssue;

@@ -278,7 +278,8 @@ module csrunit (
 	localparam logic [11:0] FCSR_ADDR = 12'h003;
 	logic [7:0] fcsr;
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
-	wire vector_fp_op = ctrl.vector_int_op inside {VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP, VINT_FP_REDUCE, VINT_FP_PERM};
+	wire vector_fp_op = ctrl.vector_int_op inside {VINT_FP, VINT_FP_CVT, VINT_FP_ITER, VINT_FP_CMP,
+		VINT_FP_REDUCE, VINT_FP_PERM, VINT_FP_SCALAR};
 `else
 	wire vector_fp_op = 1'b0;
 `endif

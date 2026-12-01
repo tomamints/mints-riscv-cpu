@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64zvfhminprobe", "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe"), default="rv64imac")
+    parser.add_argument("--profile", choices=("rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar", "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64zvfhminprobe", "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe"), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
     parser.add_argument("--svpbmt", action="store_true")
@@ -24,7 +24,7 @@ def main():
     rva23extra = args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
-    vector_fp_probe = args.profile in ("rv64zvfhminprobe", "rv64vopsprobe")
+    vector_fp_probe = args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe")
     vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe")
     fp_enabled = scalar_enabled or vector_fp_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
     zfhmin_enabled = scalar_enabled or vector_fp_probe or args.profile == "rv64zfhmin"

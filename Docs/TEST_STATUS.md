@@ -983,25 +983,26 @@ advertise V, Zve64x or Zvbb. Unit-stride vector loads and stores require
 the separate option below. Other RVV instructions and vector floating
 point remain incomplete.
 
-The vector integer tests pass **16/16** in Verilator, including **10,130**
+The vector integer tests pass **18/18** in Verilator, including **10,130**
 element checks over **22** SEW/LMUL combinations with seed **20261130**.
 The configuration test passes **1/1** and the scalar directed suite
 passes **24/24**. The 64-byte-cache, RV64GC, Svpbmt and HPM simulator also
 passes these suites with RAM request backpressure and variable response
 delay. The long seeded workload has a separate **45 s** per-ELF timeout
 (`VECTOR_INT_TEST_TIMEOUT`). Using the exact same self-checking ELFs, Spike 1.1.1-dev
-passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry` and `prefix`. Sail 0.16 passes
-`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry` and `prefix`. Its override selects
+passes `integer`, `layout`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry`, `prefix` and `whole_copy`. Sail 0.16 passes
+`integer`, `layout`, `resume`, `zvbb`, `seeded`, `gather`, `pack`, `fixed`, `clip`, `widen`, `extend`, `permute`, `carry`, `prefix` and `whole_copy`. Its override selects
 VLEN=128 and the supported nonzero `vstart` policy. Spike's arithmetic
 policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
 ACT4 replay stays at **848/851**, with no changed case outcomes.
 
 The Zvkt timing test holds instruction flow, geometry and mask fixed and
-changes the data operands. **73 encodings × 64 operand
-pairs** match across **10,076** retirement timestamps both with and
+changes the data operands. **77 encodings × 64 operand
+pairs** match across **10,588** retirement timestamps both with and
 without the RAM latency shim. This includes all 15 carry/borrow forms with `v0` held fixed,
-the narrowing shifts and the single-position integer slides. It also
+the narrowing shifts, the single-position integer slides and the
+four whole-register copies. It also
 samples other integer and Zvbb instructions. It does not
 establish Zvkt conformance.
 
@@ -1018,16 +1019,49 @@ set `SPIKE_BIN` to its executable and `ACT4_CHECKOUT` to the
 [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924).
 
 ```sh
-for case in integer layout zvbb seeded gather pack fixed clip widen extend permute carry prefix; do
+for case in integer layout zvbb seeded gather pack fixed clip widen extend permute carry prefix whole_copy; do
   "$SPIKE_BIN" --isa=RV64IMACV_Zicsr_Zifencei_Zvbb --priv=MSU -m128 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
 
-for case in integer layout resume zvbb seeded gather pack fixed clip widen extend permute carry prefix; do
+for case in integer layout resume zvbb seeded gather pack fixed clip widen extend permute carry prefix whole_copy; do
   sail_riscv_sim --config "$ACT4_CHECKOUT/config/sail/sail-rv64-max/sail.json" \
     --config-override tools/act4/vector-int-sail-override.json --inst-limit 1000000 \
     "build/rvv/test/rv64-vector-int/$case.elf" || exit
 done
+```
+
+## Experimental whole-register and floating-point scalar moves
+
+`vmv1r.v`, `vmv2r.v`, `vmv4r.v` and `vmv8r.v` copy the aligned
+register groups directly, without memory. They ignore `vl` and LMUL,
+and use SEW to interpret `vstart`. The copy path writes one 128-bit
+register per cycle, with a partial first write for a resumed copy.
+Directed tests cover copy at `vl=0`, self-copy, group alignment, and
+preservation of bytes preceding a nonzero `vstart`. MiNTs also tests
+that an accepted `vstart` at the effective end does not change any
+destination bytes. Sail 0.16 traps in that last boundary case, so it
+is a MiNTs-only policy test.
+
+In a 64-sample Verilator comparison at e8,m4 and `vl=64`, the
+retirement interval for `vmv.v.v` was 66 cycles and for `vmv4r.v`
+was 6 cycles. This is an instruction-level sample and says nothing
+about FPGA Fmax.
+
+`vfmv.s.f` and `vfmv.f.s` move the first element between the scalar FP
+and vector register files at SEW 32/64, independent of LMUL. Insertion
+does not write at `vl=0`, but extraction still writes the (NaN-boxed
+when required) scalar destination and marks FS dirty. The tests cover
+FP32 boxing, a raw FP64 payload, an odd vector register under LMUL=2,
+the writable f0 register and immediate use of the scalar result.
+
+The ordinary whole-group and FP scalar tests pass in Verilator, Spike
+and Sail. The pinned `rv64vregmoveprobe` ACT4 profile passes **20/20**
+selected upstream cases. The preceding `rv64vopsprobe` suite also
+remains at **187/187** on byte-identical ELFs.
+
+```sh
+ACT4_PROFILE=rv64vregmoveprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
 ```
 
 ## Experimental vector carry/borrow and mask prefix
@@ -1234,7 +1268,7 @@ Verilator passes **27/27** with the default RAM model and **27/27** with a
 64-byte cache, RV64GC, HPM, Svpbmt, Zicclsm and injected RAM backpressure
 and variable response delays (seed 23). The latter configuration also
 passes the existing vector configuration (**1/1**), vector integer
-(**16/16**), scalar directed (**24/24**) and sampled vector timing tests.
+(**18/18**), scalar directed (**24/24**) and sampled vector timing tests.
 With vector memory disabled, identical scalar ACT4 ELFs remain at
 **848/851**, with no changed case outcomes.
 
@@ -1330,9 +1364,9 @@ neither update the accumulator nor contribute exception flags.
 
 Vector instructions use `frm` for rounding. Only active lanes contribute
 to the sticky `fflags`, which are committed at instruction retirement.
-Both FS and VS must be enabled. The nine directed ELFs pass with the
+Both FS and VS must be enabled. The ten directed ELFs pass with the
 default and delayed RAM configurations. Spike and Sail also pass the
-arithmetic, flags, conversion, iterative, comparison, reduction, integer conversion and permutation ELFs.
+arithmetic, flags, conversion, iterative, comparison, reduction, integer conversion, permutation and scalar-move ELFs.
 Comparison cases distinguish quiet from signaling NaNs and exercise a mask
 destination equal to `v0`. Reduction cases check ordered rounding,
 widening, an empty mask and `vl=0`. Tests cover all eight FMA forms, an operand

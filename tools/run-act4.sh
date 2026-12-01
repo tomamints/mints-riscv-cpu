@@ -87,6 +87,10 @@ case "$profile" in
         default_suites=Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
         bash tools/setup-hardfloat.sh
         ;;
+    rv64vregmoveprobe)
+        default_suites=Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
+        bash tools/setup-hardfloat.sh
+        ;;
     rv64pma) default_suites=Ziccif,Ziccrse,Ziccamoa,Za64rs,Za128rs,Ssccptr,Sstvala ;;
     rv64b) default_suites=Zba,Zbb,Zbs,Zcb ;;
     rv64mop) default_suites=Zimop,Zcmop,Zihintntl,Zihintpause,Zicbop ;;
@@ -107,7 +111,7 @@ case "$profile" in
         default_suites=all
         bash tools/setup-hardfloat.sh
         ;;
-    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, rv64zvfhminprobe, rv64vopsprobe, rv64vfixedprobe, or rv64vwideprobe" >&2; exit 2 ;;
+    *) echo "ACT4_PROFILE must be rv64imac, rv64pma, rv64gc, rv64b, rv64zfhmin, rv64zfa, rv64mop, rv64scalar, rv64rva23dev, rv64rva23scalar, rv64zvbbprobe, rv64vls32probe, rv64zvfhminprobe, rv64vopsprobe, rv64vfixedprobe, rv64vwideprobe, or rv64vregmoveprobe" >&2; exit 2 ;;
 esac
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
@@ -128,6 +132,10 @@ if [[ $profile == rv64zvfhminprobe && ${ACT4_SUITES:-$default_suites} != Zvfhmin
 fi
 if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
     echo "rv64vopsprobe only selects fixed subsets from Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
+    exit 2
+fi
+if [[ $profile == rv64vregmoveprobe && ${ACT4_SUITES:-$default_suites} != Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
+    echo "rv64vregmoveprobe only selects fixed register-move subsets from Vf32,Vf64,Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
 if [[ ( $profile == rv64vfixedprobe || $profile == rv64vwideprobe ) && ${ACT4_SUITES:-$default_suites} != Vx8,Vx16,Vx32,Vx64 ]]; then
@@ -215,6 +223,22 @@ if [[ -z $replay ]]; then
                         cp "$src"/*-vsadd*.S "$src"/*-vssub*.S "$src"/*-vaadd*.S "$src"/*-vasub*.S \
                            "$src"/*-vsmul.*.S "$src"/*-vssr*.S "$src"/*-vnclip*.S "$src"/*-vnsr*.S "$dst/"
                     fi
+                done
+                act_args+=(--enable-experimental-extensions --test-dir "$selected")
+            elif [[ $3 == rv64vregmoveprobe ]]; then
+                mise exec -- uv run testgen testplans -o /work/vregmove-source --jobs "$1" --extensions "$suites"
+                selected=/work/vregmove-selected
+                mkdir -p "$selected"
+                ln -s /act4/tests/env "$selected/env"
+                shopt -s nullglob
+                for suite in ${suites//,/ }; do
+                    src=/work/vregmove-source/rv64i/$suite
+                    dst=$selected/rv64i/$suite
+                    mkdir -p "$dst"
+                    case $suite in
+                        Vf*) cp "$src"/*-vfmv.f.s-*.S "$src"/*-vfmv.s.f-*.S "$dst/" ;;
+                        Vx*) cp "$src"/*-vmv[1248]r.v-*.S "$dst/" ;;
+                    esac
                 done
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
             elif [[ $3 == rv64vopsprobe ]]; then
