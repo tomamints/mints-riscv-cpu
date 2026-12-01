@@ -36,6 +36,9 @@ module inst_fetcher #(
     input  logic             sstatus_sum,
     input  logic             sstatus_mxr,
     input  logic             translation_flush,
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+    input  logic             guest_translation_flush,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
     input  logic             pbmte,
     input  logic             pbmt_fetch_ordered,
@@ -685,7 +688,11 @@ module inst_fetcher #(
         .clk(clk),
         .rst(rst),
 	        .flush(fetch_redirect),
-        .tlb_flush(translation_flush),
+        .tlb_flush(translation_flush
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+            || guest_translation_flush
+`endif
+        ),
         .req_valid(fetch_translation_req_valid),
         .req_ready(fetch_translation_req_ready),
         .req_va(fetch_pc),

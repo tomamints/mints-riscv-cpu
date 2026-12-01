@@ -66,6 +66,11 @@ module csrunit (
 	output UIntX pmpaddr6_value,
 	output UIntX pmpaddr7_value,
 	output UIntX satp_value,
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+	output UIntX fetch_satp_value,
+	output logic guest_fetch_translation_flush,
+	output logic guest_data_translation_flush,
+`endif
 	output logic sstatus_sum,
 	output logic sstatus_mxr,
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -103,7 +108,7 @@ module csrunit (
 	localparam logic [11:0] VSSTATUS_ADDR = 12'h200, VSIE_ADDR = 12'h204,
 		VSTVEC_ADDR = 12'h205, VSSCRATCH_ADDR = 12'h240, VSEPC_ADDR = 12'h241,
 		VSCAUSE_ADDR = 12'h242, VSTVAL_ADDR = 12'h243, VSIP_ADDR = 12'h244,
-		VSATP_ADDR = 12'h280, HSTATUS_ADDR = 12'h600, HEDELEG_ADDR = 12'h602,
+		HSTATUS_ADDR = 12'h600, HEDELEG_ADDR = 12'h602,
 		HIDELEG_ADDR = 12'h603, HIE_ADDR = 12'h604, HTIMEDELTA_ADDR = 12'h605,
 		HCOUNTEREN_ADDR = 12'h606, HGEIE_ADDR = 12'h607, HTVAL_ADDR = 12'h643,
 		HIP_ADDR = 12'h644, HVIP_ADDR = 12'h645, HTINST_ADDR = 12'h64a,
@@ -121,6 +126,9 @@ module csrunit (
 	UIntX hstatus, hedeleg, hideleg, htimedelta, hvip;
 	UInt32 hcounteren;
 	UIntX vsstatus, vstvec, vsscratch, vsepc, vscause, vstval;
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+	UIntX vsatp;
+`endif
 	UIntX vsstatus_read;
 	always_comb begin
 		vsstatus_read = vsstatus;
@@ -224,8 +232,10 @@ module csrunit (
 `endif
 
 	wire is_sfence_vma = inst_is_sfence_vma(inst_bits) || inst_is_sinval_vma(inst_bits);
+	wire is_hfence_gvma = inst_is_hfence_gvma(inst_bits);
+	wire is_hfence = inst_is_hfence_vvma(inst_bits) || is_hfence_gvma;
 	wire expt_translation_priv = mode == U && !guest_active &&
-		(is_sfence_vma || inst_is_svinval_order(inst_bits));
+		(is_sfence_vma || inst_is_svinval_order(inst_bits) || is_hfence);
 
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 	localparam logic [11:0] STIMECMP_ADDR = 12'h14d;
@@ -444,7 +454,7 @@ module csrunit (
 
 	logic expt_tvm_priv;
 	assign expt_tvm_priv = mode == S && !guest_active && mstatus_tvm &&
-		(is_sfence_vma || (ctrl.is_csr && (csr_addr == SATP
+		(is_sfence_vma || is_hfence_gvma || (ctrl.is_csr && (csr_addr == SATP
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 		|| csr_addr == HGATP_ADDR
 `endif
@@ -456,7 +466,7 @@ module csrunit (
 		(csr_addr == CYCLE || csr_addr == TIME || csr_addr == INSTRET || csr_is_hpmcounter) &&
 		(!hcounteren[csr_addr[4:0]] || (mode == U && zicntr_denied_U));
 	wire expt_virtual_instruction = guest_active &&
-		(h_csr_denied || h_counter_denied ||
+		(h_csr_denied || h_counter_denied || is_hfence ||
 		(mode == S && ((is_sret && hstatus[22]) ||
 			(is_wfi && hstatus[21] && !mstatus[21]) ||
 			(hstatus[20] && (is_sfence_vma || (is_wsc && csr_addr == SATP))))) ||
@@ -521,11 +531,33 @@ module csrunit (
 	endgenerate
 	assign pmpaddr_locked[7] = pmpcfg0[63];
 
-	`ifdef SVCPU_EXPERIMENTAL_H_BARE
-	// Both guest stages are Bare. MPRV/MPV affect data only; M-mode
-	// instruction fetches already bypass the SATP translation path.
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	// MPRV/MPV affect the data view, never the instruction-fetch view.
 	wire guest_data = guest_active || (mode == M && mstatus_mprv && mstatus[39] && mstatus_mpp != M);
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+	assign satp_value = guest_data ? vsatp : satp;
+	assign fetch_satp_value = guest_active ? vsatp : satp;
+
+	// The current TLBs do not have a host/guest tag (including global
+	// entries). Suppress lookups and discard old translations when their
+	// effective context changes. The xRET/trap redirect kills the old fetch.
+	// Changes confined to MPRV must not disturb the instruction stream.
+	logic prior_guest_fetch, prior_guest_data;
+	always_ff @(posedge clk or negedge rst) begin
+		if (!rst) begin
+			prior_guest_fetch <= 1'b0;
+			prior_guest_data <= 1'b0;
+		end else begin
+			prior_guest_fetch <= guest_active;
+			prior_guest_data <= guest_data;
+		end
+	end
+	assign guest_fetch_translation_flush = guest_active != prior_guest_fetch;
+	assign guest_data_translation_flush = guest_data != prior_guest_data;
+`else
+	// The earlier opt-in configuration supports Bare guest stages only.
 	assign satp_value = guest_data ? '0 : satp;
+`endif
 	assign sstatus_sum = guest_data ? vsstatus[18] : mstatus[18];
 	assign sstatus_mxr = mstatus[19] || (guest_data && vsstatus[19]);
 `else
@@ -603,9 +635,15 @@ module csrunit (
 	UInt32 scounteren;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	localparam UIntX PBMTE_MASK = UIntX'(1) << 62;
+	logic menvcfg_pbmte;
+	assign pbmte = menvcfg_pbmte
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		&& !guest_data
+`endif
+		;
 `else
 	localparam UIntX PBMTE_MASK = '0;
-	wire pbmte = 1'b0;
+	wire menvcfg_pbmte = 1'b0;
 `endif
 	// The memory pipeline already orders memory and I/O conservatively.
 	logic menvcfg_fiom, senvcfg_fiom;
@@ -843,7 +881,7 @@ module csrunit (
 			MCOUNTEREN   : rdata = {{(XLEN-32){1'b0}},mcounteren};
 			MENVCFG_ADDR : rdata = UIntX'(menvcfg_fiom) |
 				(menvcfg_cbze ? CBZE_MASK : '0) | (menvcfg_stce ? STCE_MASK : '0) |
-				(UIntX'(menvcfg_cbom) << 4) | (pbmte ? PBMTE_MASK : '0);
+				(UIntX'(menvcfg_cbom) << 4) | (menvcfg_pbmte ? PBMTE_MASK : '0);
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			STIMECMP_ADDR : rdata = stimecmp;
 `endif
@@ -896,9 +934,14 @@ module csrunit (
 			VSTVAL_ADDR: rdata = vstval;
 			VSIP_ADDR: rdata = (hvip & hideleg) >> 1;
 			VSIE_ADDR: rdata = (mie & hideleg) >> 1;
-			// This slice has only Bare, no direct guest IRQ line (GEILEN=0)
-			// and no nonzero transformed instruction or GPA trap values.
-			VSATP_ADDR, HGATP_ADDR, HGEIE_ADDR, HGEIP_ADDR, HTVAL_ADDR,
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+			VSATP: rdata = vsatp;
+`else
+			VSATP: rdata = '0;
+`endif
+			// G-stage stays Bare. No device assignment (GEILEN=0) or
+			// nonzero transformed instruction / GPA trap values.
+			HGATP_ADDR, HGEIE_ADDR, HGEIP_ADDR, HTVAL_ADDR,
 			HTINST_ADDR, MTVAL2_ADDR, MTINST_ADDR: rdata = '0;
 `endif
 			INSTRET : rdata = minstret;
@@ -988,6 +1031,9 @@ module csrunit (
 			HIP_ADDR: wmask = H_VSSIP_MASK;
 			HCOUNTEREN_ADDR: wmask = MCOUNTEREN_WMASK;
 			HTIMEDELTA_ADDR: wmask = '1;
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+			VSATP: wmask = SATP_WMASK;
+`endif
 			VSSTATUS_ADDR: wmask = SSTATUS_WMASK;
 			VSTVEC_ADDR: wmask = STVEC_WMASK;
 			VSSCRATCH_ADDR: wmask = SSCRATCH_WMASK;
@@ -1158,6 +1204,9 @@ module csrunit (
 			htimedelta <= '0;
 			hvip <= '0;
 			vsstatus <= MSTATUS_UXL;
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+			vsatp <= '0;
+`endif
 			vstvec <= '0;
 			vsscratch <= '0;
 			vsepc <= '0;
@@ -1198,7 +1247,7 @@ module csrunit (
 			scounteren <= '0;
 			menvcfg_fiom <= 1'b0;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-			pbmte <= 1'b0;
+			menvcfg_pbmte <= 1'b0;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			menvcfg_stce <= 1'b0;
@@ -1530,6 +1579,9 @@ module csrunit (
 							HTIMEDELTA_ADDR: htimedelta <= wdata;
 							HIE_ADDR: mie <= (mie & ~H_IRQ_MASK) | (wdata & H_IRQ_MASK);
 							HVIP_ADDR, HIP_ADDR: hvip <= wdata & H_IRQ_MASK;
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+							VSATP: vsatp <= validate_satp(vsatp, wdata);
+`endif
 							VSSTATUS_ADDR: vsstatus <= wdata & ~UIntX'(64'h8000_0000_0000_0000);
 							VSTVEC_ADDR: vstvec <= wdata;
 							VSSCRATCH_ADDR: vsscratch <= wdata;
@@ -1580,7 +1632,7 @@ module csrunit (
 							MENVCFG_ADDR : begin
 								menvcfg_fiom <= wdata[0];
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-								pbmte <= wdata[62];
+								menvcfg_pbmte <= wdata[62];
 `endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 								menvcfg_cbom <= cbo_maint_warl(menvcfg_cbom, wdata[6:4]);
@@ -1719,7 +1771,7 @@ module csrunit (
 					SATP,
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 					VSSTATUS_ADDR, VSIE_ADDR, VSTVEC_ADDR, VSSCRATCH_ADDR, VSEPC_ADDR,
-					VSCAUSE_ADDR, VSTVAL_ADDR, VSIP_ADDR, VSATP_ADDR, HSTATUS_ADDR,
+					VSCAUSE_ADDR, VSTVAL_ADDR, VSIP_ADDR, VSATP, HSTATUS_ADDR,
 					HEDELEG_ADDR, HIDELEG_ADDR, HIE_ADDR, HTIMEDELTA_ADDR, HCOUNTEREN_ADDR,
 					HGEIE_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP_ADDR,
 					HGEIP_ADDR, MTINST_ADDR, MTVAL2_ADDR,

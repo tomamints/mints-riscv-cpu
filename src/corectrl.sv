@@ -540,6 +540,22 @@ package corectrl;
 			bits[31:25] == 7'b0001001;
 	endfunction
 
+	function automatic logic inst_is_hfence_vvma(input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		return bits[6:0] == OP_SYSTEM && bits[14:7] == 8'b0 && bits[31:25] == 7'b0010001;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
+	function automatic logic inst_is_hfence_gvma(input Inst bits);
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		return bits[6:0] == OP_SYSTEM && bits[14:7] == 8'b0 && bits[31:25] == 7'b0110001;
+`else
+		return 1'b0;
+`endif
+	endfunction
+
 	function automatic logic inst_is_sinval_vma(input Inst bits);
 `ifdef SVCPU_EXPERIMENTAL_SVINVAL
 		return bits[6:0] == OP_SYSTEM && bits[14:7] == 8'b0 &&

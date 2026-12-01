@@ -78,16 +78,20 @@ EXPERIMENTAL_SSNPM ?= 0
 EXPERIMENTAL_SSTC ?= 0
 EXPERIMENTAL_SVINVAL ?= 0
 EXPERIMENTAL_H_BARE ?= 0
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE,\
+EXPERIMENTAL_H_VS_SV39 ?= 0
+ifeq ($(EXPERIMENTAL_H_VS_SV39),1)
+override EXPERIMENTAL_H_BARE = 1
+endif
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE H_VS_SV39,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
 ifneq ($(filter 1,$(EXPERIMENTAL_ZICBOZ) $(EXPERIMENTAL_ZICBOM)),)
 VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_CMO=1
 endif
-ifneq ($(filter 1,$(EXPERIMENTAL_ZICBOM) $(EXPERIMENTAL_SVPBMT)),)
+ifneq ($(filter 1,$(EXPERIMENTAL_ZICBOM) $(EXPERIMENTAL_SVPBMT) $(EXPERIMENTAL_H_VS_SV39)),)
 ifneq ($(DCACHE_WRITE_BACK),0)
-$(error Zicbom and Svpbmt opt-in profiles require the write-through D-cache)
+$(error Zicbom, Svpbmt and H VS-stage paging require the write-through D-cache)
 endif
 endif
 ifeq ($(EXPERIMENTAL_MOP),1)
@@ -483,17 +487,25 @@ test-rv64-h-bare: $(SIM) bootrom-build build-rv64-h-bare-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-bare --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-bare -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-# Reference-only until VS-stage paging is implemented.
+# VS-stage paging fixtures with G-stage Bare.
 .PHONY: build-rv64-h-vs-sv39-tests
 build-rv64-h-vs-sv39-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-vs-sv39
-	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_vs_sv39.S \
-		-o $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf
-	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf \
-		$(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin
-	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin \
-		> $(TEST_BUILD_DIR)/rv64-h-vs-sv39/context.elf.bin.hex
+	set -e; for name in context mprv fault fences; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-vs-sv39/$$name.elf; \
+		src=tb/sw/directed/rv64_h_vs_sv39_edges.S; \
+		if test "$$name" = context; then src=tb/sw/directed/rv64_h_vs_sv39.S; fi; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name "$$src" -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+.PHONY: test-rv64-h-vs-sv39
+test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
+	test "$(EXPERIMENTAL_H_VS_SV39)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-vs-sv39 --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-vs-sv39 -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build

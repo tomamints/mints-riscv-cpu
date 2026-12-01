@@ -83,7 +83,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |
 | Sscofpmf | Experimental | Programmable counters support mode filters, sticky overflow, `scountovf`, and M/S overflow interrupt delivery. See [counter tests](TEST_STATUS.md#experimental-hardware-performance-counters) |
-| Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Partial | [Opt-in Bare-mode guest execution](TEST_STATUS.md#experimental-bare-mode-h) passes 10/10 directed tests in Verilator, Spike and Sail. Guest paging, the remaining H instructions and extensions, and full Sha validation are not present |
+| Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Partial | [Opt-in Bare-mode guest execution](TEST_STATUS.md#experimental-bare-mode-h) and [VS-stage Sv39](TEST_STATUS.md#experimental-vs-stage-sv39-with-g-stage-bare) pass 10/10 and 4/4 directed tests in Verilator, Spike and Sail. G-stage paging, remaining H instructions and extensions, and full Sha validation are not present |
 
 The experimental [integrated scalar ACT4 configuration](TEST_STATUS.md#integrated-scalar-act4)
 combines the existing scalar extensions in one simulator and passes 726/729.

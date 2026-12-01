@@ -1603,13 +1603,9 @@ and up to 7 cycles of ready backpressure (seed 23). With the option off,
 the default RV64 directed regression passes 24/24, and the standard
 Linux 6.12 simulator configuration reaches `BUSYBOX-TEST-PASS`.
 
-This is a simulator-only slice, not a full H or Sha implementation.
-`vsatp` and `hgatp` both remain Bare-only. There is no guest paging,
-guest-page-fault handling, hypervisor memory-access instruction support,
-or physical-device assignment. Bare guests do not gain memory isolation
-from address translation. `misa.H` stays clear, and the default and
-DE0-CV configurations do not enable this option. No guest OS boot is
-claimed.
+The Bare-only build leaves `vsatp` and `hgatp` at zero. Its guests
+do not gain memory isolation from address translation. It does not
+advertise H in `misa` and is off by default, including on DE0-CV.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1626,15 +1622,49 @@ for elf in build/h-bare/test/rv64-h-bare/*.elf; do
 done
 ```
 
-### VS-stage paging reference fixture
+### Experimental VS-stage Sv39 with G-stage Bare
 
-`make build-rv64-h-vs-sv39-tests` generates a separate `context.elf`. It
-uses the same virtual address and ASID for different executable and
-data pages in HS and VS. It warms the host translation caches, enters
-the guest, and checks the host mappings again after guest exit. G-stage
-stays Bare. This fixture passes in Spike and Sail with the commands
-above. On MiNTs Bare-mode RTL it stops at the first guest fetch because
-VS-stage paging is not implemented. It is not part of the Bare regression.
+`EXPERIMENTAL_H_VS_SV39=1` enables the Bare-mode H slice and gives
+`vsatp` its own Sv39 page-table root. The first stage reuses the existing
+walker. The instruction and data translation paths each clear their
+TLB when their effective host/guest context changes, so entries with
+identical virtual addresses and ASIDs cannot be reused across contexts.
+Changes to MPRV/MPV that only affect data do not invalidate the instruction
+stream. Translation fences drain posted writes in the write-through
+D-cache before using new page-table entries. HFENCE.VVMA and HFENCE.GVMA
+use conservative global invalidation, and their privilege checks remain
+distinct. See the [H address-translation and fence rules](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html).
+
+| ELF | Checks |
+| --- | --- |
+| `context` | The same virtual address and ASID resolve to different code and data pages in HS and VS. It warms the host translations and checks them again after guest exit |
+| `fault` | A guest removes a mapping, fences, takes the expected VS load page fault, repairs the mapping, and resumes the faulting instruction |
+| `mprv` | M-mode instruction fetch stays untranslated while loads use VS translation with MPRV/MPV. HFENCE.VVMA exposes an updated VS mapping |
+| `fences` | HFENCE.VVMA is legal in HS under TVM, HFENCE.GVMA traps there, and both trap as virtual instructions in VS |
+
+The same four Sv39 ELFs pass in MiNTs Verilator, Spike 1.1.1-dev, and
+Sail 0.16. MiNTs also passes the ten Bare-mode fixtures with this option
+enabled. Both suites pass with the default RAM model and with 3–12
+cycle responses and up to 7 cycles of ready backpressure (seed 23).
+The Bare-only build independently passes 10/10 and the default RV64
+build passes 24/24. In a negative control, disabling the world-switch
+TLB invalidation makes `context` fail on the first guest entry.
+
+G-stage remains Bare, so this configuration does not provide the memory
+isolation of a complete hypervisor. G-stage paging, guest-page faults,
+HLV/HLVX/HSV, and a guest OS boot remain unverified or unimplemented.
+`misa.H` remains clear. This does not modify the default or DE0-CV profile
+or claim H/Sha conformance.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-vs-sv39 test-rv64-h-bare EXPERIMENTAL_H_VS_SV39=1 \
+  OBJ_DIR=build/h-vs-sv39/obj TEST_BUILD_DIR=build/h-vs-sv39/test \
+  TEST_OUT=build/h-vs-sv39/results
+```
+
+The four ELFs in `build/h-vs-sv39/test/rv64-h-vs-sv39` can be passed
+to the same Spike and Sail commands as the Bare-mode fixtures.
 
 ## Main-memory and trap-value audit
 

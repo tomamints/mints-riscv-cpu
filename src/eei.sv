@@ -246,6 +246,7 @@ package eei;
         SIP = 12'h144,
         // Supervisor Protection and Translation
         SATP = 12'h180,
+        VSATP = 12'h280,
 		//Machine Infomation Registers
 		MVENDORID = 12'hf11,
 		MARCHID  = 12'hf12,

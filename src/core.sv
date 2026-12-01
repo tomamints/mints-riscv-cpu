@@ -86,6 +86,9 @@ module core (
 	output PmpRegion [7:0] pmp_regions_fetch_value,
 	output UIntX satp_fetch_value,
 	output logic translation_flush_fetch_value,
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+	output logic guest_fetch_translation_flush,
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	output logic pbmte,
 	output logic pbmt_fetch_ordered,
@@ -577,6 +580,9 @@ module core (
 		// PMP entries decoded once and shared by every pmp_checker
 		PmpRegion [7:0] pmp_regions;
 		UIntX satp_value;
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		logic guest_data_translation_flush;
+`endif
 		logic sstatus_sum;
 		logic sstatus_mxr;
 			PrivMode csru_priv_mode;
@@ -651,7 +657,9 @@ module core (
 			.pmpaddr7(pmpaddr7_value),
 			.regions(pmp_regions)
 		);
+`ifndef SVCPU_EXPERIMENTAL_H_VS_SV39
 		assign satp_fetch_value = satp_value;
+`endif
 		assign sstatus_sum_fetch_value = sstatus_sum;
 		assign sstatus_mxr_fetch_value = sstatus_mxr;
 
@@ -1193,8 +1201,22 @@ module core (
 	logic mems_translation_flush_wait;
 	assign mems_satp_access =
 		mems_ctrl.is_csr &&
-		(mems_inst_bits[31:20] == SATP);
-	assign mems_sfence_vma = inst_is_sfence_vma(mems_inst_bits) || inst_is_sinval_vma(mems_inst_bits);
+		(mems_inst_bits[31:20] == SATP
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		|| mems_inst_bits[31:20] == VSATP
+`endif
+		);
+	assign mems_sfence_vma = inst_is_sfence_vma(mems_inst_bits) || inst_is_sinval_vma(mems_inst_bits)
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		|| inst_is_hfence_vvma(mems_inst_bits) || inst_is_hfence_gvma(mems_inst_bits)
+`endif
+		;
+	wire mems_page_fence_drain =
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		mems_sfence_vma;
+`else
+		inst_is_sinval_vma(mems_inst_bits);
+`endif
 	assign mems_fence_i =
 		(mems_inst_bits[6:0] == OP_MISC_MEM) &&
 		(mems_inst_bits[14:12] == 3'b001);
@@ -1205,7 +1227,7 @@ module core (
 	assign mems_translation_flush_wait =
 		mems_valid &&
 		mems_translation_hazard &&
-		(dcache_flush_busy || (inst_is_sinval_vma(mems_inst_bits) && !dmem_quiescent)) &&
+		(dcache_flush_busy || (mems_page_fence_drain && !dmem_quiescent)) &&
 		!csru_raise_trap;
 	assign mems_branch_taken = inst_is_br(mems_ctrl) && memq_rdata.br_taken;
 
@@ -1397,7 +1419,11 @@ module core (
 			.satp   (satp_value),
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
-			.translation_flush(translation_flush_fetch_value),
+			.translation_flush(translation_flush_fetch_value
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+				|| guest_data_translation_flush
+`endif
+			),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 			.pbmte(pbmte),
 			.pbmt_uncached(pbmt_data_uncached),
@@ -1504,6 +1530,11 @@ module core (
 			.pmpaddr6_value(pmpaddr6_value),
 			.pmpaddr7_value(pmpaddr7_value),
 			.satp_value(satp_value),
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+			.fetch_satp_value(satp_fetch_value),
+			.guest_fetch_translation_flush(guest_fetch_translation_flush),
+			.guest_data_translation_flush(guest_data_translation_flush),
+`endif
 			.sstatus_sum(sstatus_sum),
 			.sstatus_mxr(sstatus_mxr),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -1542,7 +1573,11 @@ module core (
 		!memu_stall &&
 		!csru_raise_trap &&
 		!mems_expt.valid;
-	assign fence_drain = mems_fence_wait;
+	assign fence_drain = mems_fence_wait
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+		|| (mems_page_fence_drain && mems_translation_flush_wait)
+`endif
+		;
 
 	always_comb begin
 		//MEM -> WB
