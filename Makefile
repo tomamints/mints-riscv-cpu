@@ -537,17 +537,18 @@ test-rv64-vector-fp: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-fp --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-fp -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-RV64_VECTOR_C_ELF = $(TEST_BUILD_DIR)/rv64-vector-c/smoke.elf
-RV64_VECTOR_C_SRCS = tb/sw/directed/rv64_vector_c_entry.S tb/sw/directed/rv64_vector_c.c
+RV64_VECTOR_C_DIR = $(TEST_BUILD_DIR)/rv64-vector-c
+RV64_VECTOR_C_ELF = $(RV64_VECTOR_C_DIR)/smoke.elf
+RV64_VECTOR_C_OBJ = $(RV64_VECTOR_C_DIR)/workload.o
+RV64_VECTOR_C_ARCH = -march=rv64gcv -mabi=lp64d -mno-relax -msmall-data-limit=0
 
 # Build with a vectorizing RISC-V compiler, e.g. GCC 16 in the ACT4 image.
-# Refuse to count a scalar-only lowering as a passing vector workload.
-$(RV64_VECTOR_C_ELF): $(RV64_VECTOR_C_SRCS) tb/sw/directed/rv64_arch.ld Makefile
+# Both the bare-metal test and the Linux test use this guarded workload.
+$(RV64_VECTOR_C_OBJ): tb/sw/directed/rv64_vector_c.c Makefile
 	mkdir -p $(dir $@)
-	$(RISCV_GCC) -O3 -march=rv64gcv -mabi=lp64d -mrvv-vector-bits=scalable \
+	$(RISCV_GCC) $(RV64_VECTOR_C_ARCH) -O3 -mrvv-vector-bits=scalable \
 		-ffp-contract=fast -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
-		-nostdlib -mcmodel=medany -mno-relax -msmall-data-limit=0 \
-		-T tb/sw/directed/rv64_arch.ld $(RV64_VECTOR_C_SRCS) -o $@.tmp
+		-fno-stack-protector -mcmodel=medany -c $< -o $@.tmp
 	$(RISCV_PREFIX)objdump -d $@.tmp > $@.dis
 	set -e; for pair in 'add_wide:^vwaddu[.]vv$$' 'split_pairs:^vlseg2e32[.]v$$' \
 		'accumulate_wide:^(vfwcvt[.]f[.]f[.]v|vfwmacc[.]vv)$$'; do \
@@ -558,7 +559,12 @@ $(RV64_VECTOR_C_ELF): $(RV64_VECTOR_C_SRCS) tb/sw/directed/rv64_arch.ld Makefile
 	done
 	mv $@.tmp $@
 
-.PHONY: build-rv64-vector-c test-rv64-vector-c
+$(RV64_VECTOR_C_ELF): tb/sw/directed/rv64_vector_c_entry.S tb/sw/directed/rv64_arch.ld $(RV64_VECTOR_C_OBJ)
+	$(RISCV_GCC) $(RV64_VECTOR_C_ARCH) -nostdlib -mcmodel=medany \
+		-T tb/sw/directed/rv64_arch.ld $< $(RV64_VECTOR_C_OBJ) -o $@
+
+.PHONY: build-rv64-vector-c-object build-rv64-vector-c test-rv64-vector-c
+build-rv64-vector-c-object: $(RV64_VECTOR_C_OBJ)
 build-rv64-vector-c: $(RV64_VECTOR_C_ELF)
 
 test-rv64-vector-c: $(SIM) bootrom-build $(RV64_VECTOR_C_ELF)

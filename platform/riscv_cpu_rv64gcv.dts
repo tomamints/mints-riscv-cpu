@@ -1,0 +1,19 @@
+/* Test-only Linux discovery. The default DT and misa.V stay unchanged. */
+/include/ "riscv_cpu_rv64gc.dts"
+
+/ {
+	model = "MiNTs-CPU RV64GCV (experimental simulation)";
+
+	/* Cap the guest's boot-time page initialization in Verilator. */
+	memory@80000000 {
+		reg = <0x0 0x80000000 0x0 0x04000000>;
+	};
+
+	cpus {
+		cpu@0 {
+			riscv,isa = "rv64imafdcv_zicntr_zicsr_zifencei";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v",
+					       "zicntr", "zicsr", "zifencei";
+		};
+	};
+};

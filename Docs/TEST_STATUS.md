@@ -25,6 +25,7 @@ all regressions on the latest commit.
 | JTAG image transfer | Pass | SD-enabled image's 608,569 words written and read back before CPU release |
 | 64-bit timer probe | Pass on board | High bits, low-word rollover, monotonic reads and timer-compare expiry/clear |
 | Verilator Linux autotest on M1 | Pass | `BUSYBOX-TEST-PASS` with the privilege/CSR and counter-forwarding fixes, using the legacy 32-byte-block RV64IMAC simulator and normal `riscv_clocksource`. The Linux test does not use injected interrupts. |
+| [Linux RVV userspace](#experimental-linux-rvv-userspace) | Pass in Verilator and Spike | GCC-vectorized C, two-task timer preemption and Linux signal return on a single hart, with unchanged default and FPGA profiles |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
 | Directed RV64 regression | 23/23 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
@@ -1401,6 +1402,48 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 test-rv64-vector-c EXPERIMENTAL_VECTOR_FP=1 \
   OBJ_DIR=build/rvv-c/obj TEST_BUILD_DIR=build/rvv-c/test TEST_OUT=build/rvv-c/results
 ```
+
+## Experimental Linux RVV userspace
+
+```sh
+bash tools/test-linux-rvv.sh
+```
+
+This boots unmodified Linux 6.12 with its RISC-V vector support enabled,
+OpenSBI v1.3.1, a 64 MiB test device tree and an external initramfs. Only
+the test device tree advertises `v` to Linux. The default DT, default
+simulator, DE0-CV FPGA profile and architectural `misa.V` do not change.
+
+The static `/init` checks Linux's V capability through `AT_HWCAP`,
+`riscv_hwprobe` and the vector `prctl`, then reads the hardware's
+`vlenb=16`. It runs the same GCC-vectorized C workload as the
+freestanding test. The runner rejects a build that lowers the workload
+to scalar-only code.
+
+Two processes on one hart share a small handshake through `CLONE_VM`.
+Each tests all 32 registers and `vstart`, `vl`, `vtype` and `vcsr`
+after a real peer has written a different context. The receiver performs
+no syscall between seeding and observation. Linux 6.12 deliberately
+discards vector state on syscall entry, so pipe reads or writes would
+test that ABI behavior rather than preservation across scheduling.
+
+A separate sender delivers eight `SIGUSR1` signals. The receiver waits
+in user mode with live vector state. The handler writes and verifies a
+second complete state. Returning through Linux's usual signal trampoline
+must restore the original state, including nonzero `vstart`.
+
+All markers passed on Verilator 5.046 with the normal
+`riscv_clocksource` and 250 Hz periodic ticks. The C workload passed
+twelve lengths, both tasks passed eight handoffs each, and all eight
+signal returns restored the original state. The same Linux image and
+initramfs passed on Spike with a Spike-specific device tree.
+
+The build configuration, artifact hashes and UART results are kept in
+`build/linux-rvv/run.*`. The runner requires the discovery, workload,
+context-switch and signal markers, as well as the final
+`RVV-TEST-PASS` marker. A full RTL kernel boot can take many minutes.
+This is a one-hart Linux simulator test, not full V/RVA23 conformance
+or proof of FPGA timing.
 
 ## Experimental vector floating point
 
