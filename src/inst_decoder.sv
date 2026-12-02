@@ -346,8 +346,8 @@ module inst_decoder(
 						inst_is_wrs(bits) ||
 						inst_is_sfence_vma(bits) ||
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
-						inst_is_hfence_vvma(bits) ||
-						inst_is_hfence_gvma(bits) ||
+						inst_is_hfence_or_hinval_vvma(bits) ||
+						inst_is_hfence_or_hinval_gvma(bits) ||
 `endif
 						inst_is_sinval_vma(bits) ||
 						inst_is_svinval_order(bits);

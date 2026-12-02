@@ -1774,9 +1774,54 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_BUILD_DIR=build/sha/test TEST_OUT=build/sha/results
 ```
 
-The integrated opt-in build passes 38 directed tests across the H bare,
-VS-stage, nested translation, guest-memory and state-enable suites. This
-does not establish full H/Sha conformance or FPGA operation with H.
+### Experimental H with Svinval and Sstc
+
+When H and Svinval are enabled together, `HINVAL.VVMA` and
+`HINVAL.GVMA` use the corresponding HFENCE ordering, privilege checks
+and conservative full invalidation path. The `retry_hinval` fixture
+repairs a G-stage mapping and uses the ordered HINVAL sequence before
+retrying the guest load.
+
+When H and Sstc are both enabled, VS accesses `vstimecmp` through
+`stimecmp` if the machine and hypervisor environment and counter-enable
+bits allow it. The timer compares guest time, including `htimedelta`.
+The live pending bit is combined with the independently injectable
+`hvip.VSTIP` bit. The `vstimer` fixture checks both hypervisor gates,
+direct guest interrupt delivery and that writing `hip` cannot latch
+a live compare interrupt into `hvip`. Both new fixtures pass in
+Verilator, Spike and Sail 0.16.
+
+The integrated opt-in build passes **40/40** directed tests across H,
+Svinval, virtual Sstc and state-enable suites. The nested and timer
+regressions also pass **15/15** with RAM response latency of 3–12 cycles
+and up to 7 cycles of request backpressure (seed 23). The separate
+default RV64 directed build passes **24/24**.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-bare test-rv64-h-vs-sv39 test-rv64-h-g-sv39x4 \
+  test-rv64-h-vmem test-rv64-h-sstc test-rv64-sha-stateen \
+  EXPERIMENTAL_SHA_STATEEN=1 EXPERIMENTAL_H_G_TLB=1 EXPERIMENTAL_SVINVAL=1 \
+  EXPERIMENTAL_SSTC=1 EXPERIMENTAL_ZICCLSM=1 OBJ_DIR=build/h-full/obj \
+  TEST_BUILD_DIR=build/h-full/test TEST_OUT=build/h-full/results
+```
+
+### Upstream H ACT4 probe
+
+The `rv64hprobe` profile selects the pinned upstream RV64 Sv39/Sv39x4
+H fixtures and the two H/Svinval fixtures for Sv39x4 and guest VTVM.
+The reference models fault-on-clear A/D (`Svade`), VMIDLEN=0 and
+GEILEN=0, with Sv39 as the only paged VS-stage mode. Cross-page data
+access is enabled on the DUT. No upstream test sources are patched.
+The pinned run passes **25/25** (23 Sv39/Sv39x4 and two H/Svinval ELFs).
+
+```sh
+ACT4_PROFILE=rv64hprobe bash tools/run-act4.sh
+```
+
+This probe checks a selected subset of the architecture. It does not
+establish full H, Sha, or RVA23S64 conformance, hardware KVM operation,
+or FPGA operation with H. The DUT does not advertise H in `misa`.
 
 ## Main-memory and trap-value audit
 

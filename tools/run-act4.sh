@@ -61,6 +61,7 @@ external_irq=$(fixture_flag ACT4_EXT_IRQ external-irq)
 svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
 sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
 zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
+if [[ $profile == rv64hprobe ]]; then zicclsm=1; fi
 
 default_cache_block_bytes=32
 case "$profile" in
@@ -74,23 +75,24 @@ case "$cache_block_bytes" in
     32|64) ;;
     *) echo "CACHE_BLOCK_BYTES must be 32 or 64" >&2; exit 2 ;;
 esac
-fixed_vector_suites=
+fixed_suites=
 case "$profile" in
     rv64imac) default_suites=all ;;
+    rv64hprobe) fixed_suites=Sv,Svinval ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
-    rv64vls32audit) fixed_vector_suites=Vls32 ;;
+    rv64vls32audit) fixed_suites=Vls32 ;;
     rv64vlsaudit) default_suites=Vls8,Vls16,Vls32,Vls64 ;;
     rv64vfixedprobe|rv64vwideprobe) default_suites=Vx8,Vx16,Vx32,Vx64 ;;
     rv64zvfhminprobe)
         default_suites=Zvfhmin
         bash tools/setup-hardfloat.sh
         ;;
-    rv64vx32audit) fixed_vector_suites=Vx32 ;;
-    rv64vxaudit) fixed_vector_suites=Vx8,Vx16,Vx32,Vx64 ;;
-    rv64vx64fullvprobe) fixed_vector_suites=Vx64 ;;
-    rv64vfwideprobe) fixed_vector_suites=Vf32 ;;
-    rv64vfaudit) fixed_vector_suites=Vf32,Vf64 ;;
+    rv64vx32audit) fixed_suites=Vx32 ;;
+    rv64vxaudit) fixed_suites=Vx8,Vx16,Vx32,Vx64 ;;
+    rv64vx64fullvprobe) fixed_suites=Vx64 ;;
+    rv64vfwideprobe) fixed_suites=Vf32 ;;
+    rv64vfaudit) fixed_suites=Vf32,Vf64 ;;
     rv64vopsprobe)
         default_suites=Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64
         bash tools/setup-hardfloat.sh
@@ -121,13 +123,13 @@ case "$profile" in
         ;;
     *) echo "Unknown ACT4_PROFILE=$profile" >&2; exit 2 ;;
 esac
-if [[ -n $fixed_vector_suites ]]; then
-    default_suites=$fixed_vector_suites
+if [[ -n $fixed_suites ]]; then
+    default_suites=$fixed_suites
     if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
 if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
 if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
-if [[ $zicclsm == 1 && $default_suites != all ]]; then default_suites+=,Zicclsm; fi
+if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe ]]; then default_suites+=,Zicclsm; fi
 if [[ $profile == rv64zvbbprobe ]]; then
     if [[ ! ${ACT4_SUITES:-$default_suites} =~ ^Zvbb(8|16|32|64)(,Zvbb(8|16|32|64))*$ ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
@@ -146,8 +148,8 @@ if [[ $profile == rv64zvfhminprobe && ${ACT4_SUITES:-$default_suites} != Zvfhmin
     echo "rv64zvfhminprobe only selects the Zvfhmin suite" >&2
     exit 2
 fi
-if [[ -n $fixed_vector_suites && ${ACT4_SUITES:-$default_suites} != "$fixed_vector_suites" ]]; then
-    echo "$profile only accepts its default suites: $fixed_vector_suites" >&2
+if [[ -n $fixed_suites && ${ACT4_SUITES:-$default_suites} != "$fixed_suites" ]]; then
+    echo "$profile only accepts its default suites: $fixed_suites" >&2
     exit 2
 fi
 if [[ $profile == rv64vopsprobe && ${ACT4_SUITES:-$default_suites} != Vf16,Vf32,Vf64,Vx8,Vx16,Vx32,Vx64 ]]; then
@@ -215,7 +217,15 @@ if [[ -z $replay ]]; then
                 make_args+=(EXTENSIONS="$suites")
             fi
             act_args=()
-            if [[ $3 == rv64vls32probe ]]; then
+            if [[ $3 == rv64hprobe ]]; then
+                selected=/work/h-selected
+                mkdir -p "$selected/priv/Sv" "$selected/priv/Svinval"
+                ln -s /act4/tests/env "$selected/env"
+                cp /act4/tests/priv/Sv/Sv_H_sv39*-00.S "$selected/priv/Sv/"
+                cp /act4/tests/priv/Svinval/Svinval_H_sv39x4_inval-00.S \
+                   /act4/tests/priv/Svinval/Svinval_H_Svinval_hstatus_vtvm-00.S "$selected/priv/Svinval/"
+                act_args+=(--test-dir "$selected")
+            elif [[ $3 == rv64vls32probe ]]; then
                 mise exec -- uv run testgen testplans -o /work/vls-source --jobs "$1" --extensions Vls32
                 selected=/work/vls-selected
                 mkdir -p "$selected/rv64i/Vls32"

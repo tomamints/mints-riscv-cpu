@@ -2,6 +2,21 @@
 .option norvc
 .option norelax
 
+/* Reuse the repair-and-retry case to verify HINVAL with its ordering pair. */
+#if defined(TEST_retry_hinval)
+#define TEST_retry
+.macro invalidate_guest
+    .word 0x18000073        /* sfence.w.inval */
+    .word 0x26000073        /* hinval.vvma zero, zero */
+    .word 0x66000073        /* hinval.gvma zero, zero */
+    .word 0x18100073        /* sfence.inval.ir */
+.endm
+#else
+.macro invalidate_guest
+    hfence.gvma zero, zero
+.endm
+#endif
+
 .equ GPA_BASE,  0x8000000000
 .equ GPA_CODE,  GPA_BASE + 0x0000
 .equ GPA_DATA,  GPA_BASE + 0x1000
@@ -193,7 +208,7 @@ host_trap:
     csrr t0, htval
     expect t0, (GPA_DATA >> 2)
     map_phys page_data, 0xd7, g_leaf, 8
-    hfence.gvma zero, zero
+    invalidate_guest
     li s0, 1
     sret
 after_retry:

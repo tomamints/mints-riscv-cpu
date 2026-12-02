@@ -523,7 +523,7 @@ test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
 .PHONY: build-rv64-h-g-sv39x4-tests
 build-rv64-h-g-sv39x4-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-g-sv39x4
-	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp; do \
+	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp $(if $(filter 1,$(EXPERIMENTAL_SVINVAL)),retry_hinval); do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-g-sv39x4/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_g_sv39x4.S -o "$$elf"; \
@@ -554,6 +554,19 @@ test-rv64-h-vmem: $(SIM) bootrom-build build-rv64-h-vmem-tests
 	test "$(EXPERIMENTAL_H_VMEM)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-vmem --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-vmem -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-h-sstc
+test-rv64-h-sstc: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_SSTC)" = 1:1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-sstc
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_sstc.S \
+		-o $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.bin > $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-sstc --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-sstc -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-sha-stateen
 test-rv64-sha-stateen: $(SIM) bootrom-build

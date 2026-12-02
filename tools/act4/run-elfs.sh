@@ -14,7 +14,7 @@ while IFS= read -r elf; do
     python3 tools/bin2hex.py 8 "$elf.bin" > "$elf.bin.hex"
 done < "$out/elf-list" > "$out/elf.sha256"
 if [[ -z ${ACT4_SIM:-} ]]; then
-    fp=0 bitmanip=0 zfhmin=0 zfa=0 mop=0 rva23dev=0 rva23extra=0 pma=0 vector_ldst=0 vector_fp=0
+    fp=0 bitmanip=0 zfhmin=0 zfa=0 mop=0 rva23dev=0 rva23extra=0 pma=0 vector_ldst=0 vector_fp=0 hypervisor=0
     case ${ACT4_PROFILE:-rv64imac} in
         rv64gc) fp=1 ;;
         rv64zfhmin) zfhmin=1 ;;
@@ -27,17 +27,20 @@ if [[ -z ${ACT4_SIM:-} ]]; then
         rv64pma) pma=1 ;;
         rv64zvbbprobe|rv64vls32probe|rv64vls32audit|rv64vlsaudit|rv64vfixedprobe|rv64vwideprobe|rv64vx32audit|rv64vxaudit) vector_ldst=1 ;;
         rv64zvfhminprobe|rv64vopsprobe|rv64vregmoveprobe|rv64vfwideprobe|rv64vfaudit|rv64vx64fullvprobe) vector_fp=1 ;;
+        rv64hprobe) hypervisor=1 ;;
         rv64imac) ;;
         *) echo "Unknown ACT4_PROFILE=$ACT4_PROFILE" >&2; exit 2 ;;
     esac
     svpbmt=${ACT4_SVPBMT:-0}
+    svinval=$rva23dev
+    if [[ $hypervisor == 1 ]]; then svinval=1; fi
     bounded=$rva23extra
     if [[ $svpbmt == 1 || $pma == 1 ]]; then bounded=1; fi
     make -j"${ACT4_JOBS:-4}" build OBJ_DIR="$out/obj" EXPERIMENTAL_RV64GC="$fp" EXPERIMENTAL_VECTOR_LDST="$vector_ldst" \
-        EXPERIMENTAL_VECTOR_FP="$vector_fp" \
+        EXPERIMENTAL_VECTOR_FP="$vector_fp" EXPERIMENTAL_H_VMEM="$hypervisor" EXPERIMENTAL_H_G_TLB="$hypervisor" \
         EXPERIMENTAL_BITMANIP="$bitmanip" EXPERIMENTAL_ZFHMIN="$zfhmin" EXPERIMENTAL_ZFA="$zfa" \
         EXPERIMENTAL_MOP="$mop" EXPERIMENTAL_ZICBOZ="$rva23dev" EXPERIMENTAL_SSTC="$rva23dev" \
-        EXPERIMENTAL_SVINVAL="$rva23dev" EXPERIMENTAL_ZICBOM="$rva23dev" \
+        EXPERIMENTAL_SVINVAL="$svinval" EXPERIMENTAL_ZICBOM="$rva23dev" \
         EXPERIMENTAL_SVNAPOT="$rva23dev" EXPERIMENTAL_ZAWRS="$rva23extra" \
         EXPERIMENTAL_SSNPM="$rva23extra" EXPERIMENTAL_SVPBMT="$svpbmt" EXPERIMENTAL_SSCOFPMF="${ACT4_SSCOFPMF:-0}" \
         EXPERIMENTAL_ZICCLSM="${ACT4_ZICCLSM:-0}" SIM_RAM_BOUNDED="$bounded" ACT4_EXT_IRQ="${ACT4_EXT_IRQ:-0}" > "$out/rtl-build.log" 2>&1

@@ -15,7 +15,7 @@ def main():
         "rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar",
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
-        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe",
+        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64hprobe",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
+    h_probe = args.profile == "rv64hprobe"
     scalar_enabled = args.profile in ("rv64scalar", "rv64rva23scalar")
     rva23dev = args.profile in ("rv64rva23dev", "rv64rva23scalar")
     rva23extra = args.profile == "rv64rva23scalar"
@@ -47,6 +48,27 @@ def main():
     for name in ("test_config.yaml", "mints-rv64.yaml", "rvmodel_macros.h"):
         shutil.copyfile(here / name, output / name)
     irq_base = 0x0D000000
+    if h_probe:
+        config_path = output / "mints-rv64.yaml"
+        h_extensions = ('  - { name: H, version: "= 1.0.0" }\n'
+                        '  - { name: Svade, version: "= 1.0.0" }\n'
+                        '  - { name: Svinval, version: "= 1.0.0" }\n')
+        params = (here / "h-probe-params.inc").read_text()
+        cfg = (config_path.read_text()
+               .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental H probe")
+               .replace("implemented_extensions:\n", "implemented_extensions:\n" + h_extensions)
+               .replace("params:\n", "params:\n" + params, 1))
+
+        def h_delegation(match):
+            name = match.group(1)
+            bits = match.group(2).split(", ")
+            for bit in (10, 20, 21, 22, 23) if name == "MEDELEG_DELEGATABLE" else (2, 6, 10):
+                bits[bit] = "true"
+            return f"  {name}: [{', '.join(bits)}]"
+
+        config_path.write_text(re.sub(
+            r"^  (MEDELEG_DELEGATABLE|MIDELEG_DELEGATABLE): \[([^\]]+)\]$",
+            h_delegation, cfg, flags=re.MULTILINE))
     if pma_audit:
         config_path = output / "mints-rv64.yaml"
         audit_extensions = "".join('  - { name: %s, version: "= 1.0.0" }\n' % name for name in pma_audit)
@@ -210,6 +232,16 @@ def main():
     if args.external_irq:
         config["platform"]["simple_interrupt_generator"].update(supported=True, base=irq_base)
     extensions = config["extensions"]
+    if h_probe:
+        h = extensions["H"]
+        h.update(supported=True, mutable_misa=False, geilen=0, guest_page_fault_writes_htval=True)
+        h["vsatp_modes"] = {name: name == "Sv39" for name in h["vsatp_modes"]}
+        h["hgatp_modes"] = {name: name == "Sv39x4" for name in h["hgatp_modes"]}
+        h["transformed_instruction"] = dict.fromkeys(h["transformed_instruction"], False)
+        base["vstvec"] = base["stvec"].copy()
+        base["medeleg"]["delegatable_bits"]["value"] = "0xf0b7ff"
+        extensions["Svade"]["supported"] = True
+        extensions["Svinval"]["supported"] = True
     extensions["Svpbmt"]["supported"] = args.svpbmt
     extensions["Sscofpmf"]["supported"] = args.sscofpmf
     if args.sscofpmf:

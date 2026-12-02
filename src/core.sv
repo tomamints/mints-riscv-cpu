@@ -1221,7 +1221,7 @@ module core (
 		);
 	assign mems_sfence_vma = inst_is_sfence_vma(mems_inst_bits) || inst_is_sinval_vma(mems_inst_bits)
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
-		|| inst_is_hfence_vvma(mems_inst_bits) || inst_is_hfence_gvma(mems_inst_bits)
+		|| inst_is_hfence_or_hinval_vvma(mems_inst_bits) || inst_is_hfence_or_hinval_gvma(mems_inst_bits)
 `endif
 		;
 	wire mems_page_fence_drain =
