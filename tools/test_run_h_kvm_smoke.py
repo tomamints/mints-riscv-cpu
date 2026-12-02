@@ -43,6 +43,18 @@ class SmokeMonitorTest(unittest.TestCase):
             with self.subTest(lines=lines, args=args):
                 self.assertEqual(self.run_markers(lines, *args).returncode, 1)
 
+    def test_uart_with_interleaved_trace(self):
+        lines = [
+            API, HOST, BOOT,
+            "BUSYBOX-[TRAP] pc=0000000000000000",
+            "[RECENT] cycle=1",
+            "TEST-[MEM-WATCH] cycle=2",
+            "PASS", DONE,
+        ]
+        self.assertEqual(self.run_markers(lines).returncode, 0)
+        lines[-2] = "FAIL"
+        self.assertEqual(self.run_markers(lines).returncode, 1)
+
     def test_plain_linux(self):
         self.assertEqual(self.run_markers([GUEST], "--plain-linux").returncode, 0)
         self.assertEqual(self.run_markers([DONE], "--plain-linux").returncode, 1)

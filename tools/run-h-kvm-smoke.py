@@ -2,7 +2,11 @@
 """Monitor the Linux console and verify the requested smoke markers."""
 import argparse
 from pathlib import Path
+import re
 import subprocess
+
+
+TRACE_LINE = re.compile(r"\[(?:TRAP|RECENT|MEM-WATCH)\] ")
 
 
 def main():
@@ -31,9 +35,9 @@ def main():
                 print(raw, end="", flush=True)
                 log.write(raw)
                 log.flush()
-                prefix, trace, _ = raw.partition("[TRAP] ")
+                trace = TRACE_LINE.search(raw)
                 if trace:
-                    pending_uart += prefix
+                    pending_uart += raw[:trace.start()]
                     continue
                 line, pending_uart = (pending_uart + raw).strip(), ""
                 if any(m in line for m in ("MINTS-KVM-FAIL", "Kernel panic", "Oops [#", "BUSYBOX-TEST-FAIL")):

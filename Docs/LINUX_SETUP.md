@@ -110,6 +110,7 @@ RV64 directed suite passed 24/24 and the KVM-profile Bare, VS-stage,
 G-stage and guest-memory directed suites passed 37/37.
 
 Build output and the UART transcript are isolated under `build/h-kvm/`.
+The run records SHA-256 hashes of the simulator, ROM image and RAM image.
 `H_KVM_SKIP_BUILD=1` reruns the existing bit-exact images. To reuse
 existing input binaries when building, set `OPENSBI_BIN` and
 `GUEST_IMAGE` to paths inside the repository. The

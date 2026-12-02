@@ -29,7 +29,10 @@ docker run --rm --init -v "$PWD:/repo" -v "$SOURCES_VOLUME:/sources:ro" -w /repo
     if [[ $H_KVM_HOST_ONLY == 1 ]]; then args+=(--host-only); fi
     if [[ $H_KVM_INTEGRATED == 1 ]]; then args+=(--vector); fi
     sim=${H_KVM_SIM:-$H_KVM_DIR/obj/sim}
+    bootrom="$H_KVM_DIR/platform/bootrom_linux.hex"
+    ram="$H_KVM_DIR/host-ram.hex"
     sha256sum "$sim" > "$H_KVM_DIR/simulator.sha256"
+    sha256sum "$bootrom" "$ram" > "$H_KVM_DIR/input-images.sha256"
     exec python3 tools/run-h-kvm-smoke.py --log "$H_KVM_DIR/uart.log" "${args[@]}" -- \
-      "$sim" "$H_KVM_DIR/platform/bootrom_linux.hex" "$H_KVM_DIR/host-ram.hex" "$H_KVM_CYCLES"
+      "$sim" "$bootrom" "$ram" "$H_KVM_CYCLES"
   '
