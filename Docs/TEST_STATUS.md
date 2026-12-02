@@ -1896,12 +1896,31 @@ RVV_SIM=build/rv64-integration/obj/sim RVV_TIMEOUT=5400 bash tools/test-linux-rv
 
 The older standalone H reference replays **25/25** with the combined
 simulator. The older scalar corpus expects a non-H/non-V reference and
-an external interrupt injection device. A replay with
-`ACT4_EXT_IRQ=1` returned **839/851**, including all **35** interrupt cases.
-The remaining failures were nine S/Sm cases and three PMP instruction-boundary
-cases. This is not a replacement for a matching reference. For example,
-the old reference expects the vector state in `sstatus` to be read-only
-zero.
+an external interrupt injection device. The matching scalar simulator
+replays **848/851** after the frontend fix, with the same three PMP
+instruction-boundary failures. Replaying that scalar corpus with H/V
+enabled is a configuration-mismatched check. It returned **839/851**,
+including all **35** interrupt cases. For example, the scalar reference
+expects the vector state in `sstatus` to be read-only zero.
+
+### Upstream hypervisor interrupt tests
+
+The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
+provides a separate check of virtual interrupt delivery, delegation and
+priority. It reported **37 passed, 0 failed, 4 skipped** and **145/145**
+passing assertions on the combined simulator with the frontend fix.
+The four skips depend on guest external interrupt lines (`GEILEN=0`).
+This result does not establish full H or RVA23 conformance.
+
+```sh
+DAMO_H_IRQ_SIM=build/rv64-integration/obj/sim bash tools/test-damo-h-interrupts.sh
+```
+
+Use the repository-relative path of an H-enabled simulator with the
+128 MiB simulation RAM map. The runner pins and checks the upstream
+archive, adapts the platform console and RAM configuration, and leaves
+upstream test cases unchanged. Build logs, the UART report, simulator
+configuration and input hashes are kept in `build/damo-h-irq/`.
 
 ### Supervisor 1.13 scope
 
