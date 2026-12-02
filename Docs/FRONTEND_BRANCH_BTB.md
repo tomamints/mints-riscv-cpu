@@ -145,6 +145,15 @@ while MEM pressure becomes more visible after the frontend removes bubbles.
 
 ## Correctness Notes
 
+A prediction made before decode cannot establish where an instruction
+begins or whether it is a branch. The frontend now validates both against
+the decoded instruction. On a mismatch it preserves the decoded
+instruction and older work and refetches from the decoded fallthrough.
+An older pipeline redirect takes priority. This matters when virtual
+addresses are reused across executable mappings. The
+[directed regression](TEST_STATUS.md#combined-rv64-verification) checks
+both kinds of mismatch.
+
 The optimization required explicit `fence.i` handling for frontend prediction
 state. `fence.i` can follow instruction-memory modification, so the branch
 predictor must not keep stale BTB/PHT/RAS state across that boundary.
