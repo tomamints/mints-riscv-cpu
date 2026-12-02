@@ -1886,15 +1886,13 @@ the vector integer **822/822**, the additional SEW=64 **9/9**, the vector FP
 **930/930** for EEW 8/16/64 and **310/310** for EEW 32. These are pinned
 replays, not an exhaustive vector conformance suite.
 
-The unchanged ordinary Linux and Linux RVV boot images also passed on
-the same repaired combined simulator. The ordinary boot reached
+The unchanged ordinary Linux, Linux RVV and KVM boot images all passed
+on the same repaired combined simulator executable. The ordinary boot reached
 `BUSYBOX-TEST-PASS`. The RVV boot checked compiler-generated arithmetic,
 two-task context switching and signal return, and reached `RVV-TEST-PASS`.
-The repaired executable also passed the KVM host API/MMIO probe and
-the KVM vector-context check with two virtual machines.
-
-An earlier combined-profile executable passed the complete KVM Linux
-guest boot check. The
+The KVM replay passed the host API/MMIO probe and the two-VM vector-context
+check, then booted a Linux guest through its own `BUSYBOX-TEST-PASS`
+and the host runner's `KVM-GUEST-SMOKE-PASS`. The
 [KVM smoke test](LINUX_SETUP.md#experimental-linux-kvm-smoke-test) separately
 records the fix verification using the image that originally failed. To
 run the RVV workload using a combined executable rather than building a
