@@ -478,13 +478,16 @@ test-rv32si: test-suite
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
 	set -e; for name in mconfigptr hpm_s hpm_u mip_seip minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
-		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward scounterenw priv_xlen; do \
+		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward scounterenw priv_xlen \
+		fetch_context_same fetch_context_interior fetch_context_split; do \
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
+		src=tb/sw/directed/rv64_arch.S; \
+		case $$name in fetch_context_*) src=tb/sw/directed/rv64_fetch_context.S;; esac; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-DEXPECT_ZICBOM=$(EXPERIMENTAL_ZICBOM) -DEXPECT_ZICBOZ=$(EXPERIMENTAL_ZICBOZ) \
 			-DEXPECT_SSTC=$(EXPERIMENTAL_SSTC) -DEXPECT_SSNPM=$(EXPERIMENTAL_SSNPM) -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) -DEXPECT_SSCOFPMF=$(EXPERIMENTAL_SSCOFPMF) \
 			-DEXPECT_H_BARE=$(EXPERIMENTAL_H_BARE) -DEXPECT_H_G_SV39X4=$(EXPERIMENTAL_H_G_SV39X4) \
-			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_arch.S -o "$$elf"; \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done

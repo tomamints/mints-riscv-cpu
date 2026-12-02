@@ -184,6 +184,10 @@ module inst_fetcher #(
     logic       issue_fetch_prediction_applied;
     logic       issue_fetch_storage_prediction_applied;
     Addr        issue_fetch_predicted_next_pc;
+    logic       stale_fetch_prediction;
+    logic       prediction_repair_pending;
+    Addr        prediction_repair_pc;
+    Addr        frontend_redirect_pc;
 
     // instruction converter
     logic [15:0] rvcc_inst16;
@@ -292,6 +296,7 @@ module inst_fetcher #(
         fetch_fifo_storage_rvalid &&
         issue_fifo_wready &&
         !core_if.is_hazard &&
+        !prediction_repair_pending &&
         !issue_is_rdata_saved &&
         !fetch_fifo_storage_rdata.expt.valid;
     assign branch_predictor_pc =
@@ -316,13 +321,43 @@ module inst_fetcher #(
         fetch_fifo_rvalid &&
         fetch_fifo_rdata.predicted_branch_valid &&
         !issue_fifo_wdata_raw.expt.valid &&
+        issue_fifo_wdata_raw.bits[6:0] == OP_BRANCH &&
         issue_fifo_wdata_raw.addr == fetch_fifo_rdata.predicted_branch_pc;
     assign issue_fetch_storage_prediction_applied =
         fetch_fifo_storage_rvalid &&
         fetch_fifo_storage_rdata.predicted_branch_valid &&
-        ({fetch_fifo_storage_rdata.addr[$bits(Addr)-1:3], issue_pc_offset} ==
-            fetch_fifo_storage_rdata.predicted_branch_pc);
+        branch_predictor_inst[6:0] == OP_BRANCH &&
+        branch_predictor_pc == fetch_fifo_storage_rdata.predicted_branch_pc;
     assign issue_fetch_predicted_next_pc = fetch_fifo_rdata.predicted_next_pc;
+
+    // A fetch-side BTB hit is speculative: the same virtual address may
+    // name different instructions after a context or mapping change.
+    // Reject a prediction at a non-branch or in a 32-bit instruction's
+    // second parcel. Restart at fallthrough, but keep the instruction
+    // that exposed the mismatch and all older work in the issue FIFO.
+    // An independently decoded taken branch/JALR already redirects fetch.
+    assign stale_fetch_prediction =
+        BP_ENABLE && issue_fifo_wvalid && issue_fifo_wready &&
+        !issue_fifo_wdata_raw.expt.valid && !predictor_redirect &&
+        fetch_fifo_rdata.predicted_branch_valid && !issue_fetch_prediction_applied &&
+        ((fetch_fifo_rdata.predicted_branch_pc == issue_fifo_wdata_raw.addr) ||
+         (!issue_fifo_wdata_raw.is_rvc &&
+          fetch_fifo_rdata.predicted_branch_pc == issue_fifo_wdata_raw.addr + Addr'(2)));
+
+    always_ff @(posedge clk or negedge rst) begin
+        if (!rst) begin
+            prediction_repair_pending <= 1'b0;
+            prediction_repair_pc      <= '0;
+        end else begin
+            prediction_repair_pending <= stale_fetch_prediction;
+            if (stale_fetch_prediction)
+                prediction_repair_pc <= issue_fifo_wdata_raw.addr +
+                    (issue_fifo_wdata_raw.is_rvc ? Addr'(2) : Addr'(4));
+        end
+    end
+
+    assign frontend_redirect_pc = core_if.is_hazard ? core_if.next_pc :
+        prediction_repair_pending ? prediction_repair_pc : issue_predict_next_pc;
 
     always_comb begin
         issue_fifo_wdata = issue_fifo_wdata_raw;
@@ -384,11 +419,8 @@ module inst_fetcher #(
             issue_saved_bits     <= 16'h0000;
         end else begin
             if (fetch_redirect) begin
-                issue_pc_offset      <= core_if.next_pc[2:0];
+                issue_pc_offset      <= frontend_redirect_pc[2:0];
                 issue_is_rdata_saved <= 1'b0;
-                if (predictor_redirect) begin
-                    issue_pc_offset <= issue_predict_next_pc[2:0];
-                end
             end else begin
                 // offset が 6 な 32ビット命令の場合、
                 // アドレスと上位16ビットを保存して FIFO を読み進める
@@ -429,7 +461,7 @@ module inst_fetcher #(
         issue_fifo_wvalid = 1'b0;
         issue_fifo_wdata_raw  = '0;
 
-        if (!core_if.is_hazard && fetch_fifo_rvalid) begin
+        if (!core_if.is_hazard && !prediction_repair_pending && fetch_fifo_rvalid) begin
             if (issue_fifo_wready) begin
                 if (fetch_fifo_rdata.expt.valid) begin
                     fetch_fifo_rready       = 1'b1;
@@ -514,6 +546,7 @@ module inst_fetcher #(
                     end
                     if (fetch_fifo_rdata.predicted_branch_valid &&
                         issue_fifo_wdata_raw.addr == fetch_fifo_rdata.predicted_branch_pc &&
+                        issue_fifo_wdata_raw.bits[6:0] == OP_BRANCH &&
                         !issue_fifo_wdata_raw.expt.valid) begin
                         fetch_fifo_rready = 1'b1;
                     end
@@ -863,7 +896,7 @@ module inst_fetcher #(
         icache_rsp_ready;
 	    assign fetch_inst_mem_rvalid =
 	        icache_rsp_valid;
-	    assign fetch_redirect = core_if.is_hazard || predictor_redirect;
+	    assign fetch_redirect = core_if.is_hazard || prediction_repair_pending || predictor_redirect;
 
     // core -> mem_if
     always_comb begin
@@ -1032,12 +1065,8 @@ module inst_fetcher #(
             end
 
 	            if (fetch_redirect) begin
-	                fetch_pc         <= predictor_redirect
-	                    ? {issue_predict_next_pc[XLEN-1:3], 3'b000}
-	                    : {core_if.next_pc[XLEN-1:3], 3'b000};
-                fetch_start_offset <= predictor_redirect
-                    ? issue_predict_next_pc[2:0]
-                    : core_if.next_pc[2:0];
+	                fetch_pc         <= {frontend_redirect_pc[XLEN-1:3], 3'b000};
+                fetch_start_offset <= frontend_redirect_pc[2:0];
                 fetch_req_vaddr  <= '0;
                 fetch_req_paddr  <= '0;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
@@ -1280,11 +1309,12 @@ module inst_fetcher #(
                     issue_predict_next_pc);
             end
             if (fetch_redirect) begin
-                $display("[BR-FE] cycle=%0d event=fetch_redirect hazard=%0b predictor=%0b next=%016h",
+                $display("[BR-FE] cycle=%0d event=fetch_redirect hazard=%0b predictor=%0b repair=%0b next=%016h",
                     fetch_debug_cycle,
                     core_if.is_hazard,
                     predictor_redirect,
-                    predictor_redirect ? issue_predict_next_pc : core_if.next_pc);
+                    prediction_repair_pending,
+                    frontend_redirect_pc);
             end
         end
     end

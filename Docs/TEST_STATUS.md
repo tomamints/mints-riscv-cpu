@@ -28,7 +28,7 @@ all regressions on the latest commit.
 | [Linux RVV userspace](#experimental-linux-rvv-userspace) | Pass in Verilator and Spike | GCC-vectorized C, two-task timer preemption and Linux signal return on a single hart, with unchanged default and FPGA profiles |
 | Historical Whisper lockstep | Pass | BusyBox autotest reached after over 61 million architectural comparisons; not rerun for final FPGA profile |
 | RV64 riscv-tests | 110/111 | `rv64mi-p-breakpoint` remains the only failure in the six RV64 suites |
-| Directed RV64 regression | 24/24 | Includes CSR aliasing and visibility, counter forwarding, trap return and physical access faults |
+| Directed RV64 regression | 28/28 | Includes CSR aliasing and visibility, counter forwarding, trap return, physical access faults and frontend prediction recovery across executable mappings |
 | RV64 ACT4 fixed-fixture replay | 356/359 | Same Zicond and external-interrupt ELFs on 32- and 64-byte blocks. 14 additional passes and no regressions against 342/359. All 35 interrupt cases pass. |
 | RV64 ACT4 replay without external stimulus | 354/357 | Older, pre-Zicond fixture, 32-byte blocks. Same three PMP-boundary failures. |
 | RV64 ACT4 integrated scalar | 726/729 | F/D/Zcd, B/Zcb, Zfhmin, Zfa, MOPs, and hints enabled together with 64-byte blocks. All 370 added case names pass. The same three PMP failures remain. |
@@ -1849,15 +1849,26 @@ legal value. The nested fixtures check that denied second-stage
 accesses report the guest physical address to HS, while a delegated VS
 fault updates the guest's `vstval` without corrupting HS state.
 
-**137/137** directed cases pass with the combined configuration, including
+**140/140** directed cases pass with the combined configuration, including
 the new guest `henvcfg` cache-operation permission case. With guest
 permissions disabled, a VS cache operation traps and cannot modify RAM.
 Enabling it and retrying lets the operation complete. The five new
 pointer-masking and trap-value ELFs also pass in Sail 0.16 and Spike.
-The default non-H configuration passes **25/25** directed cases.
+The default non-H configuration passes **28/28** directed cases.
 A combined build with seeded RAM latency (3–12 cycles) and request
 backpressure (0–7 cycles, seed 23) passes **61/61** selected nested
 translation, guest access, virtual timer, CBO and vector memory cases.
+
+Three directed frontend cases map different instructions at the same
+virtual address. If the old fetch-side branch prediction does not match
+the current instruction boundary and opcode, the frontend keeps the
+decoded instruction and refetches at its fallthrough. This covers a
+non-branch at the predicted address and a prediction into the second
+half of a 32-bit instruction, including one split across fetch blocks.
+All three fail on the earlier RTL, pass on the new RTL and pass on
+Spike. They also pass with three seeded RAM delay schedules. The
+median, multiply and vvadd tests retire the same instructions in the
+same cycles in the before/after comparison on the H simulator.
 
 Replay saved upstream fixtures on the same simulator with
 `ACT4_SIM=build/rv64-integration/obj/sim bash tools/run-act4.sh --replay RUN_DIR`.
