@@ -1934,6 +1934,37 @@ archive, adapts the platform console and RAM configuration, and leaves
 upstream test cases unchanged. Build logs, the UART report, simulator
 configuration and input hashes are kept in `build/damo-h-irq/`.
 
+### Guest Svpbmt in two-stage translation
+
+The experimental H and Svpbmt configuration enables page-based memory
+types for G-stage translations through `menvcfg.PBMTE` and for VS-stage
+translations through `henvcfg.PBMTE` when the machine bit is enabled.
+Explicit accesses inherit the G-stage type unless a VS leaf overrides it.
+An implicit VS page-table read uses the G-stage type of the page table
+itself. The combined guest TLB retains the effective type along with the
+physical address so a hit uses the same attributes as a fresh walk.
+[RISC-V Svpbmt specification](https://docs.riscv.org/reference/isa/v20250508/_attachments/riscv-privileged.pdf#page=153).
+
+The directed suite passes **10/10** in Verilator with and without the
+combined guest TLB. The same ten ELFs pass in Spike and Sail 0.16. The
+Verilator suite also passes **10/10** for each of three seeded RAM delay
+schedules. Accepted bus requests are checked for the type on instruction
+fetches, data loads and stores, and implicit VS PTE reads. The test checks
+both fresh translations and actual TLB hits, and changes attributes at
+both stages using the corresponding translation fences. The VS retag
+test never leaves the guest before checking the new type. Disabled and
+reserved encodings are checked for the expected fault and address.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-svpbmt EXPERIMENTAL_H_G_TLB=1 EXPERIMENTAL_SVPBMT=1 \
+  SIM_RAM_BOUNDED=1 OBJ_DIR=build/guest-svpbmt/obj \
+  TEST_BUILD_DIR=build/guest-svpbmt/test TEST_OUT=build/guest-svpbmt/results
+```
+
+The default and validated DE0-CV configurations do not enable this feature.
+These directed tests do not establish full H, Svpbmt or RVA23 conformance.
+
 ### Supervisor 1.13 scope
 
 The [privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html)
@@ -1953,7 +1984,7 @@ ACT4_PROFILE=rv64sha113probe ACT4_SIM=build/rv64-integration/obj/sim \
 |---|---|---|
 | Effective widths | The directed `priv_xlen` case checks fixed RV64 MXL, SXL and UXL and ignored unsupported writes | No RV32 or mixed-width profile is asserted |
 | Guest traps | VS page faults, nested faults, separation of VS and HS trap state, trap-return and WFI cases | Not exhaustive over all possible fault classes and interrupt combinations |
-| Translation | Svade, HFENCE/HINVAL and cache invalidation in directed cases, with single-stage PBMT probes | PBMT in the guest translation path is not implemented. The DUT uses fault-on-clear A/D rather than Svadu |
+| Translation | Svade, HFENCE/HINVAL, single-stage and guest two-stage PBMT in directed cases | The DUT uses fault-on-clear A/D rather than Svadu. PBMT does not change which physical addresses the platform maps. |
 | Counters and timers | Host Sscofpmf, virtual timer gating and injection have separate tests | Full counter virtualization and combined interrupt validation are not established |
 | Vector discovery | Experimental Linux DT discovery and vector operation tests | The build does not advertise V in `misa`; vector and timing coverage is still scoped |
 

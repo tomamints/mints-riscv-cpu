@@ -806,6 +806,25 @@ test-rv64-zicclsm: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-zicclsm --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-zicclsm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-h-svpbmt-tests
+build-rv64-h-svpbmt-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-svpbmt
+	set -e; for name in inherit override vs_only g_only retag vs_retag g_disabled implicit_disabled vs_disabled vs_reserved; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-svpbmt/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_svpbmt.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+.PHONY: test-rv64-h-svpbmt
+test-rv64-h-svpbmt: $(SIM) bootrom-build build-rv64-h-svpbmt-tests
+	test "$(EXPERIMENTAL_H_G_SV39X4):$(EXPERIMENTAL_SVPBMT)" = 1:1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-svpbmt --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-svpbmt -t $(TEST_TIMEOUT) --require-pass-marker --sim-arg +TRACE_SVPBMT $(TEST_ARGS)
+	$(PYTHON) tools/check-guest-svpbmt.py --nm $(RISCV_PREFIX)nm --guest-tlb $(EXPERIMENTAL_H_G_TLB) \
+		$(TEST_BUILD_DIR)/rv64-h-svpbmt $(TEST_OUT)/rv64-h-svpbmt
+
 .PHONY: test-rv64-svpbmt
 test-rv64-svpbmt: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/svpbmt

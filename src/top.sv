@@ -289,6 +289,9 @@ module core_top #(
     logic dmem_quiescent;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
     logic pbmte, pbmt_fetch_ordered, pbmt_data_uncached;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+    logic gstage_pbmte;
+`endif
 `endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
     logic dcache_cbo_invalidate;
@@ -827,6 +830,9 @@ module core_top #(
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
         .pbmte(pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .gstage_pbmte(gstage_pbmte),
+`endif
         .pbmt_fetch_ordered(pbmt_fetch_ordered),
 `endif
         .core_if   (i_membus_core),
@@ -917,6 +923,9 @@ module core_top #(
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
         .pbmte(pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .gstage_pbmte(gstage_pbmte),
+`endif
         .pbmt_fetch_ordered(pbmt_fetch_ordered),
         .pbmt_data_uncached(pbmt_data_uncached),
 `endif

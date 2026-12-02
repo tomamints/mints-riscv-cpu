@@ -80,6 +80,10 @@ module csrunit (
 	output logic sstatus_mxr,
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	output logic pbmte,
+	output logic data_pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output logic gstage_pbmte,
+`endif
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 	output logic [1:0] mem_pointer_mask,
@@ -781,14 +785,26 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	localparam UIntX PBMTE_MASK = UIntX'(1) << 62;
 	logic menvcfg_pbmte;
-	assign pbmte = menvcfg_pbmte
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
-		&& !guest_data
+	localparam UIntX HENVCFG_PBMTE_MASK = PBMTE_MASK;
+	logic henvcfg_pbmte;
+	wire vs_pbmte = menvcfg_pbmte && henvcfg_pbmte;
+	// An explicit hypervisor load/store or MPRV may change only the data view.
+	assign pbmte = guest_active ? vs_pbmte : menvcfg_pbmte;
+	assign data_pbmte = guest_data ? vs_pbmte : menvcfg_pbmte;
+`else
+	localparam UIntX HENVCFG_PBMTE_MASK = '0;
+	wire vs_pbmte = 1'b0;
+	assign pbmte = menvcfg_pbmte;
+	assign data_pbmte = menvcfg_pbmte;
 `endif
-		;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	assign gstage_pbmte = menvcfg_pbmte;
+`endif
 `else
 	localparam UIntX PBMTE_MASK = '0;
-	wire menvcfg_pbmte = 1'b0;
+	localparam UIntX HENVCFG_PBMTE_MASK = '0;
+	wire menvcfg_pbmte = 1'b0, vs_pbmte = 1'b0;
 `endif
 	// The memory pipeline already orders memory and I/O conservatively.
 	logic menvcfg_fiom, senvcfg_fiom;
@@ -1071,7 +1087,7 @@ module csrunit (
 			HSTATUS_ADDR: rdata = hstatus;
 			HENVCFG_ADDR: rdata = UIntX'(henvcfg_fiom) | (guest_stce_enabled ? STCE_MASK : '0) |
 				(UIntX'(henvcfg_pmm) << 32) | (henvcfg_cbze ? CBZE_MASK : '0) |
-				(UIntX'(henvcfg_cbom) << 4);
+				(UIntX'(henvcfg_cbom) << 4) | (vs_pbmte ? HENVCFG_PBMTE_MASK : '0);
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			VSTIMECMP_ADDR: rdata = vstimecmp;
 `endif
@@ -1199,7 +1215,7 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: wmask = H_STATUS_MASK;
 			HENVCFG_ADDR: wmask = UIntX'(1) | (menvcfg_stce ? STCE_MASK : '0) |
-				PMM_MASK | CBZE_MASK | CBOM_MASK;
+				PMM_MASK | CBZE_MASK | CBOM_MASK | (menvcfg_pbmte ? HENVCFG_PBMTE_MASK : '0);
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			VSTIMECMP_ADDR: wmask = '1;
 `endif
@@ -1393,6 +1409,11 @@ module csrunit (
 `endif
 			hstatus <= H_VSXL;
 			henvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+			henvcfg_pbmte <= 1'b0;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOZ
 			henvcfg_cbze <= 1'b0;
 `endif
@@ -1803,6 +1824,11 @@ module csrunit (
 							// FENCE already orders both memory and I/O.
 							HENVCFG_ADDR: begin
 								henvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+`ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
+								if (menvcfg_pbmte) henvcfg_pbmte <= wdata[62];
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOZ
 								henvcfg_cbze <= wdata[7];
 `endif

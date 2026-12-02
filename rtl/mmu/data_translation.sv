@@ -20,6 +20,9 @@ module data_translation (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input logic gstage_pbmte,
+`endif
 	output Pbmt rsp_pbmt,
 `endif
 	input UIntX pmpcfg0,
@@ -39,6 +42,9 @@ module data_translation (
 
 	output logic ptw_mem_valid,
 	output Addr ptw_mem_addr,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	output Pbmt ptw_mem_pbmt,
+`endif
 	input logic ptw_mem_ready,
 	input logic ptw_mem_rvalid,
 	input logic ptw_mem_error,
@@ -66,6 +72,9 @@ module data_translation (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 		.pbmte(pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.gstage_pbmte(gstage_pbmte),
+`endif
 		.rsp_pbmt(rsp_pbmt),
 `endif
 		.pmpcfg0(pmpcfg0),
@@ -83,6 +92,9 @@ module data_translation (
 `endif
 		.ptw_mem_valid(ptw_mem_valid),
 		.ptw_mem_addr(ptw_mem_addr),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.ptw_mem_pbmt(ptw_mem_pbmt),
+`endif
 		.ptw_mem_ready(ptw_mem_ready),
 		.ptw_mem_rvalid(ptw_mem_rvalid),
 		.ptw_mem_error(ptw_mem_error),

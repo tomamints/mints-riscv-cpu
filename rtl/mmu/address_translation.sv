@@ -29,6 +29,9 @@ module address_translation #(
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input logic gstage_pbmte,
+`endif
 	output Pbmt rsp_pbmt,
 `endif
 	input UIntX pmpcfg0,
@@ -48,6 +51,9 @@ module address_translation #(
 
 	output logic ptw_mem_valid,
 	output Addr ptw_mem_addr,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	output Pbmt ptw_mem_pbmt,
+`endif
 	input logic ptw_mem_ready,
 	input logic ptw_mem_rvalid,
 	input logic ptw_mem_error,
@@ -69,6 +75,13 @@ module address_translation #(
 	logic pending_sum;
 	logic pending_mxr;
 	UIntX pending_satp;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	logic pending_pbmte;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	logic pending_gstage_pbmte;
+	Pbmt nested_pbmt, nested_mem_pbmt;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 	UIntX pending_hgatp;
 	logic pending_gstage_mxr;
@@ -94,11 +107,18 @@ module address_translation #(
 		logic sum;
 		logic vs_mxr;
 		logic hs_mxr;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		logic vs_pbmte;
+		logic g_pbmte;
+`endif
 	} GuestTlbKey;
 	typedef struct packed {
 		logic valid;
 		GuestTlbKey key;
 		logic [51:0] ppn;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		Pbmt pbmt;
+`endif
 	} GuestTlbEntry;
 
 	localparam int GUEST_TLB_ENTRIES = 8;
@@ -107,19 +127,36 @@ module address_translation #(
 	GuestTlbKey guest_lookup_key, guest_refill_key;
 	logic guest_tlb_hit;
 	Addr guest_tlb_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	Pbmt guest_tlb_pbmt;
+`endif
 	assign guest_lookup_key = '{req_va[63:12], satp, hgatp, req_access_type,
-		req_priv_mode, req_sum, req_mxr, gstage_mxr};
+		req_priv_mode, req_sum, req_mxr, gstage_mxr
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		, pbmte, gstage_pbmte
+`endif
+	};
 	assign guest_refill_key = '{pending_va[63:12], pending_satp, pending_hgatp,
-		pending_access_type, pending_priv_mode, pending_sum, pending_mxr, pending_gstage_mxr};
+		pending_access_type, pending_priv_mode, pending_sum, pending_mxr, pending_gstage_mxr
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		, pending_pbmte, pending_gstage_pbmte
+`endif
+	};
 
 	always_comb begin
 		guest_tlb_hit = 1'b0;
 		guest_tlb_pa = '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		guest_tlb_pbmt = PBMT_PMA;
+`endif
 		if (state == Idle && req_valid && use_gstage && !flush && !tlb_flush) begin
 			for (int i = 0; i < GUEST_TLB_ENTRIES; i++) begin
 				if (guest_tlb[i].valid && guest_tlb[i].key == guest_lookup_key) begin
 					guest_tlb_hit = 1'b1;
 					guest_tlb_pa = {guest_tlb[i].ppn, req_va[11:0]};
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+					guest_tlb_pbmt = guest_tlb[i].pbmt;
+`endif
 				end
 			end
 		end
@@ -134,13 +171,20 @@ module address_translation #(
 			for (int i = 0; i < GUEST_TLB_ENTRIES; i++) guest_tlb[i].valid <= 1'b0;
 			guest_tlb_next <= '0;
 		end else if (!flush && state == PtwWait && pending_gstage && ptw_done && !ptw_fault) begin
-			guest_tlb[guest_tlb_next] <= '{1'b1, guest_refill_key, ptw_pa[63:12]};
+			guest_tlb[guest_tlb_next] <= '{1'b1, guest_refill_key, ptw_pa[63:12]
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+				, nested_pbmt
+`endif
+			};
 			guest_tlb_next <= guest_tlb_next + 1'b1;
 		end
 	end
 `else
 	wire guest_tlb_hit = 1'b0;
 	wire Addr guest_tlb_pa = '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+	wire Pbmt guest_tlb_pbmt = PBMT_PMA;
+`endif
 `endif
 	logic ptw_started;
 
@@ -149,11 +193,26 @@ module address_translation #(
 	Pbmt result_pbmt, tlb_pbmt;
 	Pbmt fast_rsp_pbmt;
 	logic fast_rsp_pbmt_disabled;
-	assign fast_rsp_pbmt = fast_rsp_is_tlb_hit ? tlb_pbmt : PBMT_PMA;
+	assign fast_rsp_pbmt = guest_tlb_hit ? guest_tlb_pbmt :
+		fast_rsp_is_tlb_hit ? tlb_pbmt : PBMT_PMA;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	assign ptw_mem_pbmt = nested_mem_valid ? nested_mem_pbmt : PBMT_PMA;
+`else
+	assign ptw_mem_pbmt = PBMT_PMA;
+`endif
 	assign fast_rsp_pbmt_disabled = fast_rsp_is_tlb_hit && !pbmte && tlb_pbmt != PBMT_PMA;
 	assign rsp_pbmt = fast_rsp_valid ? fast_rsp_pbmt : result_pbmt;
 `else
 	wire fast_rsp_pbmt_disabled = 1'b0;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+`ifndef SYNTHESIS
+	always_ff @(posedge clk)
+		if (rst && req_valid && req_ready && guest_tlb_hit &&
+		    guest_tlb_pbmt != PBMT_PMA && $test$plusargs("TRACE_SVPBMT"))
+			$display("[SVPBMT-GTLB] port=%s type=%0d pa=%h",
+				PERF_NAME, guest_tlb_pbmt, guest_tlb_pa);
+`endif
 `endif
 	logic result_fault;
 	Sv39Fault result_fault_detail;
@@ -486,6 +545,10 @@ module address_translation #(
 		.va(pending_va), .access_type(pending_access_type), .priv_mode(pending_priv_mode),
 		.sum(pending_sum), .vs_mxr(pending_mxr), .hs_mxr(pending_gstage_mxr),
 		.vsatp(pending_satp), .hgatp(pending_hgatp),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.vs_pbmte(pending_pbmte), .g_pbmte(pending_gstage_pbmte),
+		.pbmt(nested_pbmt), .mem_pbmt(nested_mem_pbmt),
+`endif
 		.done(nested_done), .fault(nested_fault), .fault_detail(nested_fault_detail),
 		.fault_cause(nested_fault_cause), .fault_value(nested_fault_value),
 		.fault_gpa_shift(walk_gpa_shift), .fault_inst(walk_fault_inst), .pa(nested_pa),
@@ -512,7 +575,7 @@ module address_translation #(
 		.priv_mode(pending_priv_mode),
 		.satp(pending_satp),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-		.pbmte(pbmte),
+		.pbmte(pending_pbmte),
 `endif
 		.sum(pending_sum),
 		.mxr(pending_mxr),
@@ -874,6 +937,12 @@ module address_translation #(
 			pending_sum <= 1'b0;
 			pending_mxr <= 1'b0;
 			pending_satp <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			pending_pbmte <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			pending_gstage_pbmte <= 1'b0;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 			pending_hgatp <= '0;
 			pending_gstage_mxr <= 1'b0;
@@ -901,6 +970,12 @@ module address_translation #(
 			pending_sum <= 1'b0;
 			pending_mxr <= 1'b0;
 			pending_satp <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+			pending_pbmte <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			pending_gstage_pbmte <= 1'b0;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 			pending_hgatp <= '0;
 			pending_gstage_mxr <= 1'b0;
@@ -930,6 +1005,12 @@ module address_translation #(
 						pending_sum <= req_sum;
 						pending_mxr <= req_mxr;
 						pending_satp <= satp;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+						pending_pbmte <= pbmte;
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+						pending_gstage_pbmte <= gstage_pbmte;
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 						pending_hgatp <= hgatp;
 						pending_gstage_mxr <= gstage_mxr;
@@ -986,7 +1067,11 @@ module address_translation #(
 						result_fault_inst <= pending_gstage ? walk_fault_inst : '0;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-						result_pbmt <= ptw_fault ? PBMT_PMA : Pbmt'(ptw_leaf_pte[62:61]);
+						result_pbmt <= ptw_fault ? PBMT_PMA :
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+							pending_gstage ? nested_pbmt :
+`endif
+							Pbmt'(ptw_leaf_pte[62:61]);
 `endif
 						result_fault <= ptw_fault;
 						result_fault_detail <=

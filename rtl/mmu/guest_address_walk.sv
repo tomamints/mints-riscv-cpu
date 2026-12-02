@@ -17,6 +17,11 @@ module guest_address_walk (
     input logic hs_mxr,
     input UIntX vsatp,
     input UIntX hgatp,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+    input logic vs_pbmte,
+    input logic g_pbmte,
+    output Pbmt pbmt,
+`endif
 
     output logic done,
     output logic fault,
@@ -29,6 +34,9 @@ module guest_address_walk (
 
     output logic mem_valid,
     output Addr mem_addr,
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+    output Pbmt mem_pbmt,
+`endif
     input logic mem_ready,
     input logic mem_rvalid,
     input logic mem_error,
@@ -52,6 +60,16 @@ module guest_address_walk (
     Sv39Fault g_fault_detail;
     CsrCause g_fault_cause;
     Addr g_pa, g_mem_addr;
+
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+    logic req_vs_pbmte, req_g_pbmte;
+    UIntX vs_leaf_pte, g_leaf_pte;
+    Pbmt vs_leaf_pbmt, g_leaf_pbmt, vs_pte_pbmt;
+    assign g_leaf_pbmt = Pbmt'(g_leaf_pte[62:61]);
+    // G-stage PTEs themselves live at system physical addresses. Only an
+    // implicit VS PTE access uses attributes from the G-stage translation.
+    assign mem_pbmt = (state == VSPteReq) ? vs_pte_pbmt : PBMT_PMA;
+`endif
 
     wire issuing_vs_pte = state == VSPteReq;
     wire pte_is_memory = mmap_is_ram(vs_pte_pa) || mmap_is_rom(vs_pte_pa);
@@ -91,11 +109,14 @@ module guest_address_walk (
         .clk(clk), .rst(rst), .flush(flush || abort_vs), .start(vs_start), .ready(vs_ready),
         .va(req_va), .access_type(req_access), .priv_mode(req_priv), .satp(req_vsatp),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-        .pbmte(1'b0),
+        .pbmte(req_vs_pbmte),
+        .leaf_pte(vs_leaf_pte),
+`else
+        .leaf_pte(),
 `endif
         .sum(req_sum), .mxr(req_vs_mxr), .done(vs_done), .fault(vs_fault),
         .fault_detail(vs_fault_detail), .pa(vs_pa), .fault_cause(vs_fault_cause), .fault_value(),
-        .leaf_valid(), .leaf_pte(), .leaf_level(),
+        .leaf_valid(), .leaf_level(),
         .mem_valid(vs_mem_valid), .mem_addr(vs_mem_addr), .mem_ready(vs_mem_ready),
         .mem_rvalid(vs_mem_rvalid), .mem_error(mem_error || pte_pma_error), .mem_rdata(mem_rdata),
         .perf_state_req(), .perf_state_wait_resp(), .perf_state_check(), .perf_state_done()
@@ -107,11 +128,14 @@ module guest_address_walk (
         .clk(clk), .rst(rst), .flush(flush), .start(g_start), .ready(g_ready),
         .va(g_va), .access_type(g_for_pte ? PMP_ACCESS_READ : req_access), .priv_mode(U), .satp(req_hgatp),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-        .pbmte(1'b0),
+        .pbmte(req_g_pbmte),
+        .leaf_pte(g_leaf_pte),
+`else
+        .leaf_pte(),
 `endif
         .sum(1'b0), .mxr(req_hs_mxr), .done(g_done), .fault(g_fault),
         .fault_detail(g_fault_detail), .pa(g_pa), .fault_cause(g_fault_cause), .fault_value(),
-        .leaf_valid(), .leaf_pte(), .leaf_level(),
+        .leaf_valid(), .leaf_level(),
         .mem_valid(g_mem_valid), .mem_addr(g_mem_addr), .mem_ready(mem_ready && g_mem_valid),
         .mem_rvalid(mem_rvalid), .mem_error(mem_error), .mem_rdata(mem_rdata),
         .perf_state_req(), .perf_state_wait_resp(), .perf_state_check(), .perf_state_done()
@@ -123,6 +147,13 @@ module guest_address_walk (
             req_va <= '0;
             req_vsatp <= '0;
             req_hgatp <= '0;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+            req_vs_pbmte <= 1'b0;
+            req_g_pbmte <= 1'b0;
+            vs_leaf_pbmt <= PBMT_PMA;
+            vs_pte_pbmt <= PBMT_PMA;
+            pbmt <= PBMT_PMA;
+`endif
             req_access <= PMP_ACCESS_READ;
             req_priv <= M;
             req_sum <= 1'b0;
@@ -151,6 +182,13 @@ module guest_address_walk (
                     req_va <= va;
                     req_vsatp <= vsatp;
                     req_hgatp <= hgatp;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+                    req_vs_pbmte <= vs_pbmte;
+                    req_g_pbmte <= g_pbmte;
+                    vs_leaf_pbmt <= PBMT_PMA;
+                    vs_pte_pbmt <= PBMT_PMA;
+                    pbmt <= PBMT_PMA;
+`endif
                     req_access <= access_type;
                     req_priv <= priv_mode;
                     req_sum <= sum;
@@ -177,6 +215,9 @@ module guest_address_walk (
                             state <= Done;
                         end else begin
                             g_va <= vs_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+                            vs_leaf_pbmt <= Pbmt'(vs_leaf_pte[62:61]);
+`endif
                             g_for_pte <= 1'b0;
                             state <= StartG;
                         end
@@ -203,9 +244,16 @@ module guest_address_walk (
                         state <= Done;
                     end else if (g_for_pte) begin
                         vs_pte_pa <= g_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+                        vs_pte_pbmt <= g_leaf_pbmt;
+`endif
                         state <= VSPteReq;
                     end else begin
                         pa <= g_pa;
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+                        // An explicit access uses the VS override, if any.
+                        pbmt <= vs_leaf_pbmt != PBMT_PMA ? vs_leaf_pbmt : g_leaf_pbmt;
+`endif
                         state <= Done;
                     end
                 end

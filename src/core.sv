@@ -95,6 +95,9 @@ module core (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	output logic pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	output logic gstage_pbmte,
+`endif
 	output logic pbmt_fetch_ordered,
 	output logic pbmt_data_uncached,
 `endif
@@ -592,6 +595,9 @@ module core (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 		logic guest_data_translation_flush;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		logic data_pbmte;
 `endif
 		logic sstatus_sum;
 		logic sstatus_mxr;
@@ -1446,7 +1452,10 @@ module core (
 `endif
 			),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-			.pbmte(pbmte),
+			.pbmte(data_pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			.gstage_pbmte(gstage_pbmte),
+`endif
 			.pbmt_uncached(pbmt_data_uncached),
 `endif
 			.pmpcfg0(pmpcfg0_value),
@@ -1565,6 +1574,10 @@ module core (
 			.sstatus_mxr(sstatus_mxr),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 			.pbmte(pbmte),
+			.data_pbmte(data_pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+			.gstage_pbmte(gstage_pbmte),
+`endif
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 			.mem_pointer_mask(mem_pointer_mask),

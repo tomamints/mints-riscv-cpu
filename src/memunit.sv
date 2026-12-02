@@ -23,6 +23,9 @@ module memunit (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 	input logic pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+	input logic gstage_pbmte,
+`endif
 	output logic pbmt_uncached,
 `endif
 	input logic sstatus_sum,
@@ -165,25 +168,34 @@ module memunit (
 `endif
 	Addr translation_pa;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-	Pbmt translation_pbmt, req_pbmt;
+	Pbmt translation_pbmt, req_pbmt, translation_mem_pbmt, bus_pbmt;
 	wire translated_uncached = translation_pbmt != PBMT_PMA;
 	wire saved_uncached = req_pbmt != PBMT_PMA;
 `ifdef SVCPU_EXPERIMENTAL_ZICCLSM
 	Pbmt req_second_pbmt;
-	wire split_uncached = req_crosses_page ? req_second_pbmt != PBMT_PMA : saved_uncached;
+	wire Pbmt split_pbmt = req_crosses_page ? req_second_pbmt : req_pbmt;
 `else
-	wire split_uncached = saved_uncached;
+	wire Pbmt split_pbmt = req_pbmt;
 `endif
 	wire translated_io = translation_pbmt == PBMT_IO;
-	// PTW and CBO management are not ordinary translated data requests.
-	assign pbmt_uncached = (state == TranslateWait && !translation_mem_valid &&
-		translation_rsp_valid && !translation_fault && req_cbo_op == CBO_NONE) ? translated_uncached :
-		(state == SplitAccessWaitReady ? split_uncached :
-		((state == AccessWaitReady
+	// The PTW has its own attributes, independent of the explicit access.
+	assign bus_pbmt = translation_mem_valid ? translation_mem_pbmt :
+		(state == TranslateWait && translation_rsp_valid && !translation_fault &&
+		 req_cbo_op == CBO_NONE) ? translation_pbmt :
+		state == SplitAccessWaitReady ? split_pbmt :
+		(state == AccessWaitReady
 `ifdef SVCPU_EXPERIMENTAL_CMO
 		 || state == CboZero
 `endif
-		) && saved_uncached));
+		) ? req_pbmt : PBMT_PMA;
+	assign pbmt_uncached = bus_pbmt != PBMT_PMA;
+`ifndef SYNTHESIS
+	always_ff @(posedge clk)
+		if (rst && valid && membus.valid && membus.ready && pbmt_uncached &&
+		    $test$plusargs("TRACE_SVPBMT"))
+			$display("[SVPBMT-D] type=%0d beat=%h write=%0d ptw=%0d",
+				bus_pbmt, membus.addr, membus.wen, translation_mem_valid);
+`endif
 `else
 	wire translated_uncached = 1'b0, saved_uncached = 1'b0, translated_io = 1'b0;
 `endif
@@ -599,6 +611,9 @@ module memunit (
 		.rsp_pa(translation_pa),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 		.pbmte(pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+		.gstage_pbmte(gstage_pbmte),
+`endif
 		.rsp_pbmt(translation_pbmt),
 `endif
 		.rsp_fault(translation_fault),
@@ -611,6 +626,9 @@ module memunit (
 `endif
 		.ptw_mem_valid(translation_mem_valid),
 		.ptw_mem_addr(translation_mem_addr),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+		.ptw_mem_pbmt(translation_mem_pbmt),
+`endif
 		.ptw_mem_ready(membus.ready),
 		.ptw_mem_rvalid(translation_mem_rvalid),
 		.ptw_mem_error(1'b0),

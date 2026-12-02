@@ -45,6 +45,9 @@ module inst_fetcher #(
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
     input  logic             pbmte,
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+    input  logic             gstage_pbmte,
+`endif
     input  logic             pbmt_fetch_ordered,
 `endif
     core_inst_if.slave       core_if,
@@ -603,11 +606,14 @@ module inst_fetcher #(
     logic fetch_translation_rsp_ready;
     Addr fetch_translation_pa;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
-    Pbmt fetch_translation_pbmt, fetch_req_pbmt;
+    Pbmt fetch_translation_pbmt, fetch_req_pbmt, fetch_translation_mem_pbmt;
     // Consume older complete instructions before an I/O fetch. The saved
     // halfword of a split instruction does not block its next beat.
-    wire fetch_io_ready = fetch_req_pbmt != PBMT_IO ||
-        (pbmt_fetch_ordered && !fetch_fifo_storage_rvalid && !issue_fifo_storage_rvalid);
+    wire fetch_io_ordered = pbmt_fetch_ordered && !fetch_fifo_storage_rvalid && !issue_fifo_storage_rvalid;
+    wire fetch_io_ready = fetch_req_pbmt != PBMT_IO || fetch_io_ordered;
+    wire fetch_ptw_order_ready = fetch_translation_mem_pbmt != PBMT_IO || fetch_io_ordered;
+`else
+    wire fetch_ptw_order_ready = 1'b1;
 `endif
     logic fetch_translation_fault;
     Sv39Fault fetch_translation_fault_detail;
@@ -763,6 +769,9 @@ module inst_fetcher #(
         .rsp_pa(fetch_translation_pa),
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
         .pbmte(pbmte),
+`ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
+        .gstage_pbmte(gstage_pbmte),
+`endif
         .rsp_pbmt(fetch_translation_pbmt),
 `endif
         .rsp_fault(fetch_translation_fault),
@@ -775,6 +784,9 @@ module inst_fetcher #(
 `endif
         .ptw_mem_valid(fetch_translation_mem_valid),
         .ptw_mem_addr(fetch_translation_mem_addr),
+`ifdef SVCPU_EXPERIMENTAL_SVPBMT
+        .ptw_mem_pbmt(fetch_translation_mem_pbmt),
+`endif
         .ptw_mem_ready(fetch_translation_mem_ready),
         .ptw_mem_rvalid(fetch_translation_mem_rvalid),
         .ptw_mem_error(1'b0),
@@ -814,11 +826,15 @@ module inst_fetcher #(
     assign fetch_access_allow = fetch_pma_allow && fetch_pmp_allow;
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk)
         if (rst && fetch_state == FetchWaitResp && fetch_req_pbmt != PBMT_PMA &&
             icache_mem_ready && $test$plusargs("TRACE_SVPBMT"))
             $display("[SVPBMT-IF] type=%0d beat=%h", fetch_req_pbmt, icache_mem_addr);
-    end
+    always_ff @(posedge clk)
+        if (rst && fetch_translation_mem_ready && fetch_translation_mem_pbmt != PBMT_PMA &&
+            $test$plusargs("TRACE_SVPBMT"))
+            $display("[SVPBMT-IF-PTW] type=%0d beat=%h",
+                fetch_translation_mem_pbmt, fetch_translation_mem_addr);
 `endif
 `endif
 
@@ -841,6 +857,7 @@ module inst_fetcher #(
 	    assign fetch_translation_mem_ready =
 	        !fetch_redirect &&
 	        fetch_translation_mem_valid &&
+	        fetch_ptw_order_ready &&
 	        mem_if.ready;
 	    assign icache_mem_ready =
 	        !fetch_redirect &&
@@ -908,7 +925,7 @@ module inst_fetcher #(
 
 	        if (!fetch_redirect) begin
             if (fetch_translation_mem_valid) begin
-                mem_if.valid = 1'b1;
+                mem_if.valid = fetch_ptw_order_ready;
                 mem_if.addr = fetch_translation_mem_addr;
             end else if (icache_mem_valid) begin
                 mem_if.valid = 1'b1;
