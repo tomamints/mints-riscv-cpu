@@ -70,6 +70,11 @@ guest:
     csrr t0, STIMECMP      /* First henvcfg, and then hcounteren deny this. */
     expect t0, -1
     expect s0, 2
+    la sp, guest_stack_top
+    addi sp, sp, -16
+    li t0, 0x0123456789abcdef
+    sd t0, 0(sp)
+    li s2, 0
     li t0, 32
     csrs sie, t0
     csrsi sstatus, 2
@@ -77,9 +82,28 @@ guest:
     bltu t0, s1, fail
     addi t0, t0, 1024
     csrw STIMECMP, t0
-1:  j 1b                  /* The compare, not hvip injection, wakes us. */
+guest_wait:
+    beqz s2, guest_wait   /* The compare, not hvip injection, wakes us. */
+
+    /* The interrupted guest must retain its own stack frame after SRET. */
+    expect s2, 1
+    la t0, guest_stack_top
+    addi t0, t0, -16
+    bne sp, t0, fail
+    ld t0, 0(sp)
+    expect t0, 0x0123456789abcdef
+    csrr t0, sstatus
+    andi t0, t0, 2
+    expect t0, 2
+    ecall
+    j fail
 
 guest_irq:
+    addi sp, sp, -16
+    sd ra, 8(sp)
+    csrr t0, sepc
+    la t1, guest_wait
+    bne t0, t1, fail
     csrr t0, scause
     expect t0, ((1 << 63) | 5)
     li t0, -1
@@ -87,8 +111,10 @@ guest_irq:
 2:  csrr t0, sip
     andi t0, t0, 32
     bnez t0, 2b
-    ecall
-    j fail
+    ld ra, 8(sp)
+    addi sp, sp, 16
+    addi s2, s2, 1
+    sret
 
 host_trap:
     csrr t0, scause
@@ -148,3 +174,8 @@ report:
 .globl tohost, fromhost
 tohost: .dword 0
 fromhost: .dword 0
+
+.section .bss,"aw",@nobits
+.balign 16
+.space 64
+guest_stack_top:
