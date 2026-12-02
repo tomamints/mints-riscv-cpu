@@ -76,6 +76,43 @@ to `riscv_clocksource`, and the guest prints `BUSYBOX-TEST-PASS`. It then prints
 the simulator. For the kernel entry ABI, see the
 [Linux RISC-V boot requirements](https://docs.kernel.org/arch/riscv/boot.html).
 
+## Experimental Linux KVM smoke test
+
+The KVM fixture boots OpenSBI and a Linux 6.12 host on the Verilator
+model. The simulator-only `EXPERIMENTAL_H_KVM=1` configuration exposes H
+in `misa` and enables the guest translation cache. The normal simulator
+and FPGA profiles do not change.
+
+Build the legacy OpenSBI and BusyBox autotest kernel as above, then run:
+
+```sh
+bash tools/run-h-kvm.sh
+```
+
+The host `/init` uses the Linux KVM ABI to open `/dev/kvm`, make a VM
+and run four RV64 probe instructions. The expected guest UART write
+through `KVM_EXIT_MMIO` produces `KVM-HOST-SMOKE-PASS`. With
+`H_KVM_HOST_ONLY=1` the runner stops there. Otherwise the same init
+starts a fresh VM with the BusyBox autotest Linux image and a polling
+UART, and requires both the guest's `BUSYBOX-TEST-PASS` and the host
+runner's `KVM-GUEST-SMOKE-PASS`.
+
+Verified in Verilator with Linux 6.12 both as the KVM host and as the
+guest. The host selected Sv39x4, the guest used `riscv_clocksource`,
+and BusyBox completed the command and temporary-file tests. The default
+RV64 directed suite passed 24/24 and the KVM-profile Bare, VS-stage,
+G-stage and guest-memory directed suites passed 37/37.
+
+Build output and the UART transcript are isolated under `build/h-kvm/`.
+`H_KVM_SKIP_BUILD=1` reruns the existing bit-exact images. To reuse
+existing input binaries when building, set `OPENSBI_BIN` and
+`GUEST_IMAGE` to paths inside the repository. The
+[KVM ABI documentation](https://www.kernel.org/doc/html/v6.12/virt/kvm/api.html)
+describes the VM, vCPU, memory-slot and MMIO interfaces.
+
+This fixture is single-hart and uses no virtual disk or interrupt
+controller. It is not full hypervisor conformance or FPGA signoff.
+
 ## Build for DE0-CV
 
 ```sh

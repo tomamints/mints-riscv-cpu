@@ -11,6 +11,7 @@ specified in the [board guide](../fpga/de0-cv/soc/README.md).
 |---|---|---|
 | Verilator on Apple M1 through Docker | Legacy simulated platform, 128 MiB RAM | Linux boot and `BUSYBOX-TEST-PASS` |
 | Verilator VS guest (experimental) | Single-hart monitor, Sv39 + Sv39x4, virtual timer | Linux 6.12 switches to `riscv_clocksource` and reaches `BUSYBOX-TEST-PASS`. [Reproduce](LINUX_SETUP.md#experimental-vs-linux-smoke-test) |
+| Verilator Linux KVM (experimental) | Linux 6.12 host, one guest vCPU, Sv39x4 | Host `/dev/kvm` API 12, guest UART MMIO probe, and Linux 6.12 guest reaches `BUSYBOX-TEST-PASS`. [Reproduce](LINUX_SETUP.md#experimental-linux-kvm-smoke-test) |
 | DE0-CV physical FPGA | 20 MHz, 64 MiB SDRAM, 100 Hz periodic Linux ticks | BusyBox shell, repeated UART commands, CPU/file/zero-data load, sleep and idle recovery |
 | Whisper reference comparison | Historical simulation configurations | Over 61 million compared architectural instructions through BusyBox autotest; not rerun for the final board profile |
 
