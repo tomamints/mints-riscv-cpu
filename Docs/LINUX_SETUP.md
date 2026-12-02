@@ -99,13 +99,13 @@ runner's `KVM-GUEST-SMOKE-PASS`.
 
 Verified in Verilator with Linux 6.12 both as the KVM host and as the
 guest. The host selected Sv39x4, the guest used `riscv_clocksource`,
-and BusyBox completed the command and temporary-file tests. A later
-independent clean build reached the guest's `/init` but failed with
-a guest kernel Oops before the pass marker, so this is not yet a
-repeatable boot guarantee. A trace-enabled replay of that image
-reproduced the failure and located the divergence at a guest kernel
-stack load during return from a function. The cause has not yet been
-established. The default
+and BusyBox completed the command and temporary-file tests with a
+fresh host build using fixed kernel build metadata. A different
+clean host build reached the guest's `/init` but failed with a guest
+kernel Oops before the pass marker. A trace-enabled replay reproduced
+the failure. A guest kernel return read the previous value of a stack
+slot, with no new retired write to the expected address. The reason
+the slot was not updated has not been established. The default
 RV64 directed suite passed 24/24 and the KVM-profile Bare, VS-stage,
 G-stage and guest-memory directed suites passed 37/37.
 

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 : "${H_KVM_SKIP_BUILD:=0}"
 : "${H_KVM_INTEGRATED:=0}"
 : "${H_KVM_SIM:=}"
-docker run --rm --init -v "$PWD:/repo" -v "$SOURCES_VOLUME:/sources:ro" -w /repo \
+exec docker run --rm --init -v "$PWD:/repo" -v "$SOURCES_VOLUME:/sources:ro" -w /repo \
   -e H_KVM_DIR="$H_KVM_DIR" -e JOBS="$JOBS" -e GUEST_IMAGE="$GUEST_IMAGE" -e OPENSBI_BIN="$OPENSBI_BIN" \
   -e H_KVM_CYCLES="$H_KVM_CYCLES" -e H_KVM_HOST_ONLY="$H_KVM_HOST_ONLY" -e H_KVM_SKIP_BUILD="$H_KVM_SKIP_BUILD" \
   -e H_KVM_INTEGRATED="$H_KVM_INTEGRATED" -e H_KVM_SIM="$H_KVM_SIM" \
