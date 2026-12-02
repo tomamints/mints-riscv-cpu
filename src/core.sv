@@ -2328,7 +2328,14 @@ module core (
 	int unsigned recent_trace_count;
 	logic trace_memory_watch_enabled;
 	Addr trace_memory_watch_addr;
+	logic trace_retire_window_enabled;
+	UInt64 trace_retire_first_cycle, trace_retire_last_cycle;
 	initial begin
+		trace_retire_window_enabled =
+			($value$plusargs("TRACE_WINDOW_BEGIN=%d", trace_retire_first_cycle) != 0) &&
+			($value$plusargs("TRACE_WINDOW_END=%d", trace_retire_last_cycle) != 0);
+		if (trace_retire_window_enabled && trace_retire_last_cycle < trace_retire_first_cycle)
+			$fatal(1, "TRACE_WINDOW_END must be >= TRACE_WINDOW_BEGIN");
 		recent_trace_enabled = $value$plusargs("TRACE_RECENT_TRAP_PC=%h", recent_trace_trap_pc) != 0;
 		trace_memory_watch_enabled = $value$plusargs("TRACE_MEM_WATCH_ADDR=%h", trace_memory_watch_addr) != 0;
 		recent_trace_dumped = 0;
@@ -2363,7 +2370,10 @@ module core (
 
 	always_ff @(posedge clk) begin
 `ifndef SYNTHESIS
-		if ($test$plusargs("TRACE_RETIRE") && architectural_retire) begin
+		if (architectural_retire &&
+			($test$plusargs("TRACE_RETIRE") ||
+			 (trace_retire_window_enabled && debug_cycle >= trace_retire_first_cycle &&
+			  debug_cycle <= trace_retire_last_cycle))) begin
 			$display(
 				"[RETIRE] cycle=%0d order=%0d pc=%016h inst=%08h priv=%0d rd_we=%0b rd=%0d rd_data=%016h mem_valid=%0b mem_write=%0b mem_addr=%016h mem_mask=%02h mem_data=%016h",
 				debug_cycle,

@@ -111,6 +111,9 @@ G-stage and guest-memory directed suites passed 37/37.
 
 Build output and the UART transcript are isolated under `build/h-kvm/`.
 The run records SHA-256 hashes of the simulator, ROM image and RAM image.
+With the same toolchain and the same guest and firmware binaries, two
+fresh host builds in separate directories produced identical host
+kernel and RAM images.
 `H_KVM_SKIP_BUILD=1` reruns the existing bit-exact images. To reuse
 existing input binaries when building, set `OPENSBI_BIN` and
 `GUEST_IMAGE` to paths inside the repository. The
@@ -154,7 +157,9 @@ For a diagnostic Verilator invocation, `+TRACE_RECENT_TRAP_PC=<hex>`
 dumps up to 256 recent writeback records on the first trap at the
 specified PC. `+TRACE_MEM_WATCH_ADDR=<hex>` records retired memory
 accesses to a selected virtual address with both address views and
-the transfer data. These options are simulation-only.
+the transfer data. `+TRACE_WINDOW_BEGIN=<cycle> +TRACE_WINDOW_END=<cycle>`
+limits retirement output to an inclusive decimal cycle range.
+These options are simulation-only.
 
 To boot the ordinary, non-virtualized BusyBox Linux image on that
 simulator, use the legacy device tree and the same simulator executable:

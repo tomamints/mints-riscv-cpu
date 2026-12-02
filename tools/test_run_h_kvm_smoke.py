@@ -48,6 +48,7 @@ class SmokeMonitorTest(unittest.TestCase):
             API, HOST, BOOT,
             "BUSYBOX-[TRAP] pc=0000000000000000",
             "[RECENT] cycle=1",
+            "[RETIRE] cycle=1",
             "TEST-[MEM-WATCH] cycle=2",
             "PASS", DONE,
         ]

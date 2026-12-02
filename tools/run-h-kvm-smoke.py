@@ -6,7 +6,7 @@ import re
 import subprocess
 
 
-TRACE_LINE = re.compile(r"\[(?:TRAP|RECENT|MEM-WATCH)\] ")
+TRACE_LINE = re.compile(r"\[(?:TRAP|RECENT|MEM-WATCH|RETIRE)\] ")
 
 
 def main():

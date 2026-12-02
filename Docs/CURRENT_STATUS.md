@@ -77,7 +77,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Supm, Ssnpm | Partial | Directed and ACT4 cases check host U-mode masking, MPRV and the MXR exemption. The [combined tests](TEST_STATUS.md#combined-rv64-verification) cover VS/VU masking, HLV/HSV, HUPMM and the HLVX exemption. The application execution-environment interface for Supm is not verified |
 | Svbare, Sv39, Sstvecd | Present | Existing mode-switch, page-table and trap-vector tests; retain Linux boot as a regression |
 | Svade | Present | The existing Sv39 walker faults when software needs to update PTE A/D bits. The development ACT4 reference uses the same policy |
-| Ssccptr, Sstvala | Review | The [selected ACT4 checks](TEST_STATUS.md#main-memory-and-trap-value-audit) pass for hardware page-table reads and S/U traps. Guest-mode trap values remain untested |
+| Ssccptr, Sstvala | Review | The [selected ACT4 checks](TEST_STATUS.md#main-memory-and-trap-value-audit) pass for hardware page-table reads and S/U traps. The [combined probe](TEST_STATUS.md#supervisor-113-scope) also checks selected guest trap values |
 | Ssu64xl | Present | `sstatus.UXL` exposes 64-bit UXLEN, as used by the Linux userspace |
 | Sscounterenw | Present for tested counters | Directed checks cover `cycle`, `time`, and `instret` with HPM off and programmable-counter access with HPM on |
 | Ss1p13 | Audit | A separate [Supervisor 1.13 and Sha probe](TEST_STATUS.md#supervisor-113-scope) passes 34/34 selected ACT4 files. The default target still declares supervisor 1.12 |
