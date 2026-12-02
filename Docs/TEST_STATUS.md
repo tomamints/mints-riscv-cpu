@@ -1883,11 +1883,13 @@ RVV_SIM=build/rv64-integration/obj/sim RVV_TIMEOUT=5400 bash tools/test-linux-rv
 ```
 
 The older standalone H reference replays **25/25** with the combined
-simulator. Replaying the old non-H/non-V scalar corpus gives **824/851**.
-That replay deliberately keeps its original reference assumptions.
-Some failures are configuration differences, including writable vector
-state in `sstatus`. The rest should not be classified from the aggregate
-count. This mixed replay is not a replacement for a matching reference.
+simulator. The older scalar corpus expects a non-H/non-V reference and
+an external interrupt injection device. A replay with
+`ACT4_EXT_IRQ=1` returned **839/851**, including all **35** interrupt cases.
+The remaining failures were nine S/Sm cases and three PMP instruction-boundary
+cases. This is not a replacement for a matching reference. For example,
+the old reference expects the vector state in `sstatus` to be read-only
+zero.
 
 ### Supervisor 1.13 scope
 

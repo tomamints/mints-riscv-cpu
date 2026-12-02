@@ -2330,7 +2330,7 @@ module core (
 	Addr trace_memory_watch_addr;
 	initial begin
 		recent_trace_enabled = $value$plusargs("TRACE_RECENT_TRAP_PC=%h", recent_trace_trap_pc) != 0;
-		trace_memory_watch_enabled = $value$plusargs("TRACE_RETIRE_MEM_ADDR=%h", trace_memory_watch_addr) != 0;
+		trace_memory_watch_enabled = $value$plusargs("TRACE_MEM_WATCH_ADDR=%h", trace_memory_watch_addr) != 0;
 		recent_trace_dumped = 0;
 		recent_trace_next = 0;
 		recent_trace_count = 0;

@@ -151,7 +151,7 @@ the checkout, with its SHA-256 recorded in the run directory. See
 
 For a diagnostic Verilator invocation, `+TRACE_RECENT_TRAP_PC=<hex>`
 dumps up to 256 recent writeback records on the first trap at the
-specified PC. `+TRACE_RETIRE_MEM_ADDR=<hex>` records retired memory
+specified PC. `+TRACE_MEM_WATCH_ADDR=<hex>` records retired memory
 accesses to a selected virtual address with both address views and
 the transfer data. These options are simulation-only.
 

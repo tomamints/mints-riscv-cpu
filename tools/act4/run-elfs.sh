@@ -47,7 +47,14 @@ if [[ -z ${ACT4_SIM:-} ]]; then
 fi
 sim=${ACT4_SIM:-$out/obj/sim}
 sha256sum "$sim" > "$out/simulator.sha256"
-if [[ -f ${sim%/*}/sim.cfg ]]; then cp "${sim%/*}/sim.cfg" "$out/simulator.cfg"; fi
+if [[ -f ${sim%/*}/sim.cfg ]]; then
+    cp "${sim%/*}/sim.cfg" "$out/simulator.cfg"
+    if [[ ${ACT4_EXT_IRQ:-0} == 1 ]] &&
+       ! grep -Fq ' -DSVCPU_ACT4_EXT_IRQ=1 ' "$out/simulator.cfg"; then
+        echo "This ACT4 fixture requires a simulator built with ACT4_EXT_IRQ=1." >&2
+        exit 2
+    fi
+fi
 boot_flags=()
 if [[ -f $out/simulator.cfg ]] && grep -Fq ' -DSVCPU_EXPERIMENTAL_SHA_STATEEN=1 ' "$out/simulator.cfg"; then
     boot_flags+=('RISCV_CFLAGS=-march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles -DACT4_BOOT_SHA_STATEEN')
