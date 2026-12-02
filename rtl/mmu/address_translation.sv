@@ -81,6 +81,67 @@ module address_translation #(
 `else
 	wire use_gstage = 1'b0;
 `endif
+`ifdef SVCPU_EXPERIMENTAL_H_G_TLB
+	// Cache only a successful VA-to-system-PA mapping for one access type
+	// and permission context. Keep final physical PMP/PMA checks downstream.
+	// A cached read can never authorize a write or an execute-read.
+	typedef struct packed {
+		logic [51:0] vpn;
+		UIntX vsatp_key;
+		UIntX hgatp_key;
+		PmpAccessType access_type;
+		PrivMode priv_mode;
+		logic sum;
+		logic vs_mxr;
+		logic hs_mxr;
+	} GuestTlbKey;
+	typedef struct packed {
+		logic valid;
+		GuestTlbKey key;
+		logic [51:0] ppn;
+	} GuestTlbEntry;
+
+	localparam int GUEST_TLB_ENTRIES = 8;
+	GuestTlbEntry guest_tlb [GUEST_TLB_ENTRIES];
+	logic [$clog2(GUEST_TLB_ENTRIES)-1:0] guest_tlb_next;
+	GuestTlbKey guest_lookup_key, guest_refill_key;
+	logic guest_tlb_hit;
+	Addr guest_tlb_pa;
+	assign guest_lookup_key = '{req_va[63:12], satp, hgatp, req_access_type,
+		req_priv_mode, req_sum, req_mxr, gstage_mxr};
+	assign guest_refill_key = '{pending_va[63:12], pending_satp, pending_hgatp,
+		pending_access_type, pending_priv_mode, pending_sum, pending_mxr, pending_gstage_mxr};
+
+	always_comb begin
+		guest_tlb_hit = 1'b0;
+		guest_tlb_pa = '0;
+		if (state == Idle && req_valid && use_gstage && !flush && !tlb_flush) begin
+			for (int i = 0; i < GUEST_TLB_ENTRIES; i++) begin
+				if (guest_tlb[i].valid && guest_tlb[i].key == guest_lookup_key) begin
+					guest_tlb_hit = 1'b1;
+					guest_tlb_pa = {guest_tlb[i].ppn, req_va[11:0]};
+				end
+			end
+		end
+	end
+
+	always_ff @(posedge clk or negedge rst) begin
+		if (!rst) begin
+			guest_tlb <= '{default: '0};
+			guest_tlb_next <= '0;
+		end else if (tlb_flush) begin
+			// SFENCE and both HFENCE instructions use whole-TLB invalidation.
+			for (int i = 0; i < GUEST_TLB_ENTRIES; i++) guest_tlb[i].valid <= 1'b0;
+			guest_tlb_next <= '0;
+		end else if (!flush && state == PtwWait && pending_gstage && ptw_done && !ptw_fault) begin
+			guest_tlb[guest_tlb_next] <= '{1'b1, guest_refill_key, ptw_pa[63:12]};
+			guest_tlb_next <= guest_tlb_next + 1'b1;
+		end
+	end
+`else
+	wire guest_tlb_hit = 1'b0;
+	wire Addr guest_tlb_pa = '0;
+`endif
 	logic ptw_started;
 
 	Addr result_pa;
@@ -220,6 +281,7 @@ module address_translation #(
 		(
 			!req_needs_ptw ||
 			tlb_hit ||
+			guest_tlb_hit ||
 			ptw_ready
 		);
 
@@ -230,11 +292,13 @@ module address_translation #(
 		(
 			fast_rsp_is_bare ||
 			fast_rsp_is_unsupported ||
-			fast_rsp_is_tlb_hit
+			fast_rsp_is_tlb_hit ||
+			guest_tlb_hit
 		);
 
 	assign fast_rsp_pa =
 		fast_rsp_is_bare ? req_va :
+		guest_tlb_hit ? guest_tlb_pa :
 		fast_rsp_is_tlb_hit ? tlb_pa :
 		'0;
 
@@ -547,13 +611,13 @@ module address_translation #(
 					UInt64'(1);
 
 				if (
-					satp[63:60] == 4'd0 ||
-					req_priv_mode == M
+					!use_gstage && (satp[63:60] == 4'd0 ||
+					req_priv_mode == M)
 				) begin
 					perf_bare_count <=
 						perf_bare_count +
 						UInt64'(1);
-				end else if (satp[63:60] != 4'd8) begin
+				end else if (!use_gstage && satp[63:60] != 4'd8) begin
 					perf_unsupported_mode_count <=
 						perf_unsupported_mode_count +
 						UInt64'(1);
@@ -562,7 +626,7 @@ module address_translation #(
 						perf_lookup_count +
 						UInt64'(1);
 
-					if (tlb_hit) begin
+					if (tlb_hit || guest_tlb_hit) begin
 						perf_hit_count <=
 							perf_hit_count +
 							UInt64'(1);

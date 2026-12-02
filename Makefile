@@ -80,13 +80,22 @@ EXPERIMENTAL_SVINVAL ?= 0
 EXPERIMENTAL_H_BARE ?= 0
 EXPERIMENTAL_H_VS_SV39 ?= 0
 EXPERIMENTAL_H_G_SV39X4 ?= 0
+EXPERIMENTAL_H_VMEM ?= 0
+EXPERIMENTAL_SHA_STATEEN ?= 0
+ifeq ($(EXPERIMENTAL_SHA_STATEEN),1)
+override EXPERIMENTAL_H_VMEM = 1
+endif
+EXPERIMENTAL_H_G_TLB ?= 0
+ifneq ($(filter 1,$(EXPERIMENTAL_H_VMEM) $(EXPERIMENTAL_H_G_TLB)),)
+override EXPERIMENTAL_H_G_SV39X4 = 1
+endif
 ifeq ($(EXPERIMENTAL_H_G_SV39X4),1)
 override EXPERIMENTAL_H_VS_SV39 = 1
 endif
 ifeq ($(EXPERIMENTAL_H_VS_SV39),1)
 override EXPERIMENTAL_H_BARE = 1
 endif
-$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE H_VS_SV39 H_G_SV39X4,\
+$(foreach ext,ZICBOZ ZICBOM SSTC SVINVAL SVNAPOT SVPBMT ZAWRS SSNPM SSCOFPMF ZICCLSM VECTOR_CFG VECTOR_INT VECTOR_LDST VECTOR_FP H_BARE H_VS_SV39 H_G_SV39X4 H_VMEM H_G_TLB SHA_STATEEN,\
   $(if $(filter 1,$(EXPERIMENTAL_$(ext))),\
     $(eval VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_$(ext)=1),\
     $(if $(filter-out 0,$(EXPERIMENTAL_$(ext))),$(error EXPERIMENTAL_$(ext) must be 0 or 1))))
@@ -514,7 +523,7 @@ test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
 .PHONY: build-rv64-h-g-sv39x4-tests
 build-rv64-h-g-sv39x4-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-g-sv39x4
-	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch; do \
+	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp; do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-g-sv39x4/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_g_sv39x4.S -o "$$elf"; \
@@ -527,6 +536,63 @@ test-rv64-h-g-sv39x4: $(SIM) bootrom-build build-rv64-h-g-sv39x4-tests
 	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-g-sv39x4 --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-g-sv39x4 -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-h-vmem-tests
+build-rv64-h-vmem-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-vmem
+	set -e; for name in widths exec exec_sum vs_noexec g_noexec exec_pmp user guest mmode henvcfg; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-vmem/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) \
+		-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_vmem.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+.PHONY: test-rv64-h-vmem
+test-rv64-h-vmem: $(SIM) bootrom-build build-rv64-h-vmem-tests
+	test "$(EXPERIMENTAL_H_VMEM)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-vmem --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-vmem -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-sha-stateen
+test-rv64-sha-stateen: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_SHA_STATEEN)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-sha-stateen
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_sha_stateen.S \
+		-o $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.bin > $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sha-stateen --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-sha-stateen -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+# Single-hart Linux in VS mode, with a separate G-stage monitor.
+H_LINUX_DIR ?= build/h-linux
+H_LINUX_CYCLES ?= 1800000000
+
+$(H_LINUX_DIR)/monitor.elf: tb/sw/h-linux/monitor.S tb/sw/h-linux/monitor.ld
+	mkdir -p "$(dir $@)"
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/h-linux/monitor.ld $< -o $@
+
+$(H_LINUX_DIR)/monitor.bin: $(H_LINUX_DIR)/monitor.elf
+	$(RISCV_OBJCOPY) -O binary $< $@
+
+$(H_LINUX_DIR)/guest.dtb: tb/sw/h-linux/guest.dts
+	mkdir -p "$(dir $@)"
+	$(DTC) -I dts -O dtb -o $@ $<
+
+.PHONY: test-rv64-h-linux
+test-rv64-h-linux: $(SIM) bootrom-build $(H_LINUX_DIR)/monitor.bin $(H_LINUX_DIR)/guest.dtb
+	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1
+	test -f "$(LINUX_IMAGE_BIN)" || { echo "Set LINUX_IMAGE_BIN to a Linux Image with BusyBox autotest"; exit 1; }
+	$(PYTHON) tools/make_linux_ram_hex.py --payload "$(H_LINUX_DIR)/monitor.bin" \
+		--dtb "$(H_LINUX_DIR)/guest.dtb" --dtb-offset 0x3f00000 --size 0x4000000 \
+		--reserve 0x10000:0x1f0000:monitor-workspace \
+		--blob "0x200000:$(LINUX_IMAGE_BIN)" -o "$(H_LINUX_DIR)/ram.hex"
+	DBG_ADDR=$(DBG_ADDR) $(PYTHON) tools/run-h-linux-smoke.py --log "$(H_LINUX_DIR)/uart.log" -- \
+		$(SIM) $(BOOTROM) "$(H_LINUX_DIR)/ram.hex" $(H_LINUX_CYCLES) $(SIM_EXTRA_ARGS)
 
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build

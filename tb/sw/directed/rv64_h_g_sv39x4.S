@@ -8,8 +8,10 @@
 .equ GPA_ROOT,  GPA_BASE + 0x2000
 .equ GPA_MID,   GPA_BASE + 0x3000
 .equ GPA_LEAF,  GPA_BASE + 0x4000
+.equ GPA_ALT,   GPA_BASE + 0x5000
 .equ VS_CODE,   0x40000000
 .equ VS_DATA,   0x40001000
+.equ VS_PTES,   0x40002000
 
 .macro expect reg, val
     li t6, \val
@@ -61,7 +63,12 @@ _start:
     map_phys vs_root, 0xd3, g_leaf, 16
 #endif
     map_phys vs_mid, 0xd3, g_leaf, 24
+#if defined(TEST_cached_vs_remap)
+    map_phys vs_leaf, 0xd7, g_leaf, 32
+    map_phys page_alt, 0xd7, g_leaf, 40
+#else
     map_phys vs_leaf, 0xd3, g_leaf, 32
+#endif
 
 #if !defined(TEST_g_only)
     map_gpa GPA_MID, 1, vs_root, 8
@@ -71,6 +78,9 @@ _start:
     map_gpa GPA_DATA, 0xcb, vs_leaf, 8
 #elif !defined(TEST_vs_fault)
     map_gpa GPA_DATA, 0xc7, vs_leaf, 8
+#endif
+#if defined(TEST_cached_vs_remap)
+    map_gpa GPA_LEAF, 0xc7, vs_leaf, 16
 #endif
     li t0, (1 << 63) | (GPA_ROOT >> 12)
     csrw vsatp, t0
@@ -115,11 +125,29 @@ _start:
     csrw pmpaddr1, t0
     li t0, 0x1f18
     csrw pmpcfg0, t0
+#elif defined(TEST_cached_pmp)
+    /* The first word is accessible. A distinct offset in the same cached
+       page is not. A guest TLB hit must still go through physical PMP. */
+    la t0, page_data
+    addi t0, t0, 8
+    srli t0, t0, 2
+    csrw pmpaddr0, t0
+    li t0, -1
+    csrw pmpaddr1, t0
+    li t0, 0x1f10
+    csrw pmpcfg0, t0
 #endif
 
     li t0, (1 << 23) | (1 << 21) | (1 << 20) | (1 << 13) | (1 << 10) | (1 << 1)
 #if defined(TEST_implicit_fault)
     li t0, 0                   /* Test the M trap bank for an implicit fault. */
+#endif
+#if defined(TEST_cached_vs_remap)
+    /* Delegate the guest store page fault to HS. */
+    li t1, 1 << 15
+    or t0, t0, t1
+#elif defined(TEST_cached_pmp)
+    ori t0, t0, 1 << 5
 #endif
     csrw medeleg, t0
     li t0, 1 << 11
@@ -176,6 +204,24 @@ after_retry:
     la t0, page_data
     ld t1, 0(t0)
     expect t1, 0x4567
+#elif defined(TEST_cached_pmp)
+    expect t0, 5
+    csrr t0, stval
+    expect t0, VS_DATA + 8
+    csrr t0, htval
+    expect t0, 0
+#elif defined(TEST_cached_vs_remap)
+    expect t0, 15
+    csrr t0, stval
+    expect t0, VS_DATA
+    csrr t0, htval
+    expect t0, 0
+    la t0, page_data
+    ld t1, 0(t0)
+    expect t1, 0x1234
+    la t0, page_alt
+    ld t1, 0(t0)
+    expect t1, 0x6478
 #elif defined(TEST_load_fault) || defined(TEST_store_fault) || defined(TEST_vs_fault)
 #if defined(TEST_load_fault)
     expect t0, 21
@@ -284,7 +330,24 @@ guest_payload:
     .space 4094
     .half 0x0013              /* Low half of a 32-bit NOP. */
 #else
-#if defined(TEST_store_fault)
+#if defined(TEST_cached_vs_remap)
+    ld t0, 0(a1)
+    expect t0, 0x1234
+    ld t0, 0(a1)             /* Reuse the successful read translation. */
+    expect t0, 0x1234
+    li t1, VS_PTES
+    li t0, (GPA_ALT >> 2) | 0x43 /* New leaf is readable, not writable. */
+    sd t0, 8(t1)
+    sfence.vma a1, zero
+    ld t0, 0(a1)
+    expect t0, 0x6478
+    sd a2, 0(a1)             /* The cached read must not authorize a store. */
+#elif defined(TEST_cached_pmp)
+    ld t0, 0(a1)
+    expect t0, 0x1234
+    lw t0, 8(a1)             /* Same translation, denied physical offset. */
+    j fail
+#elif defined(TEST_store_fault)
     sd a2, 0(a1)
 #else
     ld s2, 0(a1)
@@ -297,3 +360,7 @@ guest_payload:
 
 .balign 4096
 page_data: .dword 0x1234
+#if defined(TEST_cached_vs_remap)
+.balign 4096
+page_alt: .dword 0x6478
+#endif

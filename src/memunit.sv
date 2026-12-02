@@ -136,6 +136,10 @@ module memunit (
 		logic req_aq;
 		logic req_rl;
 		logic [2:0] req_funct3;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		logic req_hlvx;
+		wire data_hlvx = state == TranslateWait ? req_hlvx : ctrl.hyper_mem == HMEM_EXEC_LOAD;
+`endif
 		logic [2:0] req_offset;
 		logic [3:0] req_size;
 		logic req_crosses_word;
@@ -376,7 +380,11 @@ module memunit (
 			) && (priv_mode != M);
 		assign translation_req_valid = valid && state == TranslateWait;
 		assign translation_rsp_ready = valid && state == TranslateWait;
-		assign translation_access_type = req_needs_write_permission ? PMP_ACCESS_WRITE : PMP_ACCESS_READ;
+		assign translation_access_type =
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			req_hlvx ? PMP_ACCESS_EXEC_READ :
+`endif
+			req_needs_write_permission ? PMP_ACCESS_WRITE : PMP_ACCESS_READ;
 		assign translation_mem_rvalid = membus.rvalid && mem_owner == MemOwnerTranslation;
 		assign data_mem_rvalid = membus.rvalid && mem_owner == MemOwnerData;
 		assign translation_mem_fire = valid && translation_mem_valid && membus.ready;
@@ -506,6 +514,9 @@ module memunit (
 `endif
 			(state == TranslateWait) ? UIntX'(req_size) : UIntX'(access_size_bytes(ctrl.funct3[1:0]));
 		assign data_pmp_access_type =
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			data_hlvx ? PMP_ACCESS_EXEC_READ :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 			cbo_maint ? PMP_ACCESS_READ_OR_WRITE :
 `endif
@@ -523,6 +534,10 @@ module memunit (
 	assign data_pma_split_fault = data_pma_mapped && data_crosses_word &&
 		!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat));
 	assign data_pma_allow =
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		data_hlvx ? ((mmap_is_ram(data_pmp_addr) || mmap_is_rom(data_pmp_addr)) &&
+			!data_pma_split_fault) :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		vector_ram_only ? (mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM &&
 			data_pmp_addr < MMAP_RAM_LIMIT &&
@@ -777,6 +792,9 @@ module memunit (
 				req_aq <= 1'b0;
 				req_rl <= 1'b0;
 				req_funct3 <= '0;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+				req_hlvx <= 1'b0;
+`endif
 				req_offset <= '0;
 				req_size <= '0;
 				req_crosses_word <= 1'b0;
@@ -957,6 +975,9 @@ module memunit (
 							req_aq <= ctrl.funct7[1];
 							req_rl <= ctrl.funct7[0];
 								req_funct3 <= ctrl.funct3;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+								req_hlvx <= ctrl.hyper_mem == HMEM_EXEC_LOAD;
+`endif
 								req_offset <= addr[2:0];
 								req_size <= access_size_bytes(ctrl.funct3[1:0]);
 								req_crosses_word <= !ctrl.is_amo &&

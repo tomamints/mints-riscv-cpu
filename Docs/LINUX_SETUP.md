@@ -1,6 +1,6 @@
 # Linux Setup
 
-MiNTs-CPU has two Linux targets. Both use OpenSBI v1.3.1, Linux 6.12 and a
+MiNTs-CPU has two standard Linux targets. Both use OpenSBI v1.3.1, Linux 6.12 and a
 statically linked BusyBox 1.36.1 initramfs for RV64IMAC / LP64. Prebuilt
 riscv64 floating-point ABI userspace is not suitable for this CPU.
 
@@ -51,6 +51,30 @@ The autotest ends in a sleep loop, not an interactive shell. The wrapper uses
 a 300-million-cycle limit. Use `OPENSBI_CYCLES=0 bash tools/run-linux.sh` for
 an unlimited run. Linux build dependencies and separate stages are described
 in [Rebuild from clean](REBUILD_FROM_CLEAN.md).
+
+## Experimental VS Linux smoke test
+
+This separate Verilator fixture boots the legacy Linux 6.12 BusyBox
+autotest kernel in VS mode with hardware VS-stage Sv39 and G-stage
+Sv39x4. A single-hart test monitor supplies the SBI timer and maps RAM
+and the UART for the guest. It is not a host Linux/KVM setup. The
+normal simulator and DE0-CV boot targets are unchanged.
+
+After building the legacy autotest kernel as above, run:
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-linux EXPERIMENTAL_H_VMEM=1 EXPERIMENTAL_H_G_TLB=1 \
+  OBJ_DIR=build/h-linux-smoke/obj TEST_BUILD_DIR=build/h-linux-smoke/test \
+  H_LINUX_DIR=build/h-linux-smoke \
+  LINUX_IMAGE_BIN=build/external/linux-out/Image-linux-6.12-riscv64-busybox-autotest-initramfs
+```
+
+The command saves `build/h-linux-smoke/uart.log` and succeeds only after
+the monitor reports VS entry and virtual timer injection, Linux switches
+to `riscv_clocksource`, and the guest prints `BUSYBOX-TEST-PASS`. It then prints `H-LINUX-SMOKE-PASS` and stops
+the simulator. For the kernel entry ABI, see the
+[Linux RISC-V boot requirements](https://docs.kernel.org/arch/riscv/boot.html).
 
 ## Build for DE0-CV
 

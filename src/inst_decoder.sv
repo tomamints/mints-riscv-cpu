@@ -8,6 +8,9 @@ module inst_decoder(
 	output InstCtrl ctrl,
 	output UIntX    imm
 	);
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+	wire HyperMemOp hyper_mem = hyper_mem_decode(bits);
+`endif
 	logic [11:0] imm_i_g;
 	assign imm_i_g = bits[31:20];
 	logic [11:0] imm_s_g;
@@ -331,6 +334,9 @@ module inst_decoder(
 `ifdef SVCPU_EXPERIMENTAL_MOP
 						mop ||
 `endif
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+						(hyper_mem != HMEM_NONE) ||
+`endif
 						(f3 != 3'b000 && f3 != 3'b100) || // CSR系
 						(bits == 32'h00000073)        || // ECALL
 						(bits == 32'h00100073)        || // EBREAK
@@ -402,6 +408,9 @@ module inst_decoder(
 		ctrl.funct3 = f3;
 		ctrl.funct7 = f7;
 		ctrl.is_rvc = is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		ctrl.hyper_mem = hyper_mem;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_BITMANIP
 		ctrl.bit_op = bit_op;
 `endif
@@ -503,6 +512,16 @@ module inst_decoder(
 			ctrl.itype = INST_I;
 			ctrl.rwb_en = (f3 != 3'b000);
 			ctrl.is_csr = (f3 != 3'b000);
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			if (hyper_mem != HMEM_NONE) begin
+				ctrl.itype = hyper_mem == HMEM_STORE ? INST_S : INST_I;
+				ctrl.is_load = hyper_mem != HMEM_STORE;
+				ctrl.rwb_en = hyper_mem != HMEM_STORE;
+				ctrl.is_csr = F;
+				ctrl.funct3 = {hyper_mem != HMEM_STORE && bits[20], bits[27:26]};
+				imm = '0;
+			end
+`endif
 `ifdef SVCPU_EXPERIMENTAL_MOP
 			if (mop) begin
 				// MOP writes zero through the existing immediate bypass, not CSR.

@@ -160,6 +160,9 @@ module sv39_ptw #(
 			PMP_ACCESS_READ:  pte_access_perm_fault = !(pte_r || (req_mxr && pte_x));
 			PMP_ACCESS_WRITE: pte_access_perm_fault = !pte_w;
 			PMP_ACCESS_EXEC:  pte_access_perm_fault = !pte_x;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			PMP_ACCESS_EXEC_READ: pte_access_perm_fault = !pte_x;
+`endif
 			default:          pte_access_perm_fault = 1'b1;
 		endcase
 
@@ -264,7 +267,11 @@ module sv39_ptw #(
 			return SV39_FAULT_LOAD_R;
 		end else if (access == PMP_ACCESS_WRITE && !w) begin
 			return SV39_FAULT_STORE_W;
-		end else if (access == PMP_ACCESS_EXEC && !x) begin
+		end else if ((access == PMP_ACCESS_EXEC
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			|| access == PMP_ACCESS_EXEC_READ
+`endif
+		) && !x) begin
 			return SV39_FAULT_FETCH_X;
 		end else if (priv == U && !u) begin
 			return SV39_FAULT_PTE_U;

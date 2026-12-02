@@ -242,8 +242,11 @@ module tlb #(
 			return SV39_FAULT_STORE_W;
 
 		end else if (
-			access_type == PMP_ACCESS_EXEC &&
-			!entry.execute
+			(access_type == PMP_ACCESS_EXEC
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			 || access_type == PMP_ACCESS_EXEC_READ
+`endif
+			 ) && !entry.execute
 		) begin
 			return SV39_FAULT_FETCH_X;
 
@@ -303,7 +306,11 @@ module tlb #(
 				allowed = entry.write;
 			end
 
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			PMP_ACCESS_EXEC, PMP_ACCESS_EXEC_READ: begin
+`else
 			PMP_ACCESS_EXEC: begin
+`endif
 				allowed = entry.execute;
 			end
 

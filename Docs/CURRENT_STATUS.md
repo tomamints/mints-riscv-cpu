@@ -10,6 +10,7 @@ specified in the [board guide](../fpga/de0-cv/soc/README.md).
 | Target | Configuration | End-to-end result |
 |---|---|---|
 | Verilator on Apple M1 through Docker | Legacy simulated platform, 128 MiB RAM | Linux boot and `BUSYBOX-TEST-PASS` |
+| Verilator VS guest (experimental) | Single-hart monitor, Sv39 + Sv39x4, virtual timer | Linux 6.12 switches to `riscv_clocksource` and reaches `BUSYBOX-TEST-PASS`. [Reproduce](LINUX_SETUP.md#experimental-vs-linux-smoke-test) |
 | DE0-CV physical FPGA | 20 MHz, 64 MiB SDRAM, 100 Hz periodic Linux ticks | BusyBox shell, repeated UART commands, CPU/file/zero-data load, sleep and idle recovery |
 | Whisper reference comparison | Historical simulation configurations | Over 61 million compared architectural instructions through BusyBox autotest; not rerun for the final board profile |
 
@@ -83,7 +84,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |
 | Sscofpmf | Experimental | Programmable counters support mode filters, sticky overflow, `scountovf`, and M/S overflow interrupt delivery. See [counter tests](TEST_STATUS.md#experimental-hardware-performance-counters) |
-| Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Partial | [Opt-in Bare-mode guest execution](TEST_STATUS.md#experimental-bare-mode-h), [VS-stage Sv39](TEST_STATUS.md#experimental-vs-stage-sv39-with-g-stage-bare) and [nested G-stage Sv39x4](TEST_STATUS.md#experimental-nested-vsg-stage-sv39x4) pass 10/10, 4/4 and 11/11 directed tests in Verilator, Spike and Sail. HLV/HLVX/HSV, remaining extensions, and full Sha validation are not present |
+| Sha (H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa) | Partial | [Opt-in Bare-mode guest execution](TEST_STATUS.md#experimental-bare-mode-h), [VS-stage Sv39](TEST_STATUS.md#experimental-vs-stage-sv39-with-g-stage-bare) and [nested G-stage Sv39x4](TEST_STATUS.md#experimental-nested-vsg-stage-sv39x4) pass 10/10, 4/4 and 11/11 directed tests in Verilator, Spike and Sail. [Guest memory instructions and combined translation cache](TEST_STATUS.md#experimental-hlvhlvxhsv) and [state-enable CSRs](TEST_STATUS.md#experimental-sha-state-enable-csrs) are opt-in. Full Sha and FPGA H validation are not established |
 
 The experimental [integrated scalar ACT4 configuration](TEST_STATUS.md#integrated-scalar-act4)
 combines the existing scalar extensions in one simulator and passes 726/729.

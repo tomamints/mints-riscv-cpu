@@ -115,11 +115,16 @@ module csrunit (
 		VSCAUSE_ADDR = 12'h242, VSTVAL_ADDR = 12'h243, VSIP_ADDR = 12'h244,
 		HSTATUS_ADDR = 12'h600, HEDELEG_ADDR = 12'h602,
 		HIDELEG_ADDR = 12'h603, HIE_ADDR = 12'h604, HTIMEDELTA_ADDR = 12'h605,
-		HCOUNTEREN_ADDR = 12'h606, HGEIE_ADDR = 12'h607, HTVAL_ADDR = 12'h643,
+		HCOUNTEREN_ADDR = 12'h606, HGEIE_ADDR = 12'h607, HENVCFG_ADDR = 12'h60a,
+		HTVAL_ADDR = 12'h643,
 		HIP_ADDR = 12'h644, HVIP_ADDR = 12'h645, HTINST_ADDR = 12'h64a,
 		HGEIP_ADDR = 12'he12,
 		MTINST_ADDR = 12'h34a, MTVAL2_ADDR = 12'h34b;
-	localparam UIntX H_STATUS_MASK = UIntX'(64'h0070_01c0); // VTSR, VTW, VTVM, SPVP, SPV, GVA
+	localparam UIntX H_STATUS_MASK = UIntX'(64'h0070_01c0) // VTSR, VTW, VTVM, SPVP, SPV, GVA
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		| (UIntX'(1) << 9) // HU
+`endif
+		;
 	localparam UIntX H_VSXL = UIntX'(2) << 32;
 	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff);
 	localparam UIntX H_MSTATUS_MASK = (UIntX'(1) << 39) | (UIntX'(1) << 38); // MPV, GVA
@@ -136,6 +141,15 @@ module csrunit (
 	UIntX hgatp, htval, mtval2, htinst, mtinst;
 `endif
 	UIntX hstatus, hedeleg, hideleg, htimedelta, hvip;
+	logic henvcfg_fiom;
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+	localparam logic [11:0] MSTATEEN0 = 12'h30c, MSTATEEN3 = 12'h30f,
+		HSTATEEN0 = 12'h60c, HSTATEEN3 = 12'h60f,
+		SSTATEEN0 = 12'h10c, SSTATEEN3 = 12'h10f;
+	localparam UIntX STATEEN_SE = UIntX'(1) << 63, STATEEN_ENVCFG = UIntX'(1) << 62;
+	logic [3:0] mstateen_se, hstateen_se;
+	logic mstateen_envcfg, hstateen_envcfg;
+`endif
 	UInt32 hcounteren;
 	UIntX vsstatus, vstvec, vsscratch, vsepc, vscause, vstval;
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
@@ -471,14 +485,32 @@ module csrunit (
 		|| csr_addr == HGATP
 `endif
 		)));
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+	wire stateen_s_bank = csr_addr inside {[SSTATEEN0:SSTATEEN3]};
+	wire stateen_h_bank = csr_addr inside {[HSTATEEN0:HSTATEEN3]};
+	wire [1:0] stateen_index = csr_addr[1:0];
+	wire stateen_envcfg = csr_addr == SENVCFG || csr_addr == HENVCFG_ADDR;
+	wire expt_stateen_illegal = is_wsc && mode != M &&
+		(((stateen_s_bank || stateen_h_bank) && !mstateen_se[stateen_index]) ||
+		 (stateen_envcfg && !mstateen_envcfg));
+	wire stateen_vs_denied = is_wsc && !expt_stateen_illegal &&
+		((stateen_s_bank && !hstateen_se[stateen_index]) ||
+		 (csr_addr == SENVCFG && !hstateen_envcfg));
+`else
+	wire expt_stateen_illegal = 1'b0;
+	wire stateen_vs_denied = 1'b0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 	wire h_csr_denied = is_wsc && csr_implemented && !expt_write_readonly_csr &&
 		(csr_addr[9:8] == 2'b10 || (mode == U && csr_addr[9:8] == 2'b01));
 	wire h_counter_denied = is_wsc && !csr_write_en && !zicntr_denied_S &&
 		(csr_addr == CYCLE || csr_addr == TIME || csr_addr == INSTRET || csr_is_hpmcounter) &&
 		(!hcounteren[csr_addr[4:0]] || (mode == U && zicntr_denied_U));
-	wire expt_virtual_instruction = guest_active &&
-		(h_csr_denied || h_counter_denied || is_hfence ||
+	wire expt_virtual_instruction = guest_active && !expt_stateen_illegal &&
+		(h_csr_denied || h_counter_denied || is_hfence || stateen_vs_denied ||
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		ctrl.hyper_mem != HMEM_NONE ||
+`endif
 		(mode == S && ((is_sret && hstatus[22]) ||
 			(is_wfi && hstatus[21] && !mstatus[21]) ||
 			(hstatus[20] && (is_sfence_vma || (is_wsc && csr_addr == SATP))))) ||
@@ -545,7 +577,19 @@ module csrunit (
 
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 	// MPRV/MPV affect the data view, never the instruction-fetch view.
-	wire guest_data = guest_active || (mode == M && mstatus_mprv && mstatus[39] && mstatus_mpp != M);
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+	wire hyper_access = valid && ctrl.hyper_mem != HMEM_NONE;
+	// Current execution remains HS, M or U. Only this explicit access
+	// borrows the guest context, regardless of MPRV/MPV/MPP.
+	wire expt_hmem_priv = hyper_access && mode == U && !hstatus[9];
+`else
+	wire expt_hmem_priv = 1'b0;
+`endif
+	wire guest_data = guest_active || (mode == M && mstatus_mprv && mstatus[39] && mstatus_mpp != M)
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		|| hyper_access
+`endif
+		;
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 	assign satp_value = guest_data ? vsatp : satp;
 	assign fetch_satp_value = guest_active ? vsatp : satp;
@@ -578,6 +622,7 @@ module csrunit (
 	assign sstatus_sum = guest_data ? vsstatus[18] : mstatus[18];
 	assign sstatus_mxr = mstatus[19] || (guest_data && vsstatus[19]);
 `else
+	wire expt_hmem_priv = 1'b0;
 	assign satp_value = satp;
 	assign sstatus_sum = mstatus[18];
 	assign sstatus_mxr = mstatus[19];
@@ -624,7 +669,11 @@ module csrunit (
 
 	PrivMode mstatus_mpp;
 	assign mstatus_mpp = PrivMode'(mstatus[12:11]);
-	assign mem_priv_mode = (mode == M && mstatus_mprv) ? mstatus_mpp : mode;
+	assign mem_priv_mode =
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		hyper_access ? (hstatus[8] ? S : U) :
+`endif
+		(mode == M && mstatus_mprv) ? mstatus_mpp : mode;
 
 	PrivMode mstatus_spp;
 	assign mstatus_spp = (mstatus[8]) ? S : U;
@@ -747,7 +796,7 @@ module csrunit (
 
 	//Exception
 	logic raise_expt;
-	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_instruction || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout || expt_virtual_instruction || expt_guest_wfi);
+	assign raise_expt = valid && (expt_info.valid || expt_unimplemented_csr || expt_vector_instruction || expt_write_readonly_csr || expt_csr_priv_violation || expt_zicntr_priv || expt_trap_return_priv || expt_tvm_priv || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout || expt_virtual_instruction || expt_guest_wfi || expt_hmem_priv || expt_stateen_illegal);
 	UIntX expt_cause ;
 	always_comb begin
 		if(expt_info.valid) begin
@@ -758,7 +807,7 @@ module csrunit (
 		end else if (expt_virtual_instruction) begin
 			expt_cause = H_VIRTUAL_INSTRUCTION;
 `endif
-		end else if (expt_guest_wfi || expt_unimplemented_csr || expt_vector_instruction || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
+		end else if (expt_hmem_priv || expt_guest_wfi || expt_stateen_illegal || expt_unimplemented_csr || expt_vector_instruction || expt_fp_off || expt_fp_rm || expt_translation_priv || expt_stimecmp_priv || expt_cbo_priv || expt_wrs_timeout) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
 		end else if (expt_write_readonly_csr) begin
 			expt_cause = ILLEGAL_INSTRUCTION;
@@ -941,6 +990,17 @@ module csrunit (
 				;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: rdata = hstatus;
+			HENVCFG_ADDR: rdata = UIntX'(henvcfg_fiom);
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+			12'h30c, 12'h30d, 12'h30e, 12'h30f: rdata =
+				(mstateen_se[stateen_index] ? STATEEN_SE : '0) |
+				(csr_addr == MSTATEEN0 && mstateen_envcfg ? STATEEN_ENVCFG : '0);
+			12'h60c, 12'h60d, 12'h60e, 12'h60f: rdata =
+				(mstateen_se[stateen_index] && hstateen_se[stateen_index] ? STATEEN_SE : '0) |
+				(csr_addr == HSTATEEN0 && mstateen_envcfg && hstateen_envcfg ? STATEEN_ENVCFG : '0);
+			// No user state in this profile is controlled by sstateen.
+			12'h10c, 12'h10d, 12'h10e, 12'h10f: rdata = '0;
+`endif
 			HEDELEG_ADDR: rdata = hedeleg;
 			HIDELEG_ADDR: rdata = hideleg;
 			HCOUNTEREN_ADDR: rdata = UIntX'(hcounteren);
@@ -1053,6 +1113,14 @@ module csrunit (
 			SATP : wmask = SATP_WMASK;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: wmask = H_STATUS_MASK;
+			HENVCFG_ADDR: wmask = UIntX'(1);
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+			12'h30c, 12'h30d, 12'h30e, 12'h30f: wmask = STATEEN_SE |
+				(csr_addr == MSTATEEN0 ? STATEEN_ENVCFG : '0);
+			12'h60c, 12'h60d, 12'h60e, 12'h60f: wmask =
+				(mstateen_se[stateen_index] ? STATEEN_SE : '0) |
+				(csr_addr == HSTATEEN0 && mstateen_envcfg ? STATEEN_ENVCFG : '0);
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 			HGATP, HTVAL_ADDR, MTVAL2_ADDR, HTINST_ADDR, MTINST_ADDR: wmask = '1;
 `endif
@@ -1235,6 +1303,13 @@ module csrunit (
 			mtinst <= '0;
 `endif
 			hstatus <= H_VSXL;
+			henvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+			mstateen_se <= '0;
+			hstateen_se <= '0;
+			mstateen_envcfg <= 1'b0;
+			hstateen_envcfg <= 1'b0;
+`endif
 			hedeleg <= '0;
 			hideleg <= '0;
 			hcounteren <= '0;
@@ -1618,6 +1693,18 @@ module csrunit (
 							MSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata);
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 							HSTATUS_ADDR: hstatus <= wdata;
+							// FENCE already orders both memory and I/O.
+							HENVCFG_ADDR: henvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+							12'h30c, 12'h30d, 12'h30e, 12'h30f: begin
+								mstateen_se[stateen_index] <= wdata[63];
+								if (csr_addr == MSTATEEN0) mstateen_envcfg <= wdata[62];
+							end
+							12'h60c, 12'h60d, 12'h60e, 12'h60f: begin
+								if (mstateen_se[stateen_index]) hstateen_se[stateen_index] <= wdata[63];
+								if (csr_addr == HSTATEEN0 && mstateen_envcfg) hstateen_envcfg <= wdata[62];
+							end
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4
 							HGATP: begin
 								// WARL Bare/Sv39x4, 16 KiB root, VMIDLEN=0.
@@ -1762,6 +1849,10 @@ module csrunit (
 		input logic [11:0] addr
 	);
 		begin
+`ifdef SVCPU_EXPERIMENTAL_SHA_STATEEN
+			if (addr inside {[MSTATEEN0:MSTATEEN3], [HSTATEEN0:HSTATEEN3],
+				[SSTATEEN0:SSTATEEN3]}) return 1'b1;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_FP_STATE
 			if (csr_is_fp(addr)) begin
 				return 1'b1;
@@ -1832,7 +1923,7 @@ module csrunit (
 					VSSTATUS_ADDR, VSIE_ADDR, VSTVEC_ADDR, VSSCRATCH_ADDR, VSEPC_ADDR,
 					VSCAUSE_ADDR, VSTVAL_ADDR, VSIP_ADDR, VSATP, HSTATUS_ADDR,
 					HEDELEG_ADDR, HIDELEG_ADDR, HIE_ADDR, HTIMEDELTA_ADDR, HCOUNTEREN_ADDR,
-					HGEIE_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP,
+					HGEIE_ADDR, HENVCFG_ADDR, HTVAL_ADDR, HIP_ADDR, HVIP_ADDR, HTINST_ADDR, HGATP,
 					HGEIP_ADDR, MTINST_ADDR, MTVAL2_ADDR,
 `endif
 					CYCLE,

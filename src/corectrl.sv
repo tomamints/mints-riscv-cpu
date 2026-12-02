@@ -472,6 +472,24 @@ package corectrl;
 	endfunction
 `endif
 
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+	typedef enum logic [1:0] { HMEM_NONE, HMEM_LOAD, HMEM_EXEC_LOAD, HMEM_STORE } HyperMemOp;
+
+	function automatic HyperMemOp hyper_mem_decode(input Inst bits);
+		if (bits[6:0] != OP_SYSTEM || bits[14:12] != 3'b100 || bits[31:28] != 4'b0110)
+			return HMEM_NONE;
+		if (bits[25])
+			return bits[11:7] == 5'd0 ? HMEM_STORE : HMEM_NONE;
+		case (bits[24:20])
+			5'd0: return HMEM_LOAD;
+			5'd1: return bits[27:26] != 2'd3 ? HMEM_LOAD : HMEM_NONE;
+			5'd3: return (bits[27:26] == 2'd1 || bits[27:26] == 2'd2) ?
+				HMEM_EXEC_LOAD : HMEM_NONE;
+			default: return HMEM_NONE;
+		endcase
+	endfunction
+`endif
+
 	typedef struct packed{
 		InstType itype; //命令の形式
 		logic rwb_en;   //レジスタに書き込むかどうか
@@ -484,6 +502,9 @@ package corectrl;
 		logic is_csr;   //CSR命令である
 		logic is_amo;   //AMO instruction
 		logic is_rvc;
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		HyperMemOp hyper_mem;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_CFG
 		logic is_vset;
 `endif

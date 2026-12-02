@@ -1693,12 +1693,10 @@ For the ordinary VS-stage load page fault, the test accepts either zero
 or the permitted transformed LD in `htinst`. It checks the required
 pseudoinstruction exactly for the implicit G-stage fault.
 
-This implementation uses a serialized walk per translation path and
-does not cache combined translations. It implements VMIDLEN=0, uses
-the existing fault-on-clear-A/D policy and treats PBMT as disabled for
-nested walks. HLV/HLVX/HSV, guest OS boot, FPGA verification and full
-H/Sha conformance are not established. `misa.H` stays clear, and this
-option is off in the default and DE0-CV builds.
+The walker is serialized on each translation path. It implements VMIDLEN=0,
+uses the existing fault-on-clear-A/D policy, and treats PBMT as disabled for
+nested walks. Combined translations need the separate opt-in described below.
+`misa.H` stays clear, and both options are off in the default and DE0-CV builds.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -1707,8 +1705,78 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_BUILD_DIR=build/h-g/test TEST_OUT=build/h-g/results
 ```
 
-The 11 ELFs in `build/h-g/test/rv64-h-g-sv39x4` can be passed to
-the same Spike and Sail commands as the Bare-mode fixtures.
+The ELFs in `build/h-g/test/rv64-h-g-sv39x4` can be passed to
+the same Spike and Sail commands as the Bare-mode fixtures. A twelfth
+fixture, `cached_vs_remap`, primes a data translation, rewrites the guest
+PTE, then checks that `SFENCE.VMA` exposes the new physical page and that
+a cached read never authorizes a store. It passes in Verilator with and
+without the combined TLB, as well as in Spike and Sail. The
+`cached_pmp` fixture checks that a hit for a different offset on the
+same page still goes through physical PMP. Verilator confirms a data
+TLB hit and the expected access fault, with Spike and Sail agreeing on
+the fault.
+
+### Experimental HLV/HLVX/HSV
+
+`EXPERIMENTAL_H_VMEM=1` lets M, HS and HU-enabled U software explicitly
+load from or store to guest memory without entering V=1. `hstatus.SPVP`
+selects the effective guest privilege. `HLVX` checks execute permission
+at both page-table stages and read plus execute permission at physical
+PMP. Failures are still reported as load faults. `henvcfg.FIOM` is
+available with experimental H. The existing conservative FENCE
+implementation already orders both memory and I/O.
+
+The nine HLV/HLVX/HSV ELFs cover widths, sign extension, byte lanes,
+stage-specific permissions, PMP, SUM, HU and guest-mode rejection.
+They pass in Verilator, Spike and Sail 0.16. The separate `henvcfg`
+read/write fixture also passes in Verilator, Spike and Sail 0.16.
+For Sail, use state-enable CSRs off for the base H build, or run the
+fixture compiled for the opt-in state-enable build that sets
+`mstateen0.ENVCFG` first.
+
+### Experimental combined translation cache
+
+`EXPERIMENTAL_H_G_TLB=1` enables a separate eight-entry cache on each
+translation path. It remembers successful 4 KiB VA-to-system-PA
+translations, keyed by the VS/G roots, access type, effective
+privilege, SUM and MXR. Physical protection checks still run on hits.
+Guest-context changes and translation fences invalidate the cache.
+Superpages are cached as individual 4 KiB slices.
+
+For the same `cached_vs_remap` ELF on the same simulator memory model,
+combined caching reduced completion from **2,301 to 1,465 cycles** with
+**206** retired instructions in both configurations. This is a directed
+microbenchmark, not a Linux performance or FPGA timing result.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-h-vmem test-rv64-h-g-sv39x4 test-rv64-h-vs-sv39 test-rv64-h-bare \
+  EXPERIMENTAL_H_VMEM=1 EXPERIMENTAL_H_G_TLB=1 OBJ_DIR=build/h-cached/obj \
+  TEST_BUILD_DIR=build/h-cached/test TEST_OUT=build/h-cached/results
+```
+
+The [experimental VS Linux smoke test](LINUX_SETUP.md#experimental-vs-linux-smoke-test)
+uses the same translation path.
+
+### Experimental Sha state-enable CSRs
+
+`EXPERIMENTAL_SHA_STATEEN=1` adds the four RV64 M, H and S state-enable
+registers. M can grant H/S access to each bank. H controls guest access
+to the S bank and `senvcfg`. Unsupported state bits read as zero. The
+gating fixture checks reserved bits, independent banks, and that an M
+denial gives an illegal instruction while an H denial gives a virtual
+instruction. It passes in Verilator, Spike and Sail 0.16.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 test-rv64-sha-stateen EXPERIMENTAL_SHA_STATEEN=1 \
+  EXPERIMENTAL_H_G_TLB=1 OBJ_DIR=build/sha/obj \
+  TEST_BUILD_DIR=build/sha/test TEST_OUT=build/sha/results
+```
+
+The integrated opt-in build passes 38 directed tests across the H bare,
+VS-stage, nested translation, guest-memory and state-enable suites. This
+does not establish full H/Sha conformance or FPGA operation with H.
 
 ## Main-memory and trap-value audit
 

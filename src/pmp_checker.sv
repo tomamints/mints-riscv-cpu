@@ -68,6 +68,10 @@ module pmp_checker #(
                 PMP_ACCESS_READ:  permission_ok = pmpcfg0[pmp_index*8 + 0];
                 PMP_ACCESS_WRITE: permission_ok = pmpcfg0[pmp_index*8 + 1];
                 PMP_ACCESS_EXEC:  permission_ok = pmpcfg0[pmp_index*8 + 2];
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+                PMP_ACCESS_EXEC_READ:
+                    permission_ok = pmpcfg0[pmp_index*8 + 2] && pmpcfg0[pmp_index*8];
+`endif
                 PMP_ACCESS_READ_OR_WRITE: permission_ok = CBO_MANAGEMENT && (|pmpcfg0[pmp_index*8 +: 2]);
                 default:          permission_ok = 1'b0;
             endcase

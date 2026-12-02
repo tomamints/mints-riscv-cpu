@@ -357,6 +357,9 @@ module core (
 		exs_inst_bits[19:15];
 	logic [4:0] exs_rs2_addr;
 	assign exs_rs2_addr =
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+		(exs_ctrl.hyper_mem == HMEM_LOAD || exs_ctrl.hyper_mem == HMEM_EXEC_LOAD) ? 5'd0 :
+`endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
 		(inst_is_vint(exs_ctrl) && !vector_is_strided(exs_ctrl.vector_int_op, exs_inst_bits)) ? 5'd0 :
 `endif
@@ -1381,7 +1384,11 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 			mems_vector_mem ? vector_element_addr :
 `endif
-			(mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE) ?
+			(mems_ctrl.is_amo || inst_cbo(mems_ctrl) != CBO_NONE
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			 || mems_ctrl.hyper_mem != HMEM_NONE
+`endif
+			) ?
 			memq_rdata.rs1_data : memq_rdata.alu_result;
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 		logic [1:0] mem_pointer_mask;
@@ -1576,7 +1583,7 @@ module core (
 		);
 
 
-	// FENCE orders all memory and I/O in every mode, including U-mode FIOM.
+	// FENCE orders all memory and I/O in every mode, including U-mode and guest FIOM.
 	// FENCE.I also redirects and invalidates the I-cache when it leaves MEM.
 	assign mems_fence_wait =
 		mems_valid &&

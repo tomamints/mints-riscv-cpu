@@ -20,12 +20,23 @@ package eei;
 	typedef logic signed [31:0] SInt32;
 	typedef logic signed [63:0] SInt64;
 
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+	typedef enum logic [2:0] {
+		PMP_ACCESS_READ = 3'd0,
+		PMP_ACCESS_WRITE = 3'd1,
+		PMP_ACCESS_EXEC = 3'd2,
+		PMP_ACCESS_READ_OR_WRITE = 3'd3,
+		// Load whose translation needs X and whose final PA needs R and X.
+		PMP_ACCESS_EXEC_READ = 3'd4
+	} PmpAccessType;
+`else
 	typedef enum logic [1:0] {
 		PMP_ACCESS_READ  = 2'b00,
 		PMP_ACCESS_WRITE = 2'b01,
 		PMP_ACCESS_EXEC  = 2'b10,
 		PMP_ACCESS_READ_OR_WRITE = 2'b11
 	} PmpAccessType;
+`endif
 
 	// One PMP entry decoded to lower/upper byte bounds by
 	// pmp_region_decode (once per core, shared by every pmp_checker).
