@@ -2308,6 +2308,51 @@ module core (
 		wbq_rready = 1;
 	end
 
+`ifndef SYNTHESIS
+	// A bounded history is useful for rare redirects during long Linux boots.
+	// +TRACE_RECENT_TRAP_PC=<hex> dumps only on the first matching trap.
+	typedef struct packed {
+		UInt64 cycle;
+		Addr pc;
+		Inst bits;
+		logic trap;
+		logic rd_we;
+		logic [4:0] rd;
+		UIntX rd_data;
+		UIntX ra, sp;
+	} recent_trace_t;
+	recent_trace_t recent_trace [256];
+	logic recent_trace_enabled, recent_trace_dumped;
+	Addr recent_trace_trap_pc;
+	logic [7:0] recent_trace_next;
+	int unsigned recent_trace_count;
+	initial begin
+		recent_trace_enabled = $value$plusargs("TRACE_RECENT_TRAP_PC=%h", recent_trace_trap_pc) != 0;
+		recent_trace_dumped = 0;
+		recent_trace_next = 0;
+		recent_trace_count = 0;
+	end
+	always @(posedge clk) begin
+		if (recent_trace_enabled && !recent_trace_dumped && wbs_valid) begin
+			recent_trace[recent_trace_next] = '{debug_cycle, wbs_pc, wbs_inst_bits,
+				wbq_rdata.raise_trap, retire_rd_we, retire_rd_addr, retire_rd_data,
+				regfile[1], regfile[2]};
+			recent_trace_next = recent_trace_next + 8'd1;
+			if (recent_trace_count < 256) recent_trace_count = recent_trace_count + 1;
+			if (wbq_rdata.raise_trap && wbs_pc == recent_trace_trap_pc) begin
+				for (int unsigned older = recent_trace_count; older > 0; older--) begin
+					recent_trace_t record;
+					record = recent_trace[recent_trace_next - 8'(older)];
+					$display("[RECENT] cycle=%0d pc=%h inst=%h trap=%b rd_we=%b rd=%0d rd_data=%h ra=%h sp=%h",
+						record.cycle, record.pc, record.bits, record.trap, record.rd_we,
+						record.rd, record.rd_data, record.ra, record.sp);
+				end
+				recent_trace_dumped = 1;
+			end
+		end
+	end
+`endif
+
 	always_ff @(posedge clk) begin
 `ifndef SYNTHESIS
 		if ($test$plusargs("TRACE_RETIRE") && architectural_retire) begin
