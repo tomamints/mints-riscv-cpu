@@ -1880,15 +1880,19 @@ tests start from reset and explicitly test refusal as well as permission.
 The [combined Linux fixture](LINUX_SETUP.md#kvm-and-rvv-on-the-same-simulator)
 can use the same executable.
 
-The combined simulator replayed the vector integer **822/822**, the
-additional SEW=64 **9/9**, the vector FP **167/167**, and the available
-three-width memory replay **930/930**. The Linux RVV workload also passed
-compiler-generated arithmetic, two-task vector-context switching and
-signal return on that configuration. Ordinary Linux reached
-`BUSYBOX-TEST-PASS` on the same executable used for the Linux RVV
-workload, the KVM vector-context test, and the KVM Linux guest boot
-through `BUSYBOX-TEST-PASS` and `KVM-GUEST-SMOKE-PASS`. To run the RVV workload using
-the same executable rather than building a vector-only simulator:
+After the frontend fix, simulator builds with the combined profile replayed
+the vector integer **822/822**, the additional SEW=64 **9/9**, the vector FP
+**167/167**, the Zvfhmin probe **2/2**, and the vector memory fixtures
+**930/930** for EEW 8/16/64 and **310/310** for EEW 32. These are pinned
+replays, not an exhaustive vector conformance suite.
+
+An earlier combined-profile executable also passed ordinary Linux,
+Linux RVV compiler-generated arithmetic, two-task vector-context switching,
+signal return and the KVM vector-context and Linux guest boot checks. The
+[KVM smoke test](LINUX_SETUP.md#experimental-linux-kvm-smoke-test) separately
+records the fix verification using the image that originally failed. To
+run the RVV workload using a combined executable rather than building a
+vector-only simulator:
 
 ```sh
 RVV_SIM=build/rv64-integration/obj/sim RVV_TIMEOUT=5400 bash tools/test-linux-rvv.sh
@@ -1911,6 +1915,10 @@ priority. It reported **37 passed, 0 failed, 4 skipped** and **145/145**
 passing assertions on the combined simulator with the frontend fix.
 The four skips depend on guest external interrupt lines (`GEILEN=0`).
 This result does not establish full H or RVA23 conformance.
+
+The separate trap-return group (`TRET` only, not the complete Damo
+exceptions suite) also passed **19/19** cases and **68/68** assertions
+on the repaired combined simulator.
 
 ```sh
 DAMO_H_IRQ_SIM=build/rv64-integration/obj/sim bash tools/test-damo-h-interrupts.sh
