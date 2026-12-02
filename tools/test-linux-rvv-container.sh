@@ -4,6 +4,7 @@ set -euo pipefail
 : "${OUT:?Set OUT to an isolated run directory}"
 out=$(realpath "$OUT")
 jobs=${JOBS:-5}
+sim=${RVV_SIM:-$out/obj/sim}
 riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -Wall -Wextra -Werror \
     -ffreestanding -fno-stack-protector -msmall-data-limit=0 -mno-relax \
     -nostdlib -static -no-pie -Wl,-e,_start \
@@ -12,7 +13,7 @@ riscv64-linux-gnu-readelf -h -A "$out/init" > "$out/init-elf.txt"
 
 if [[ ${1:-} == --reuse-build ]]; then
     test -s "$out/Image" && test -s "$out/fw_jump.bin" &&
-        test -x "$out/obj/sim" && test -x "$out/kernel/usr/gen_init_cpio"
+        test -x "$sim" && test -x "$out/kernel/usr/gen_init_cpio"
 else
     src=/sources/linux-6.12
     work=$(mktemp -d /tmp/mints-rvv.XXXXXX)
@@ -55,8 +56,12 @@ else
         git -C "$work/opensbi" checkout -q --detach FETCH_HEAD
         make -C "$work/opensbi" PLATFORM=generic CROSS_COMPILE=riscv64-unknown-elf- -j"$jobs"
         cp "$work/opensbi/build/platform/generic/firmware/"fw_jump.{bin,elf} "$out/"
-        make -j"$jobs" build EXPERIMENTAL_VECTOR_FP=1 OBJ_DIR="$OUT/obj" \
-            DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8 OPT_FAST=-O3 OPT_SLOW=-O2
+        if [[ -z ${RVV_SIM:-} ]]; then
+            make -j"$jobs" build EXPERIMENTAL_VECTOR_FP=1 OBJ_DIR="$OUT/obj" \
+                DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8 OPT_FAST=-O3 OPT_SLOW=-O2
+        else
+            test -x "$sim"
+        fi
     ) > "$out/simulator-build.log" 2>&1 &
     sim_job=$!
 
@@ -87,16 +92,16 @@ python3 tools/make_linux_ram_hex.py --payload "$out/fw_jump.bin" --dtb "$dtb" \
     --dtb-offset 0x7f00000 --size 0x8000000 --reserve 0x2200000:0x10000:opensbi-fdt-copy \
     --blob "0x200000:$out/Image" --blob "0x3000000:$out/initramfs.cpio" \
     -o "$out/platform/opensbi_ram.hex" >> "$out/image-build.log" 2>&1
-sha256sum "$out"/{Image,init,initramfs.cpio,fw_jump.bin} "$dtb" > "$out/artifacts.sha256"
+sha256sum "$out"/{Image,init,initramfs.cpio,fw_jump.bin} "$dtb" "$sim" > "$out/artifacts.sha256"
 
 echo "Booting the Linux RVV userspace test"
-timeout --kill-after=5 "${RVV_TIMEOUT:-1800}" python3 -u - "$out" <<'PY'
+timeout --kill-after=5 "${RVV_TIMEOUT:-1800}" python3 -u - "$out" "$sim" <<'PY'
 from pathlib import Path
 import subprocess
 import sys
 
 out = Path(sys.argv[1])
-cmd = [out / "obj/sim", out / "platform/bootrom_linux.hex", out / "platform/opensbi_ram.hex", "0"]
+cmd = [sys.argv[2], out / "platform/bootrom_linux.hex", out / "platform/opensbi_ram.hex", "0"]
 expected = {
     b"RVV-DISCOVERY-PASS vlenb=16",
     b"RVV-C-WORKLOAD-PASS lengths=12",

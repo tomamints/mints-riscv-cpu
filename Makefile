@@ -14,6 +14,31 @@ RISCV_GCC ?= $(RISCV_PREFIX)gcc
 RISCV_OBJCOPY ?= $(RISCV_PREFIX)objcopy
 RISCV_CFLAGS ?= -march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles
 DTC ?= dtc
+EXPERIMENTAL_RVA23_INTEGRATION ?= 0
+ifeq ($(EXPERIMENTAL_RVA23_INTEGRATION),1)
+# One simulator to exercise the combined implementation. This is not an ISA
+# profile declaration. Linux discovery stays in the individual test DTBs.
+override CACHE_BLOCK_BYTES = 64
+override SIM_RAM_BOUNDED = 1
+override EXPERIMENTAL_BITMANIP = 1
+override EXPERIMENTAL_MOP = 1
+override EXPERIMENTAL_ZFA = 1
+override EXPERIMENTAL_ZICBOM = 1
+override EXPERIMENTAL_ZICBOZ = 1
+override EXPERIMENTAL_ZAWRS = 1
+override EXPERIMENTAL_SSNPM = 1
+override EXPERIMENTAL_SSTC = 1
+override EXPERIMENTAL_SVINVAL = 1
+override EXPERIMENTAL_SVNAPOT = 1
+override EXPERIMENTAL_SVPBMT = 1
+override EXPERIMENTAL_SSCOFPMF = 1
+override EXPERIMENTAL_ZICCLSM = 1
+override EXPERIMENTAL_VECTOR_FP = 1
+override EXPERIMENTAL_H_KVM = 1
+override EXPERIMENTAL_SHA_STATEEN = 1
+else ifneq ($(EXPERIMENTAL_RVA23_INTEGRATION),0)
+$(error EXPERIMENTAL_RVA23_INTEGRATION must be 0 or 1)
+endif
 CACHE_BLOCK_BYTES ?= 32
 DCACHE_LINE_COUNT ?= 128
 DCACHE_STORE_BUFFER_DEPTH ?= 4
@@ -453,11 +478,12 @@ test-rv32si: test-suite
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
 	set -e; for name in mconfigptr hpm_s hpm_u mip_seip minstret compressed_mtval fence_i stvec remw_zero pmp_upper_bank pmp_lock_csrs pmp_lock_access zicond zicond_illegal fetch_pma_bare fetch_pma_sv39 \
-		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward scounterenw; do \
+		data_pma_bare data_pma_sv39 ptw_pma sie_alias xret_mprv csr_views minstret_forward scounterenw priv_xlen; do \
 		elf=$(TEST_BUILD_DIR)/rv64-directed/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-DEXPECT_ZICBOM=$(EXPERIMENTAL_ZICBOM) -DEXPECT_ZICBOZ=$(EXPERIMENTAL_ZICBOZ) \
 			-DEXPECT_SSTC=$(EXPERIMENTAL_SSTC) -DEXPECT_SSNPM=$(EXPERIMENTAL_SSNPM) -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) -DEXPECT_SSCOFPMF=$(EXPERIMENTAL_SSCOFPMF) \
+			-DEXPECT_H_BARE=$(EXPERIMENTAL_H_BARE) -DEXPECT_H_G_SV39X4=$(EXPERIMENTAL_H_G_SV39X4) \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_arch.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
@@ -527,7 +553,7 @@ test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
 .PHONY: build-rv64-h-g-sv39x4-tests
 build-rv64-h-g-sv39x4-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-g-sv39x4
-	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp $(if $(filter 1,$(EXPERIMENTAL_SVINVAL)),retry_hinval); do \
+	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault vstval pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp $(if $(filter 1,$(EXPERIMENTAL_SVINVAL)),retry_hinval); do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-g-sv39x4/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_g_sv39x4.S -o "$$elf"; \
@@ -544,7 +570,7 @@ test-rv64-h-g-sv39x4: $(SIM) bootrom-build build-rv64-h-g-sv39x4-tests
 .PHONY: build-rv64-h-vmem-tests
 build-rv64-h-vmem-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-vmem
-	set -e; for name in widths exec exec_sum vs_noexec g_noexec exec_pmp user guest mmode henvcfg; do \
+	set -e; for name in widths exec exec_sum vs_noexec g_noexec exec_pmp user guest mmode henvcfg $(if $(filter 1,$(EXPERIMENTAL_SSNPM)),ssnpm_vs ssnpm_vu ssnpm_hu ssnpm_hlvx); do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-vmem/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) \
@@ -558,6 +584,18 @@ test-rv64-h-vmem: $(SIM) bootrom-build build-rv64-h-vmem-tests
 	test "$(EXPERIMENTAL_H_VMEM)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-vmem --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-vmem -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-h-cbo
+test-rv64-h-cbo: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_ZICBOM):$(EXPERIMENTAL_ZICBOZ)" = 1:1:1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-cbo
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei_zicbom_zicboz -mabi=lp64 -nostdlib -mno-relax \
+		-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) -DCACHE_BLOCK_BYTES=$(CACHE_BLOCK_BYTES) \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_cbo.S -o $(TEST_BUILD_DIR)/rv64-h-cbo/guest.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-cbo/guest.elf $(TEST_BUILD_DIR)/rv64-h-cbo/guest.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-cbo/guest.bin > $(TEST_BUILD_DIR)/rv64-h-cbo/guest.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-cbo --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-cbo -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-h-sstc
 test-rv64-h-sstc: $(SIM) bootrom-build
@@ -1146,7 +1184,7 @@ sim:
 build:
 	mkdir -p $(OBJ_DIR)
 	$(VERILATOR) --cc $(VERILATOR_DEFINES) -f $(FILELIST) $(VECTOR_INT_RTL) --exe $(TB) --top-module $(TOP) --Mdir $(OBJ_DIR)
-	make -C $(OBJ_DIR) -f V$(TOP).mk
+	$(MAKE) -C $(OBJ_DIR) -f V$(TOP).mk
 	mv $(OBJ_DIR)/V$(TOP) $(OBJ_DIR)/$(SIM_NAME)
 	$(call sim_cfg_record,$(OBJ_DIR),plain)
 	@echo "✅ Build complete. Run simulation with: make run"

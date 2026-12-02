@@ -7,6 +7,15 @@ revision=${ACT4_REVISION:-98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924}
 simulator=${VERILATOR_IMAGE:-mints-linux-verilator:5.046}
 jobs=${JOBS:-4}
 timeout=${TEST_TIMEOUT:-10}
+sim_override=
+if [[ -n ${ACT4_SIM:-} ]]; then
+    sim_path=$(realpath "$ACT4_SIM")
+    if [[ $sim_path != "$repo/"* || ! -x $sim_path ]]; then
+        echo "ACT4_SIM must point to an executable simulator inside this checkout." >&2
+        exit 2
+    fi
+    sim_override=${sim_path#"$repo/"}
+fi
 
 replay=
 if [[ $# -eq 2 && $1 == --replay ]]; then
@@ -61,11 +70,19 @@ external_irq=$(fixture_flag ACT4_EXT_IRQ external-irq)
 svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
 sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
 zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
-if [[ $profile == rv64hprobe ]]; then zicclsm=1; fi
+if [[ $profile == rv64hprobe || $profile == rv64sha113probe ]]; then zicclsm=1; fi
+if [[ $profile == rv64sha113probe ]]; then
+    sscofpmf=1
+    svpbmt=1
+    if [[ -z $sim_override ]]; then
+        echo "rv64sha113probe requires ACT4_SIM from EXPERIMENTAL_RVA23_INTEGRATION=1." >&2
+        exit 2
+    fi
+fi
 
 default_cache_block_bytes=32
 case "$profile" in
-    rv64scalar|rv64rva23dev|rv64rva23scalar) default_cache_block_bytes=64 ;;
+    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113probe) default_cache_block_bytes=64 ;;
 esac
 cache_block_bytes=${CACHE_BLOCK_BYTES:-$default_cache_block_bytes}
 if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
@@ -79,6 +96,7 @@ fixed_suites=
 case "$profile" in
     rv64imac) default_suites=all ;;
     rv64hprobe) fixed_suites=Sv,Svinval ;;
+    rv64sha113probe) fixed_suites=S,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
     rv64vls32audit) fixed_suites=Vls32 ;;
@@ -127,9 +145,9 @@ if [[ -n $fixed_suites ]]; then
     default_suites=$fixed_suites
     if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
-if [[ $svpbmt == 1 && $default_suites != all ]]; then default_suites+=,Svpbmt; fi
-if [[ $sscofpmf == 1 && $default_suites != all ]]; then default_suites+=,Zihpm,Sscofpmf; fi
-if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe ]]; then default_suites+=,Zicclsm; fi
+if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113probe ]]; then default_suites+=,Svpbmt; fi
+if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113probe ]]; then default_suites+=,Zihpm,Sscofpmf; fi
+if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113probe ]]; then default_suites+=,Zicclsm; fi
 if [[ $profile == rv64zvbbprobe ]]; then
     if [[ ! ${ACT4_SUITES:-$default_suites} =~ ^Zvbb(8|16|32|64)(,Zvbb(8|16|32|64))*$ ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
@@ -225,6 +243,11 @@ if [[ -z $replay ]]; then
                 cp /act4/tests/priv/Svinval/Svinval_H_sv39x4_inval-00.S \
                    /act4/tests/priv/Svinval/Svinval_H_Svinval_hstatus_vtvm-00.S "$selected/priv/Svinval/"
                 act_args+=(--test-dir "$selected")
+            elif [[ $3 == rv64sha113probe ]]; then
+                source=/work/sha113-source
+                mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
+                ln -s /act4/tests/env "$source/env"
+                act_args+=(--enable-experimental-extensions --test-dir "$source")
             elif [[ $3 == rv64vls32probe ]]; then
                 mise exec -- uv run testgen testplans -o /work/vls-source --jobs "$1" --extensions Vls32
                 selected=/work/vls-selected
@@ -339,6 +362,7 @@ printf '%s\n' "$generation_status" > "$out/generation-exit"
 printf '%s\n' "$timeout" > "$out/test-timeout"
 simulation_status=0
 docker run --rm --init -e ACT4_OUT="$relative" -e ACT4_PROFILE="$profile" -e ACT4_JOBS="$jobs" -e TEST_TIMEOUT="$timeout" \
+    -e ACT4_SIM="$sim_override" \
     -e CACHE_BLOCK_BYTES="$cache_block_bytes" -e ACT4_EXT_IRQ="$external_irq" -e ACT4_SVPBMT="$svpbmt" -e ACT4_SSCOFPMF="$sscofpmf" -e ACT4_ZICCLSM="$zicclsm" -v "$repo:/repo" -w /repo "$simulator" bash tools/act4/run-elfs.sh || simulation_status=$?
 printf '%s\n' "$simulation_status" > "$out/simulation-exit"
 echo "ACT4 generation exit=$generation_status, MiNTs simulation exit=$simulation_status"

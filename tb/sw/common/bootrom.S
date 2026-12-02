@@ -12,6 +12,13 @@
     .section .text
     .globl _start
 _start:
+#ifdef ACT4_BOOT_SHA_STATEEN
+    /* Old reference fixtures do not configure state-enable CSRs. Set
+       the fixture's starting permissions before entering the ELF. */
+    li      t0, (1 << 63) | (1 << 62)
+    csrw    0x30c, t0
+    csrw    0x60c, t0
+#endif
     li      t0, RAM_BASE_ADDR
     jr      t0
 1:

@@ -6,6 +6,8 @@
 .equ VS_CODE,    0x40000000
 .equ VS_DATA,    VS_CODE + 4096
 .equ PATTERN,    0x88776655fffefc80
+.equ TAG7,       0xaa00000000000000
+.equ TAG16,      0xbeef000000000000
 
 .macro expect reg, val
     li t6, \val
@@ -58,7 +60,7 @@ _start:
     map_phys g_mid, 1, g_root, 4096
     map_phys g_leaf, 1, g_mid, 0
     map_phys guest_code, 0xdb, g_leaf, 0
-#if defined(TEST_exec) || defined(TEST_exec_sum) || defined(TEST_exec_pmp) || defined(TEST_vs_noexec)
+#if defined(TEST_exec) || defined(TEST_exec_sum) || defined(TEST_exec_pmp) || defined(TEST_vs_noexec) || defined(TEST_ssnpm_hlvx)
     map_phys page_data, 0x59, g_leaf, 8 /* G X-only. */
 #else
     map_phys page_data, 0xd7, g_leaf, 8
@@ -68,12 +70,16 @@ _start:
     map_phys vs_leaf, 0xd3, g_leaf, 32
     map_gpa 0x3000, 1, vs_root, 8
     map_gpa 0x4000, 1, vs_mid, 0
+#if defined(TEST_ssnpm_vu)
+    map_gpa 0, 0x5b, vs_leaf, 0
+#else
     map_gpa 0, 0x4b, vs_leaf, 0
+#endif
 #if defined(TEST_exec_sum)
     map_gpa 0x1000, 0x59, vs_leaf, 8 /* VS X-only and U=1. */
-#elif defined(TEST_exec) || defined(TEST_g_noexec) || defined(TEST_exec_pmp)
+#elif defined(TEST_exec) || defined(TEST_g_noexec) || defined(TEST_exec_pmp) || defined(TEST_ssnpm_hlvx)
     map_gpa 0x1000, 0x49, vs_leaf, 8 /* VS X-only and U=0. */
-#elif defined(TEST_user)
+#elif defined(TEST_user) || defined(TEST_ssnpm_vu) || defined(TEST_ssnpm_hu)
     map_gpa 0x1000, 0xd7, vs_leaf, 8
 #else
     map_gpa 0x1000, 0xc7, vs_leaf, 8
@@ -89,6 +95,24 @@ _start:
     hfence.gvma zero, zero
     hfence.vvma zero, zero
 
+#if defined(TEST_ssnpm_vs) || defined(TEST_ssnpm_hlvx)
+    li t0, 2 << 32
+    csrw henvcfg, t0
+    li t1, 1 << 32          /* Reserved PMM must not select a fourth mode. */
+    csrw henvcfg, t1
+    csrr t1, henvcfg
+    srli t1, t1, 32
+    andi t1, t1, 3
+    li t2, 1
+    beq t1, t2, fail
+    csrw henvcfg, t0        /* WARL may choose any legal readback. */
+    csrr t1, henvcfg
+    expect t1, (2 << 32)
+#elif defined(TEST_ssnpm_vu)
+    li t0, 3 << 32
+    csrw senvcfg, t0
+#endif
+
 #if defined(TEST_mmode)
     li a1, VS_DATA
     li t0, 1 << 8
@@ -101,7 +125,7 @@ _start:
     j pass
 #endif
 
-    li t0, (1 << 22) | (1 << 21) | (1 << 13) | (1 << 8) | (1 << 5) | (1 << 2)
+    li t0, (1 << 22) | (1 << 21) | (1 << 13) | (1 << 10) | (1 << 8) | (1 << 5) | (1 << 2)
     csrw medeleg, t0
     li t0, 1 << 11
     csrw mstatus, t0
@@ -188,6 +212,59 @@ user_denied:
     expect s2, PATTERN
     ecall
     j fail
+#elif defined(TEST_ssnpm_vs)
+    li a1, TAG7 | VS_DATA
+    hlv.d s2, (a1)
+    expect s2, PATTERN
+    hsv.d s2, (a1)
+    li t0, 0x180
+    csrw hstatus, t0
+    li t0, 0x100
+    csrs sstatus, t0
+    li t0, VS_CODE
+    csrw sepc, t0
+    sret
+#elif defined(TEST_ssnpm_vu)
+    li a1, TAG16 | VS_DATA
+    csrwi hstatus, 0        /* HS HLV uses senvcfg for effective VU. */
+    hlv.d s2, (a1)
+    expect s2, PATTERN
+    li t0, 0x80
+    csrw hstatus, t0
+    csrw sstatus, zero
+    li t0, VS_CODE
+    csrw sepc, t0
+    sret
+#elif defined(TEST_ssnpm_hu)
+    li t0, (2 << 48) | (1 << 9)
+    csrw hstatus, t0
+    li t1, (1 << 48) | (1 << 9)
+    csrw hstatus, t1
+    csrr t1, hstatus
+    srli t1, t1, 48
+    andi t1, t1, 3
+    li t2, 1
+    beq t1, t2, fail
+    csrw hstatus, t0
+    csrr t1, hstatus
+    srli t1, t1, 48
+    expect t1, 2
+    li a1, TAG7 | VS_DATA
+    csrw sstatus, zero
+    la t0, user_hupmm
+    csrw sepc, t0
+    sret
+user_hupmm:
+    hlv.d s2, (a1)
+    expect s2, PATTERN
+    ecall
+    j fail
+#elif defined(TEST_ssnpm_hlvx)
+    hlvx.hu s2, (a1)
+    expect s2, 0xfc80
+    li a1, TAG7 | VS_DATA
+    hlvx.hu s2, (a1)        /* A tag is not removed by HLVX. */
+    j fail
 #elif defined(TEST_guest)
     li t0, 0x180
     csrw hstatus, t0
@@ -219,6 +296,19 @@ host_trap:
 user_exit:
     expect t0, 8
     expect s0, 1
+#elif defined(TEST_ssnpm_vs) || defined(TEST_ssnpm_vu) || defined(TEST_ssnpm_hu)
+#if defined(TEST_ssnpm_vs)
+    expect t0, 10
+#else
+    expect t0, 8
+#endif
+    expect s2, PATTERN
+#elif defined(TEST_ssnpm_hlvx)
+    expect t0, 13
+    csrr t0, stval
+    expect t0, (TAG7 | VS_DATA)
+    csrr t0, htval
+    expect t0, 0
 #elif defined(TEST_guest)
     expect t0, 22
     csrr t0, sepc
@@ -277,7 +367,12 @@ vs_mid: .zero 4096
 vs_leaf: .zero 4096
 .balign 4096
 guest_code:
+#if defined(TEST_ssnpm_vs) || defined(TEST_ssnpm_vu)
+    ld s2, 0(a1)
+    ecall
+#else
     hlv.d s2, (a1)
+#endif
 1:  j 1b
 .balign 4096
 page_data:

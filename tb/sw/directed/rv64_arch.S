@@ -29,6 +29,41 @@ readonly_write:
     csrw 0xf15, zero
     j fail
 
+#elif defined(TEST_priv_xlen)
+    /* Fixed RV64 MXL, SXL and UXL. Unchanged by an unsupported write. */
+    csrr s4, misa
+    srli t0, s4, 62
+    li t1, 2
+    bne t0, t1, fail
+    li t0, 3 << 62
+    csrc misa, t0
+    csrr t0, misa
+    bne t0, s4, fail
+    li t0, 0xf << 32
+    csrc mstatus, t0
+    csrr t0, mstatus
+    srli t0, t0, 32
+    andi t0, t0, 0xf
+    li t1, 0xa
+    bne t0, t1, fail
+    li t0, -1
+    csrw pmpaddr0, t0
+    csrwi pmpcfg0, 31
+    li t0, 1 << 11
+    csrw mstatus, t0
+    la t0, check_sxl
+    csrw mepc, t0
+    mret
+check_sxl:
+    li t0, 1 << 32
+    csrw sstatus, t0
+    csrr t0, sstatus
+    srli t0, t0, 32
+    andi t0, t0, 0xf
+    li t1, 2
+    bne t0, t1, fail
+    j pass
+
 #elif defined(TEST_hpm_s) || defined(TEST_hpm_u)
     /* An unimplemented slot has a zero M-mode view and no enable bits. */
 #if EXPECT_SSCOFPMF
@@ -70,7 +105,7 @@ hpm_read:
     li t0, -1
     csrw medeleg, t0
     csrr t1, medeleg
-    li t0, 0xb3ff
+    li t0, 0xb3ff | (EXPECT_H_BARE * 0x00400400) | (EXPECT_H_G_SV39X4 * 0x00b00000)
     bne t0, t1, fail
 
     li t0, 0x22

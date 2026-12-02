@@ -1,0 +1,52 @@
+"""Check that the Linux smoke monitor rejects missing or reordered milestones."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+MONITOR = Path(__file__).with_name("run-h-kvm-smoke.py")
+API = "MINTS-KVM: /dev/kvm API 12"
+HOST = "KVM-HOST-SMOKE-PASS"
+VECTOR = "KVM-VECTOR-CONTEXT-PASS"
+BOOT = "KVM-GUEST-BOOT-BEGIN"
+GUEST = "BUSYBOX-TEST-PASS"
+DONE = "KVM-GUEST-SMOKE-PASS"
+
+
+class SmokeMonitorTest(unittest.TestCase):
+    def run_markers(self, lines, *flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            return subprocess.run([
+                sys.executable, str(MONITOR), "--log", str(Path(tmp) / "uart.log"),
+                *flags, "--", sys.executable, "-c", f"print({chr(10).join(lines)!r})",
+            ], capture_output=True, text=True)
+
+    def test_complete(self):
+        self.assertEqual(self.run_markers([API, HOST, BOOT, GUEST, DONE]).returncode, 0)
+        self.assertEqual(self.run_markers([API, HOST, VECTOR, BOOT, GUEST, DONE], "--vector").returncode, 0)
+
+    def test_host_only(self):
+        self.assertEqual(self.run_markers([API, HOST], "--host-only").returncode, 0)
+        self.assertEqual(self.run_markers([API, HOST], "--host-only", "--vector").returncode, 1)
+
+    def test_incomplete_or_reordered(self):
+        for lines, args in [
+            ([HOST, BOOT, GUEST, DONE], ()),
+            ([API, HOST, GUEST, BOOT, DONE], ()),
+            ([API, HOST, BOOT, DONE], ()),
+            ([API, HOST, BOOT, GUEST, DONE], ("--vector",)),
+            ([API, HOST, VECTOR, BOOT, "Kernel panic", GUEST, DONE], ("--vector",)),
+            ([API, HOST, BOOT, "Oops [#1]", GUEST, DONE], ()),
+        ]:
+            with self.subTest(lines=lines, args=args):
+                self.assertEqual(self.run_markers(lines, *args).returncode, 1)
+
+    def test_plain_linux(self):
+        self.assertEqual(self.run_markers([GUEST], "--plain-linux").returncode, 0)
+        self.assertEqual(self.run_markers([DONE], "--plain-linux").returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

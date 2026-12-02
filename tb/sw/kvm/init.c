@@ -195,6 +195,119 @@ static void step(long cpu, struct kvm_run *run)
     }
 }
 
+#ifdef KVM_RVV
+struct rvv_state {
+    _Alignas(16) unsigned char regs[512];
+    unsigned long vstart, vl, vtype, vcsr;
+};
+_Static_assert(offsetof(struct rvv_state, vcsr) == 536, "Assembly layout");
+extern const unsigned char kvm_vector_guest_start[], kvm_vector_guest_end[];
+extern unsigned long rvv_vlenb(void);
+extern long rvv_spawn(int (*worker)(long), void *stack_top, long arg);
+extern void rvv_exchange(const struct rvv_state *, struct rvv_state *,
+                         volatile unsigned *, const volatile unsigned *, unsigned, unsigned);
+static _Alignas(16) unsigned char vector_stack[16384];
+static volatile unsigned vector_phase;
+
+static void seed_vector(struct rvv_state *s, unsigned tag)
+{
+    for (unsigned i = 0; i < sizeof(s->regs); ++i)
+        s->regs[i] = (unsigned char)(tag * 53 + 7 * i + (i >> 8));
+    s->vstart = 2;
+    s->vl = 16;
+    s->vtype = 0xc0;   /* e8,m1,ta,ma */
+    s->vcsr = tag;
+}
+
+static void check_vector(const char *stage, const struct rvv_state *want,
+                         const struct rvv_state *got)
+{
+    for (unsigned i = 0; i < sizeof(want->regs); ++i)
+        if (want->regs[i] != got->regs[i])
+            fail(stage, i);
+    if (want->vstart != got->vstart || want->vl != got->vl ||
+        want->vtype != got->vtype || want->vcsr != got->vcsr)
+        fail(stage, 512);
+}
+
+static int host_vector_worker(long unused)
+{
+    (void)unused;
+    struct rvv_state want, got;
+    if (rvv_vlenb() != 16) fail("host vlenb", 0);
+    seed_vector(&want, 3);
+    /* No syscall while vector state is live. Linux discards it on syscalls. */
+    rvv_exchange(&want, &got, &vector_phase, &vector_phase, 1, 2);
+    check_vector("host vector context", &want, &got);
+    return 0;
+}
+
+static void check_mmio(long cpu, struct kvm_run *run, unsigned char token)
+{
+    step(cpu, run);
+    if (run->mmio.phys_addr != UART || !run->mmio.is_write ||
+        run->mmio.len != 1 || run->mmio.data[0] != token)
+        fail("vector guest MMIO token", run->mmio.data[0]);
+}
+
+static void test_kvm_vector(long kvm, long run_size)
+{
+    enum { TEST_PAGE = 4096, VECTOR_DATA_OFFSET = 1024 };
+    struct {
+        long vm, cpu;
+        char *ram;
+        struct kvm_run *run;
+        struct rvv_state want;
+    } probe[2];
+    unsigned long size = (unsigned long)kvm_vector_guest_end -
+                         (unsigned long)kvm_vector_guest_start;
+    if (size > VECTOR_DATA_OFFSET) fail("guest vector payload size", size);
+    for (unsigned n = 0; n < 2; ++n) {
+        probe[n].vm = must("create vector VM", kio(kvm, KVM_CREATE_VM, 0));
+        probe[n].ram = (char *)map(TEST_PAGE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+        struct kvm_userspace_memory_region reg = {
+            .guest_phys_addr = RAM_BASE, .memory_size = TEST_PAGE,
+            .userspace_addr = (unsigned long)probe[n].ram,
+        };
+        must("vector memslot", kio(probe[n].vm, KVM_SET_USER_MEMORY_REGION, (long)&reg));
+        for (unsigned long i = 0; i < size; ++i)
+            probe[n].ram[i] = kvm_vector_guest_start[i];
+        seed_vector(&probe[n].want, n + 1);
+        for (unsigned i = 0; i < sizeof(probe[n].want.regs); ++i)
+            probe[n].ram[VECTOR_DATA_OFFSET + i] = (char)probe[n].want.regs[i];
+        probe[n].cpu = must("vector vCPU", kio(probe[n].vm, KVM_CREATE_VCPU, 0));
+        probe[n].run = (struct kvm_run *)map(run_size, MAP_SHARED, probe[n].cpu);
+        set_core(probe[n].cpu, KVM_REG_RISCV_CORE_REG(regs.pc), RAM_BASE);
+        set_core(probe[n].cpu, KVM_REG_RISCV_CORE_REG(regs.a0), 'A' + n);
+        set_core(probe[n].cpu, KVM_REG_RISCV_CORE_REG(regs.a1), RAM_BASE + VECTOR_DATA_OFFSET);
+        set_core(probe[n].cpu, KVM_REG_RISCV_CORE_REG(regs.a2), n + 1);
+    }
+
+    long worker = must("clone host vector worker",
+        rvv_spawn(host_vector_worker, vector_stack + sizeof(vector_stack), 0));
+    while (vector_phase != 1) asm volatile("" ::: "memory");
+    check_mmio(probe[0].cpu, probe[0].run, 'A');
+    check_mmio(probe[1].cpu, probe[1].run, 'B');
+    check_mmio(probe[0].cpu, probe[0].run, 'a');
+    check_mmio(probe[1].cpu, probe[1].run, 'b');
+    vector_phase = 2;
+    int status;
+    long waited = sys(__NR_wait4, worker, (long)&status, 0, 0, 0, 0);
+    if (waited != worker || status)
+        fail("join host vector worker", waited != worker ? waited : status);
+
+    for (unsigned n = 0; n < 2; ++n) {
+        const char *p = probe[n].ram + VECTOR_DATA_OFFSET + sizeof(probe[n].want.regs);
+        check_vector("guest vector context", &probe[n].want, (const struct rvv_state *)p);
+        must("unmap vector vCPU", sys(__NR_munmap, (long)probe[n].run, run_size, 0, 0, 0, 0));
+        must("close vector vCPU", sys(__NR_close, probe[n].cpu, 0, 0, 0, 0, 0));
+        must("close vector VM", sys(__NR_close, probe[n].vm, 0, 0, 0, 0, 0));
+        must("unmap vector RAM", sys(__NR_munmap, (long)probe[n].ram, TEST_PAGE, 0, 0, 0, 0));
+    }
+    say("KVM-VECTOR-CONTEXT-PASS\n");
+}
+#endif
+
 void _start(void)
 {
     say("MINTS-KVM: host init\n");
@@ -232,6 +345,9 @@ void _start(void)
     must("unmap probe vCPU", sys(__NR_munmap, (long)run, run_size, 0, 0, 0, 0));
     must("close probe vCPU", sys(__NR_close, cpu, 0, 0, 0, 0, 0));
     must("close probe VM", sys(__NR_close, vm, 0, 0, 0, 0, 0));
+#ifdef KVM_RVV
+    test_kvm_vector(kvm, run_size);
+#endif
     vm = must("KVM_CREATE_VM for Linux", kio(kvm, KVM_CREATE_VM, 0));
     must("KVM_SET_USER_MEMORY_REGION for Linux",
          kio(vm, KVM_SET_USER_MEMORY_REGION, (unsigned long)&region));

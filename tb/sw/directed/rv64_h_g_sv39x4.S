@@ -91,7 +91,7 @@ _start:
     map_gpa GPA_CODE, 0xcb, vs_leaf, 0
 #if defined(TEST_split_fetch)
     map_gpa GPA_DATA, 0xcb, vs_leaf, 8
-#elif !defined(TEST_vs_fault)
+#elif !defined(TEST_vs_fault) && !defined(TEST_vstval)
     map_gpa GPA_DATA, 0xc7, vs_leaf, 8
 #endif
 #if defined(TEST_cached_vs_remap)
@@ -164,6 +164,10 @@ _start:
 #elif defined(TEST_cached_pmp)
     ori t0, t0, 1 << 5
 #endif
+#if defined(TEST_vstval)
+    li t1, 1 << 13
+    csrw hedeleg, t1
+#endif
     csrw medeleg, t0
     li t0, 1 << 11
     csrw mstatus, t0
@@ -195,6 +199,18 @@ host:
 #if defined(TEST_vs_fault)
     csrwi htval, 7              /* An ordinary VS-stage fault clears this. */
 #endif
+#if defined(TEST_vstval)
+    csrwi htval, 7              /* The delegated VS trap must not touch HS state. */
+    la t2, guest_trap
+    la t1, guest_payload
+    sub t2, t2, t1
+    li t1, VS_CODE
+    add t2, t2, t1
+    csrw vstvec, t2
+    csrr t1, vstvec
+    bne t1, t2, fail
+    csrwi vstval, 7
+#endif
     csrw sepc, t0
     li a2, 0x4567
     sret
@@ -213,7 +229,14 @@ host_trap:
     sret
 after_retry:
 #endif
-#if defined(TEST_nested) || defined(TEST_g_only) || defined(TEST_retry)
+#if defined(TEST_vstval)
+    expect t0, 10              /* Only the guest handler's ECALL reaches HS. */
+    expect s2, 0x57
+    csrr t0, vstval
+    expect t0, VS_DATA
+    csrr t0, htval
+    expect t0, 0
+#elif defined(TEST_nested) || defined(TEST_g_only) || defined(TEST_retry)
     expect t0, 10
     expect s2, 0x1234
     la t0, page_data
@@ -345,7 +368,23 @@ guest_payload:
     .space 4094
     .half 0x0013              /* Low half of a 32-bit NOP. */
 #else
-#if defined(TEST_cached_vs_remap)
+#if defined(TEST_vstval)
+    ld s2, 0(a1)
+    j .
+.balign 4
+guest_trap:
+    csrr t0, scause
+    li t1, 13
+    bne t0, t1, .
+    csrr t0, stval
+    bne t0, a1, .
+    csrr t0, sepc
+    li t1, VS_CODE
+    bne t0, t1, .
+    li s2, 0x57
+    ecall
+    j .
+#elif defined(TEST_cached_vs_remap)
     ld t0, 0(a1)
     expect t0, 0x1234
     ld t0, 0(a1)             /* Reuse the successful read translation. */

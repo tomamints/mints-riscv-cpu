@@ -74,13 +74,13 @@ for which a related facility exists but the profile guarantee is unproven.
 | Zicbom, Zicboz | Experimental | Write-through D-cache maintenance, block zeroing, and M/S environment CSR controls. Directed tests and the [development ACT4 slice](TEST_STATUS.md#rva23-development-slice) check memory effects and trap behavior |
 | Zicbop | Present as ignored hints | The three prefetch encodings pass ACT4 and do not initiate memory accesses in this implementation |
 | Zkt | Review | The [scalar retirement timing regression](TEST_STATUS.md#scalar-zkt-timing-regression) checks the effect of different operands in Verilator. This is not a complete proof or a hardware claim |
-| Supm, Ssnpm | Partial | The non-H Ssnpm RTL masks explicit U-mode data addresses for PMLEN=7 or 16. Directed and ACT4 cases check privilege, MPRV and the MXR exemption. The application execution-environment interface for Supm and H-mode cases remain unverified |
+| Supm, Ssnpm | Partial | Directed and ACT4 cases check host U-mode masking, MPRV and the MXR exemption. The [combined tests](TEST_STATUS.md#combined-rv64-verification) cover VS/VU masking, HLV/HSV, HUPMM and the HLVX exemption. The application execution-environment interface for Supm is not verified |
 | Svbare, Sv39, Sstvecd | Present | Existing mode-switch, page-table and trap-vector tests; retain Linux boot as a regression |
 | Svade | Present | The existing Sv39 walker faults when software needs to update PTE A/D bits. The development ACT4 reference uses the same policy |
 | Ssccptr, Sstvala | Review | The [selected ACT4 checks](TEST_STATUS.md#main-memory-and-trap-value-audit) pass for hardware page-table reads and S/U traps. Guest-mode trap values remain untested |
 | Ssu64xl | Present | `sstatus.UXL` exposes 64-bit UXLEN, as used by the Linux userspace |
 | Sscounterenw | Present for tested counters | Directed checks cover `cycle`, `time`, and `instret` with HPM off and programmable-counter access with HPM on |
-| Ss1p13 | Missing as a target | The current ACT4 target declares supervisor version 1.12. Audit the 1.13 requirements and move the declaration only with matched coverage |
+| Ss1p13 | Audit | A separate [Supervisor 1.13 and Sha probe](TEST_STATUS.md#supervisor-113-scope) passes 34/34 selected ACT4 files. The default target still declares supervisor 1.12 |
 | Svinval, Svnapot | Experimental | SINVAL.VMA uses the conservative full TLB flush path. Legal 64 KiB NAPOT leaves are installed one 4 KiB slice at a time. ACT4 checks translation, reserved PTEs and S-mode TVM behavior |
 | Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |

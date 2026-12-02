@@ -45,7 +45,14 @@ if [[ -z ${ACT4_SIM:-} ]]; then
         EXPERIMENTAL_SSNPM="$rva23extra" EXPERIMENTAL_SVPBMT="$svpbmt" EXPERIMENTAL_SSCOFPMF="${ACT4_SSCOFPMF:-0}" \
         EXPERIMENTAL_ZICCLSM="${ACT4_ZICCLSM:-0}" SIM_RAM_BOUNDED="$bounded" ACT4_EXT_IRQ="${ACT4_EXT_IRQ:-0}" > "$out/rtl-build.log" 2>&1
 fi
-make bootrom-build TEST_BUILD_DIR="$out/boot"
-python3 tools/run_riscv_tests.py "${ACT4_SIM:-$out/obj/sim}" "$elfs" -r \
+sim=${ACT4_SIM:-$out/obj/sim}
+sha256sum "$sim" > "$out/simulator.sha256"
+if [[ -f ${sim%/*}/sim.cfg ]]; then cp "${sim%/*}/sim.cfg" "$out/simulator.cfg"; fi
+boot_flags=()
+if [[ -f $out/simulator.cfg ]] && grep -Fq ' -DSVCPU_EXPERIMENTAL_SHA_STATEEN=1 ' "$out/simulator.cfg"; then
+    boot_flags+=('RISCV_CFLAGS=-march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles -DACT4_BOOT_SHA_STATEEN')
+fi
+make bootrom-build TEST_BUILD_DIR="$out/boot" "${boot_flags[@]}"
+python3 tools/run_riscv_tests.py "$sim" "$elfs" -r \
     --rom "$out/boot/bootrom.hex" -o "$out/results" -t "${TEST_TIMEOUT:-10}" \
     --jobs "${ACT4_JOBS:-4}" --require-pass-marker

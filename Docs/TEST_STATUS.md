@@ -1823,6 +1823,92 @@ This probe checks a selected subset of the architecture. It does not
 establish full H, Sha, or RVA23S64 conformance, hardware KVM operation,
 or FPGA operation with H. The DUT does not advertise H in `misa`.
 
+## Combined RV64 verification
+
+`EXPERIMENTAL_RVA23_INTEGRATION=1` builds one opt-in simulator with
+the scalar development configuration, vector integer/FP/memory paths,
+64-byte cache blocks, and H, guest TLB and state-enable CSRs. It is
+not an RVA23S64 declaration. The default and DE0-CV configurations
+do not select this option.
+
+```sh
+bash tools/setup-hardfloat.sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 EXPERIMENTAL_RVA23_INTEGRATION=1 DCACHE_LINE_COUNT=512 \
+    DCACHE_STORE_BUFFER_DEPTH=8 OBJ_DIR=build/rv64-integration/obj \
+    TEST_BUILD_DIR=build/rv64-integration/test TEST_OUT=build/rv64-integration/results \
+    test-rv64-directed test-rv64-rva23-dev test-rv64-h-bare test-rv64-h-vs-sv39 \
+    test-rv64-h-g-sv39x4 test-rv64-h-vmem test-rv64-h-cbo test-rv64-h-sstc test-rv64-sha-stateen \
+    test-rv64-vector-cfg test-rv64-vector-int test-rv64-vector-ldst test-rv64-vector-fp
+```
+
+The new guest pointer-masking cases check normal VS and VU accesses,
+the explicit HS-to-VS and HS-to-VU data paths, host U-mode access with
+`HUPMM`, and the unmasked HLVX path. Reserved PMM encodings read back as a
+legal value. The nested fixtures check that denied second-stage
+accesses report the guest physical address to HS, while a delegated VS
+fault updates the guest's `vstval` without corrupting HS state.
+
+**137/137** directed cases pass with the combined configuration, including
+the new guest `henvcfg` cache-operation permission case. With guest
+permissions disabled, a VS cache operation traps and cannot modify RAM.
+Enabling it and retrying lets the operation complete. The five new
+pointer-masking and trap-value ELFs also pass in Sail 0.16 and Spike.
+The default non-H configuration passes **25/25** directed cases.
+
+Replay saved upstream fixtures on the same simulator with
+`ACT4_SIM=build/rv64-integration/obj/sim bash tools/run-act4.sh --replay RUN_DIR`.
+The ELF hashes, actual executable hash, simulator flags and boot ROM
+are recorded. For a simulator with state-enable CSRs the ACT4 ROM sets
+the initial ENVCFG permission expected by the existing references.
+That setup does not change the upstream ELFs. The separate state-enable
+tests start from reset and explicitly test refusal as well as permission.
+The [combined Linux fixture](LINUX_SETUP.md#kvm-and-rvv-on-the-same-simulator)
+can use the same executable.
+
+The combined simulator replayed the vector integer **822/822**, the
+additional SEW=64 **9/9**, the vector FP **167/167**, and the available
+three-width memory replay **930/930**. The Linux RVV workload also passed
+compiler-generated arithmetic, two-task vector-context switching and
+signal return on that configuration. Ordinary Linux reached
+`BUSYBOX-TEST-PASS` on the same executable used for the Linux RVV and
+KVM vector-context tests. To run the RVV workload using
+the same executable rather than building a vector-only simulator:
+
+```sh
+RVV_SIM=build/rv64-integration/obj/sim RVV_TIMEOUT=5400 bash tools/test-linux-rvv.sh
+```
+
+The older standalone H reference replays **25/25** with the combined
+simulator. Replaying the old non-H/non-V scalar corpus gives **824/851**.
+That replay deliberately keeps its original reference assumptions.
+Some failures are configuration differences, including writable vector
+state in `sstatus`. The rest should not be classified from the aggregate
+count. This mixed replay is not a replacement for a matching reference.
+
+### Supervisor 1.13 scope
+
+The [privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html)
+and [RVA23 v1.0 requirements](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
+are the audit references. The default ACT4 reference still declares
+S 1.12. The separate `rv64sha113probe` selects S and Sm 1.13 for its
+reference and uses the combined DUT. It passes **34/34** selected ACT4
+files, including 17 supervisor cases, 12 guest trap/address/counter
+cases and five state-enable cases. This is not a full 1.13 declaration.
+
+```sh
+ACT4_PROFILE=rv64sha113probe ACT4_SIM=build/rv64-integration/obj/sim \
+  bash tools/run-act4.sh
+```
+
+| Area | Covered or observed | Boundary |
+|---|---|---|
+| Effective widths | The directed `priv_xlen` case checks fixed RV64 MXL, SXL and UXL and ignored unsupported writes | No RV32 or mixed-width profile is asserted |
+| Guest traps | VS page faults, nested faults, separation of VS and HS trap state, trap-return and WFI cases | Not exhaustive over all possible fault classes and interrupt combinations |
+| Translation | Svade, HFENCE/HINVAL and cache invalidation in directed cases, with single-stage PBMT probes | PBMT in the guest translation path is not implemented. The DUT uses fault-on-clear A/D rather than Svadu |
+| Counters and timers | Host Sscofpmf, virtual timer gating and injection have separate tests | Full counter virtualization and combined interrupt validation are not established |
+| Vector discovery | Experimental Linux DT discovery and vector operation tests | The build does not advertise V in `misa`; vector and timing coverage is still scoped |
+
 ## Main-memory and trap-value audit
 
 `ACT4_PROFILE=rv64pma` checks a bounded 128 MiB RV64IMAC simulator

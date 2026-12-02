@@ -15,7 +15,7 @@ def main():
         "rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar",
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
-        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64hprobe",
+        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64hprobe", "rv64sha113probe",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -24,13 +24,16 @@ def main():
     parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    h_probe = args.profile == "rv64hprobe"
-    scalar_enabled = args.profile in ("rv64scalar", "rv64rva23scalar")
-    rva23dev = args.profile in ("rv64rva23dev", "rv64rva23scalar")
-    rva23extra = args.profile == "rv64rva23scalar"
+    sha_probe = args.profile == "rv64sha113probe"
+    h_probe = args.profile == "rv64hprobe" or sha_probe
+    sha_extensions = ("Sha", "Smstateen", "Ssstateen", "Shcounterenw", "Shgatpa", "Shtvala",
+                      "Shvsatpa", "Shvstvala", "Shvstvecd", "Sstvala")
+    scalar_enabled = sha_probe or args.profile in ("rv64scalar", "rv64rva23scalar")
+    rva23dev = sha_probe or args.profile in ("rv64rva23dev", "rv64rva23scalar")
+    rva23extra = sha_probe or args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
-    full_v_probe = args.profile == "rv64vx64fullvprobe"
+    full_v_probe = sha_probe or args.profile == "rv64vx64fullvprobe"
     vector_fp_probe = full_v_probe or args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe", "rv64vfwideprobe", "rv64vfaudit")
     vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64vls32audit", "rv64vlsaudit", "rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vx32audit", "rv64vxaudit")
     fp_enabled = scalar_enabled or vector_fp_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
@@ -53,11 +56,17 @@ def main():
         h_extensions = ('  - { name: H, version: "= 1.0.0" }\n'
                         '  - { name: Svade, version: "= 1.0.0" }\n'
                         '  - { name: Svinval, version: "= 1.0.0" }\n')
+        if sha_probe:
+            h_extensions += "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in sha_extensions)
         params = (here / "h-probe-params.inc").read_text()
         cfg = (config_path.read_text()
                .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental H probe")
                .replace("implemented_extensions:\n", "implemented_extensions:\n" + h_extensions)
                .replace("params:\n", "params:\n" + params, 1))
+        if sha_probe:
+            cfg = (cfg.replace('= 1.12.0', '= 1.13.0')
+                   .replace('MiNTs experimental H probe', 'MiNTs Supervisor 1.13 and Sha verification probe')
+                   .replace("params:\n", "params:\n  MSTATEEN_ENVCFG_TYPE: rw\n  HSTATEEN_ENVCFG_TYPE: rw\n", 1))
 
         def h_delegation(match):
             name = match.group(1)
@@ -145,7 +154,7 @@ def main():
         cfg = cfg.replace("params:\n", "params:\n  HPM_EVENTS: [0, 1, 2, 3, 4, 5]\n" +
                           "".join(f"  HPM_COUNTER{n}_WIDTH: 64\n" for n in range(3, 7)))
         config_path.write_text(re.sub(
-            r"^  (MIDELEG_DELEGATABLE|COUNTINHIBIT_EN|HPM_COUNTER_EN|MCOUNTENABLE_EN|SCOUNTENABLE_EN): \[([^\]]+)\]$",
+            r"^  (MIDELEG_DELEGATABLE|COUNTINHIBIT_EN|HPM_COUNTER_EN|MCOUNTENABLE_EN|SCOUNTENABLE_EN|HCOUNTENABLE_EN): \[([^\]]+)\]$",
             set_yaml_bits, cfg, flags=re.MULTILINE))
         macros = output / "rvmodel_macros.h"
         macros.write_text(
@@ -184,7 +193,7 @@ def main():
         if vls_probe:
             shutil.copyfile(here / "vls32-probe-cases.txt", output / "vls32-probe-cases.txt")
 
-    if scalar_enabled:
+    if scalar_enabled and not sha_probe:
         config_path = output / "mints-rv64.yaml"
         config_path.write_text(re.sub(
             r"^description:.*$", "description: MiNTs experimental integrated scalar simulator",
@@ -242,6 +251,15 @@ def main():
         base["medeleg"]["delegatable_bits"]["value"] = "0xf0b7ff"
         extensions["Svade"]["supported"] = True
         extensions["Svinval"]["supported"] = True
+        if sha_probe:
+            base["hcounteren_writable_bits"]["value"] = "0x7f" if args.sscofpmf else "0x7"
+            for csr in ("mstateen0", "hstateen0"):
+                extensions["Stateen"][csr]["ENVCFG"] = "CSRBit_Writable"
+            for name in sha_extensions:
+                if name in ("Smstateen", "Ssstateen"):
+                    extensions["Stateen"][name]["supported"] = True
+                else:
+                    extensions[name]["supported"] = True
     extensions["Svpbmt"]["supported"] = args.svpbmt
     extensions["Sscofpmf"]["supported"] = args.sscofpmf
     if args.sscofpmf:

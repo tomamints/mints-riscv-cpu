@@ -1,0 +1,11 @@
+/include/ "host.dts"
+
+/ {
+    model = "MiNTs-CPU KVM and RVV integration fixture";
+};
+
+&{/cpus/cpu@0} {
+    riscv,isa = "rv64imafdcvh_zicntr_zicsr_zifencei";
+    riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v", "h",
+                           "zicntr", "zicsr", "zifencei";
+};

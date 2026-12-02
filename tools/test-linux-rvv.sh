@@ -27,4 +27,5 @@ docker run --rm --init -v "$PWD:/repo" -w /repo --entrypoint bash "$compiler" \
 }
 docker run --rm --init -v "$PWD:/repo" -v "$sources:/sources" -w /repo \
     -e OUT="$out" -e JOBS="${JOBS:-5}" -e RVV_TIMEOUT="${RVV_TIMEOUT:-1800}" \
+    -e RVV_SIM="${RVV_SIM:-}" \
     "$image" bash tools/test-linux-rvv-container.sh

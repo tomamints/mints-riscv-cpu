@@ -6,6 +6,7 @@
 .option arch, +v
 
 /* RV64 Linux supplies the process stack, including argv, envp and auxv. */
+#ifndef RVV_LIBRARY
 .section .text.init,"ax"
 .globl _start
 _start:
@@ -14,6 +15,7 @@ _start:
     li a7, __NR_exit
     ecall
 1:  j 1b
+#endif
 
 .text
 .balign 4

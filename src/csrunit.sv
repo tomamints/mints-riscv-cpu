@@ -124,6 +124,9 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_H_VMEM
 		| (UIntX'(1) << 9) // HU
 `endif
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+		| (UIntX'(3) << 48) // HUPMM
+`endif
 		;
 	localparam UIntX H_VSXL = UIntX'(2) << 32;
 	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff);
@@ -298,12 +301,20 @@ module csrunit (
 	localparam UIntX CBZE_MASK = UIntX'(1) << 7;
 	logic menvcfg_cbze, senvcfg_cbze;
 	wire expt_cbo_zero_priv = inst_cbo(ctrl) == CBO_ZERO &&
-		((mode != M && !menvcfg_cbze) || (mode == U && !senvcfg_cbze));
+		((mode != M && !menvcfg_cbze) || (mode == U && !guest_active && !senvcfg_cbze));
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	logic henvcfg_cbze;
+	wire expt_cbo_zero_vs = inst_cbo(ctrl) == CBO_ZERO &&
+		(!henvcfg_cbze || (mode == U && !senvcfg_cbze));
+`endif
 `else
 	localparam UIntX CBZE_MASK = '0;
 	wire menvcfg_cbze = 1'b0;
 	wire senvcfg_cbze = 1'b0;
 	wire expt_cbo_zero_priv = 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire henvcfg_cbze = 1'b0, expt_cbo_zero_vs = 1'b0;
+`endif
 `endif
 
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
@@ -311,9 +322,17 @@ module csrunit (
 	logic [2:0] menvcfg_cbom, senvcfg_cbom;
 	wire expt_cbo_maint_priv = mode != M &&
 		((inst_cbo(ctrl) == CBO_INVAL &&
-		  (menvcfg_cbom[1:0] == 0 || (mode == U && senvcfg_cbom[1:0] == 0))) ||
+		  (menvcfg_cbom[1:0] == 0 || (mode == U && !guest_active && senvcfg_cbom[1:0] == 0))) ||
 		 ((inst_cbo(ctrl) == CBO_CLEAN || inst_cbo(ctrl) == CBO_FLUSH) &&
-		  (!menvcfg_cbom[2] || (mode == U && !senvcfg_cbom[2]))));
+		  (!menvcfg_cbom[2] || (mode == U && !guest_active && !senvcfg_cbom[2]))));
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	logic [2:0] henvcfg_cbom;
+	wire expt_cbo_maint_vs =
+		(inst_cbo(ctrl) == CBO_INVAL &&
+		 (henvcfg_cbom[1:0] == 0 || (mode == U && senvcfg_cbom[1:0] == 0))) ||
+		((inst_cbo(ctrl) == CBO_CLEAN || inst_cbo(ctrl) == CBO_FLUSH) &&
+		 (!henvcfg_cbom[2] || (mode == U && !senvcfg_cbom[2])));
+`endif
 	function automatic logic [2:0] cbo_maint_warl(input logic [2:0] old_value, value);
 		return {value[2], value[1:0] == 2'b10 ? old_value[1:0] : value[1:0]};
 	endfunction
@@ -321,6 +340,10 @@ module csrunit (
 	localparam UIntX CBOM_MASK = '0;
 	wire [2:0] menvcfg_cbom = '0, senvcfg_cbom = '0;
 	wire expt_cbo_maint_priv = 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire [2:0] henvcfg_cbom = '0;
+	wire expt_cbo_maint_vs = 1'b0;
+`endif
 `endif
 	wire expt_cbo_priv = expt_cbo_zero_priv || expt_cbo_maint_priv;
 
@@ -336,11 +359,18 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
 	localparam UIntX PMM_MASK = UIntX'(3) << 32;
 	logic [1:0] senvcfg_pmm;
-	// In this non-H core Ssnpm controls U-mode, including MPRV with MPP=U.
-	assign mem_pointer_mask = (mem_priv_mode == U && !sstatus_mxr) ? senvcfg_pmm : 2'b00;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	logic [1:0] henvcfg_pmm;
+`endif
+	function automatic logic [1:0] pmm_warl(input logic [1:0] old_value, value);
+		return value == 2'b01 ? old_value : value;
+	endfunction
 `else
 	localparam UIntX PMM_MASK = '0;
 	wire [1:0] senvcfg_pmm = '0;
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+	wire [1:0] henvcfg_pmm = '0;
+`endif
 `endif
 
 	// will_not_write_csr: CSRRSI / CSRRCI で rs1=0 のとき → 読み取り専用動作
@@ -527,6 +557,7 @@ module csrunit (
 		(!hcounteren[csr_addr[4:0]] || (mode == U && zicntr_denied_U));
 	wire expt_virtual_instruction = guest_active && !expt_stateen_illegal && !expt_stimecmp_priv &&
 		(h_csr_denied || h_counter_denied || is_hfence || stateen_vs_denied || guest_timer_denied ||
+		(!expt_cbo_priv && (expt_cbo_zero_vs || expt_cbo_maint_vs)) ||
 `ifdef SVCPU_EXPERIMENTAL_H_VMEM
 		ctrl.hyper_mem != HMEM_NONE ||
 `endif
@@ -699,6 +730,29 @@ module csrunit (
 		hyper_access ? (hstatus[8] ? S : U) :
 `endif
 		(mode == M && mstatus_mprv) ? mstatus_mpp : mode;
+
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+	always_comb begin
+		mem_pointer_mask = 2'b00;
+		if (!sstatus_mxr) begin
+`ifdef SVCPU_EXPERIMENTAL_H_VMEM
+			// HLVX is an explicit access with fetch permissions, never masked.
+			if (hyper_access && ctrl.hyper_mem == HMEM_EXEC_LOAD)
+				mem_pointer_mask = 2'b00;
+			else if (hyper_access && mode == U && mem_priv_mode == U)
+				mem_pointer_mask = hstatus[49:48];
+			else
+`endif
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+			if (guest_data && mem_priv_mode == S)
+				mem_pointer_mask = henvcfg_pmm;
+			else
+`endif
+			if (mem_priv_mode == U)
+				mem_pointer_mask = senvcfg_pmm;
+		end
+	end
+`endif
 
 	PrivMode mstatus_spp;
 	assign mstatus_spp = (mstatus[8]) ? S : U;
@@ -1015,7 +1069,9 @@ module csrunit (
 				;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: rdata = hstatus;
-			HENVCFG_ADDR: rdata = UIntX'(henvcfg_fiom) | (guest_stce_enabled ? STCE_MASK : '0);
+			HENVCFG_ADDR: rdata = UIntX'(henvcfg_fiom) | (guest_stce_enabled ? STCE_MASK : '0) |
+				(UIntX'(henvcfg_pmm) << 32) | (henvcfg_cbze ? CBZE_MASK : '0) |
+				(UIntX'(henvcfg_cbom) << 4);
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			VSTIMECMP_ADDR: rdata = vstimecmp;
 `endif
@@ -1142,7 +1198,8 @@ module csrunit (
 			SATP : wmask = SATP_WMASK;
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
 			HSTATUS_ADDR: wmask = H_STATUS_MASK;
-			HENVCFG_ADDR: wmask = UIntX'(1) | (menvcfg_stce ? STCE_MASK : '0);
+			HENVCFG_ADDR: wmask = UIntX'(1) | (menvcfg_stce ? STCE_MASK : '0) |
+				PMM_MASK | CBZE_MASK | CBOM_MASK;
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			VSTIMECMP_ADDR: wmask = '1;
 `endif
@@ -1336,6 +1393,15 @@ module csrunit (
 `endif
 			hstatus <= H_VSXL;
 			henvcfg_fiom <= 1'b0;
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+			henvcfg_cbze <= 1'b0;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+			henvcfg_cbom <= '0;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+			henvcfg_pmm <= '0;
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 			henvcfg_stce <= 1'b0;
 			vstimecmp <= '1;
@@ -1728,10 +1794,24 @@ module csrunit (
 						case (csr_access_addr) //これらはそれぞれのCSRレジスタにwdataを入れている。
 							MSTATUS  : mstatus  <= validate_mstatus(mstatus, wdata);
 `ifdef SVCPU_EXPERIMENTAL_H_BARE
-							HSTATUS_ADDR: hstatus <= wdata;
+							HSTATUS_ADDR: begin
+								hstatus <= wdata;
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+								hstatus[49:48] <= pmm_warl(hstatus[49:48], wdata[49:48]);
+`endif
+							end
 							// FENCE already orders both memory and I/O.
 							HENVCFG_ADDR: begin
 								henvcfg_fiom <= wdata[0];
+`ifdef SVCPU_EXPERIMENTAL_ZICBOZ
+								henvcfg_cbze <= wdata[7];
+`endif
+`ifdef SVCPU_EXPERIMENTAL_ZICBOM
+								henvcfg_cbom <= cbo_maint_warl(henvcfg_cbom, wdata[6:4]);
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSNPM
+								henvcfg_pmm <= pmm_warl(henvcfg_pmm, wdata[33:32]);
+`endif
 `ifdef SVCPU_EXPERIMENTAL_SSTC
 								if (menvcfg_stce) henvcfg_stce <= wdata[63];
 `endif
@@ -1838,7 +1918,7 @@ module csrunit (
 							SENVCFG : begin
 								senvcfg_fiom <= wdata[0];
 `ifdef SVCPU_EXPERIMENTAL_SSNPM
-								if (wdata[33:32] != 2'b01) senvcfg_pmm <= wdata[33:32];
+								senvcfg_pmm <= pmm_warl(senvcfg_pmm, wdata[33:32]);
 `endif
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
 								senvcfg_cbom <= cbo_maint_warl(senvcfg_cbom, wdata[6:4]);

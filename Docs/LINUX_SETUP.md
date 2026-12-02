@@ -99,7 +99,11 @@ runner's `KVM-GUEST-SMOKE-PASS`.
 
 Verified in Verilator with Linux 6.12 both as the KVM host and as the
 guest. The host selected Sv39x4, the guest used `riscv_clocksource`,
-and BusyBox completed the command and temporary-file tests. The default
+and BusyBox completed the command and temporary-file tests. A later
+independent clean build reached the guest's `/init` but failed with
+a guest kernel Oops before the pass marker, so this is not yet a
+repeatable boot guarantee. A trace-enabled replay of that image
+reproduced the failure. The default
 RV64 directed suite passed 24/24 and the KVM-profile Bare, VS-stage,
 G-stage and guest-memory directed suites passed 37/37.
 
@@ -112,6 +116,50 @@ describes the VM, vCPU, memory-slot and MMIO interfaces.
 
 This fixture is single-hart and uses no virtual disk or interrupt
 controller. It is not full hypervisor conformance or FPGA signoff.
+
+The GitHub workflow runs the short API/MMIO probe for changes and the
+full guest boot on its weekly schedule or when manually dispatched. A
+fresh host-only build does not require a guest kernel image.
+
+### KVM and RVV on the same simulator
+
+The combined test first switches between two vCPUs in separate VMs. They
+load different patterns into all 32 vector registers, pause, and read
+back their registers plus four vector CSRs on resumption. A concurrent
+host Linux process keeps a third pattern live without making a system
+call. It checks its own state after the guest switches. The one physical
+hart still runs only one context at a time.
+
+```sh
+bash tools/setup-hardfloat.sh
+H_KVM_DIR=build/h-kvm-rvv H_KVM_INTEGRATED=1 bash tools/run-h-kvm.sh
+```
+
+The runner requires `KVM-VECTOR-CONTEXT-PASS` before the Linux guest
+boot markers. The host and two-guest context check has passed in
+Verilator. To run just the API/MMIO and vector tests without a
+Linux guest image, also set `H_KVM_HOST_ONLY=1`. Test-only DT
+properties expose V and H to the host Linux kernel. The fixture boot
+ROM grants the supporting state-enable permissions before starting
+OpenSBI v1.3.1. The regular and FPGA boot ROMs keep their existing behavior.
+
+`H_KVM_SIM=build/.../sim` reuses an existing combined simulator inside
+the checkout, with its SHA-256 recorded in the run directory. See
+[combined RV64 verification](TEST_STATUS.md#combined-rv64-verification).
+
+To boot the ordinary, non-virtualized BusyBox Linux image on that
+simulator, use the legacy device tree and the same simulator executable:
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 bash -ec '
+  d=build/rv64-integration/plain-linux
+  make opensbi-ram-image linux-bootrom-build PLATFORM_BUILD_DIR="$d" \
+    OPENSBI_BIN=build/external/opensbi/build/platform/generic/firmware/fw_jump.bin \
+    LINUX_IMAGE_BIN=build/external/linux-out/Image-linux-6.12-riscv64-busybox-autotest-initramfs
+  exec python3 tools/run-h-kvm-smoke.py --plain-linux --log "$d/uart.log" -- \
+    build/rv64-integration/obj/sim "$d/bootrom_linux.hex" "$d/opensbi_ram.hex" 2200000000
+'
+```
 
 ## Build for DE0-CV
 
