@@ -1855,6 +1855,9 @@ permissions disabled, a VS cache operation traps and cannot modify RAM.
 Enabling it and retrying lets the operation complete. The five new
 pointer-masking and trap-value ELFs also pass in Sail 0.16 and Spike.
 The default non-H configuration passes **25/25** directed cases.
+A combined build with seeded RAM latency (3–12 cycles) and request
+backpressure (0–7 cycles, seed 23) passes **61/61** selected nested
+translation, guest access, virtual timer, CBO and vector memory cases.
 
 Replay saved upstream fixtures on the same simulator with
 `ACT4_SIM=build/rv64-integration/obj/sim bash tools/run-act4.sh --replay RUN_DIR`.

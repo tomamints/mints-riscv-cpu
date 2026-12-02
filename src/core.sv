@@ -2326,13 +2326,21 @@ module core (
 	Addr recent_trace_trap_pc;
 	logic [7:0] recent_trace_next;
 	int unsigned recent_trace_count;
+	logic trace_memory_watch_enabled;
+	Addr trace_memory_watch_addr;
 	initial begin
 		recent_trace_enabled = $value$plusargs("TRACE_RECENT_TRAP_PC=%h", recent_trace_trap_pc) != 0;
+		trace_memory_watch_enabled = $value$plusargs("TRACE_RETIRE_MEM_ADDR=%h", trace_memory_watch_addr) != 0;
 		recent_trace_dumped = 0;
 		recent_trace_next = 0;
 		recent_trace_count = 0;
 	end
 	always @(posedge clk) begin
+		if (trace_memory_watch_enabled && retire_mem_valid && retire_mem_addr == trace_memory_watch_addr) begin
+			$display("[MEM-WATCH] cycle=%0d pc=%h va=%h pa=%h write=%b mask=%h data=%h rd_data=%h",
+				debug_cycle, wbs_pc, retire_mem_addr, retire_mem_pa, retire_mem_write,
+				retire_mem_mask, retire_mem_data, retire_rd_data);
+		end
 		if (recent_trace_enabled && !recent_trace_dumped && wbs_valid) begin
 			recent_trace[recent_trace_next] = '{debug_cycle, wbs_pc, wbs_inst_bits,
 				wbq_rdata.raise_trap, retire_rd_we, retire_rd_addr, retire_rd_data,

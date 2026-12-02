@@ -103,7 +103,9 @@ and BusyBox completed the command and temporary-file tests. A later
 independent clean build reached the guest's `/init` but failed with
 a guest kernel Oops before the pass marker, so this is not yet a
 repeatable boot guarantee. A trace-enabled replay of that image
-reproduced the failure. The default
+reproduced the failure and located the divergence at a guest kernel
+stack load during return from a function. The cause has not yet been
+established. The default
 RV64 directed suite passed 24/24 and the KVM-profile Bare, VS-stage,
 G-stage and guest-memory directed suites passed 37/37.
 
@@ -146,6 +148,12 @@ OpenSBI v1.3.1. The regular and FPGA boot ROMs keep their existing behavior.
 `H_KVM_SIM=build/.../sim` reuses an existing combined simulator inside
 the checkout, with its SHA-256 recorded in the run directory. See
 [combined RV64 verification](TEST_STATUS.md#combined-rv64-verification).
+
+For a diagnostic Verilator invocation, `+TRACE_RECENT_TRAP_PC=<hex>`
+dumps up to 256 recent writeback records on the first trap at the
+specified PC. `+TRACE_RETIRE_MEM_ADDR=<hex>` records retired memory
+accesses to a selected virtual address with both address views and
+the transfer data. These options are simulation-only.
 
 To boot the ordinary, non-virtualized BusyBox Linux image on that
 simulator, use the legacy device tree and the same simulator executable:
