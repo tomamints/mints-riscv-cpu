@@ -142,8 +142,9 @@ H_KVM_DIR=build/h-kvm-rvv H_KVM_INTEGRATED=1 bash tools/run-h-kvm.sh
 ```
 
 The runner requires `KVM-VECTOR-CONTEXT-PASS` before the Linux guest
-boot markers. The host and two-guest context check has passed in
-Verilator. To run just the API/MMIO and vector tests without a
+boot markers. The combined Verilator run passed the host and two-guest
+vector context check, then booted a Linux guest and completed its
+BusyBox autotest. To run just the API/MMIO and vector tests without a
 Linux guest image, also set `H_KVM_HOST_ONLY=1`. Test-only DT
 properties expose V and H to the host Linux kernel. The fixture boot
 ROM grants the supporting state-enable permissions before starting

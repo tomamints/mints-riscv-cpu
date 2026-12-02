@@ -1874,8 +1874,9 @@ additional SEW=64 **9/9**, the vector FP **167/167**, and the available
 three-width memory replay **930/930**. The Linux RVV workload also passed
 compiler-generated arithmetic, two-task vector-context switching and
 signal return on that configuration. Ordinary Linux reached
-`BUSYBOX-TEST-PASS` on the same executable used for the Linux RVV and
-KVM vector-context tests. To run the RVV workload using
+`BUSYBOX-TEST-PASS` on the same executable used for the Linux RVV
+workload, the KVM vector-context test, and the KVM Linux guest boot
+through `BUSYBOX-TEST-PASS` and `KVM-GUEST-SMOKE-PASS`. To run the RVV workload using
 the same executable rather than building a vector-only simulator:
 
 ```sh
