@@ -176,6 +176,23 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 bash
 '
 ```
 
+To replay already-built standalone RVV images, use the same smoke
+monitor with `--rvv-userspace`. It requires discovery, the compiled C
+workload, Linux context switching and signal handling before
+`RVV-TEST-PASS`.
+
+```sh
+# Inside the Linux/Verilator container, using saved RVV input images.
+sha256sum -c "$fixture_manifest"
+python3 tools/run-h-kvm-smoke.py --rvv-userspace --log "$output/rvv-uart.log" -- \
+  "$sim" "$bootrom" "$ram" 2200000000
+sha256sum -c "$fixture_manifest"
+```
+
+Use a manifest created from the simulator and original boot ROM and RAM
+images when pinning a replay. Run ordinary Linux, RVV userspace and KVM
+with the same executable but their own boot images and UART logs.
+
 ## Build for DE0-CV
 
 ```sh

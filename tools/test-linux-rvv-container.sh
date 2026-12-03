@@ -95,41 +95,6 @@ python3 tools/make_linux_ram_hex.py --payload "$out/fw_jump.bin" --dtb "$dtb" \
 sha256sum "$out"/{Image,init,initramfs.cpio,fw_jump.bin} "$dtb" "$sim" > "$out/artifacts.sha256"
 
 echo "Booting the Linux RVV userspace test"
-timeout --kill-after=5 "${RVV_TIMEOUT:-1800}" python3 -u - "$out" "$sim" <<'PY'
-from pathlib import Path
-import subprocess
-import sys
-
-out = Path(sys.argv[1])
-cmd = [sys.argv[2], out / "platform/bootrom_linux.hex", out / "platform/opensbi_ram.hex", "0"]
-expected = {
-    b"RVV-DISCOVERY-PASS vlenb=16",
-    b"RVV-C-WORKLOAD-PASS lengths=12",
-    b"RVV-CONTEXT-PASS tasks=2 rounds_per_task=8 registers=32 csrs=4",
-    b"RVV-SIGNAL-PASS deliveries=8 registers=32 csrs=4",
-}
-with (out / "uart.log").open("wb") as log, subprocess.Popen(
-    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-) as proc:
-    try:
-        for line in proc.stdout:
-            log.write(line)
-            log.flush()
-            sys.stdout.buffer.write(line)
-            marker = line.strip()
-            expected.discard(marker)
-            if marker == b"RVV-TEST-PASS":
-                if expected:
-                    sys.exit(f"Missing RVV subtest markers: {sorted(expected)!r}")
-                sys.exit(0)
-            if marker.startswith(b"RVV-TEST-FAIL") or b"Kernel panic - not syncing" in marker:
-                sys.exit(1)
-        sys.exit("Simulation stopped without RVV-TEST-PASS")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-PY
+timeout --kill-after=5 "${RVV_TIMEOUT:-1800}" python3 -u tools/run-h-kvm-smoke.py \
+    --rvv-userspace --log "$out/uart.log" -- \
+    "$sim" "$out/platform/bootrom_linux.hex" "$out/platform/opensbi_ram.hex" 0

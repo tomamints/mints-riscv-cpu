@@ -61,5 +61,21 @@ class SmokeMonitorTest(unittest.TestCase):
         self.assertEqual(self.run_markers([DONE], "--plain-linux").returncode, 1)
 
 
+    def test_rvv(self):
+        markers = [
+            "RVV-DISCOVERY-PASS vlenb=16",
+            "RVV-C-WORKLOAD-PASS lengths=12",
+            "RVV-CONTEXT-PASS tasks=2 rounds_per_task=8 registers=32 csrs=4",
+            "RVV-SIGNAL-PASS deliveries=8 registers=32 csrs=4",
+            "RVV-TEST-PASS",
+        ]
+        self.assertEqual(self.run_markers(markers, "--rvv-userspace").returncode, 0)
+        self.assertEqual(self.run_markers(markers[1:], "--rvv-userspace").returncode, 1)
+        self.assertEqual(self.run_markers(markers[:-1], "--rvv-userspace").returncode, 1)
+        error = [*markers[:-1], "RVV-TEST-FAIL context", markers[-1]]
+        self.assertEqual(self.run_markers(error, "--rvv-userspace").returncode, 1)
+        self.assertEqual(self.run_markers(markers, "--rvv-userspace", "--vector").returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

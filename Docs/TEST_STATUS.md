@@ -234,9 +234,11 @@ bash tools/test-uvm-membus.sh pma
 UVM_MEMBUS_BLOCK_BYTES=64 bash tools/test-uvm-membus.sh all
 ```
 
-With 32-byte blocks, all **12/12** PMA runs pass along with the
-**12/12** LR/SC runs, four fence runs and three negative controls.
-An altered fetch trace with portions from different encodings is
+With both 32- and 64-byte blocks, all **12/12** PMA runs per
+geometry pass along with **12/12** LR/SC runs, four fence runs and
+three negative controls per geometry. The fetch cases each observe
+10–16 target retirements during the copy. An altered fetch trace with
+portions from different encodings is
 rejected. This adds contended, single-hart evidence beyond the
 [ACT4 PMA subset](#main-memory-and-trap-value-audit).
 It does not prove all Ziccif, Ziccrse, Ziccamoa or Za64rs requirements,
@@ -2109,8 +2111,9 @@ expects the vector state in `sstatus` to be read-only zero.
 
 ### Combined memory-ordering regression
 
-With the AMO/DMA interlock, the combined build passes **46/46** directed
-cases with normal RAM and **46/46** with seeded RAM delays. The selected
+With the AMO/DMA interlock, the combined build replays **140/140**
+in the directed command above. The additional clean and delayed
+regressions each pass **46/46** directed cases. The selected
 suites cover 30 vector load/store cases, ten guest PBMT cases, four
 guest-counter cases, one virtual timer case and one Sha state-enable
 case. Vector cases include address misalignment, page faults and restart,
