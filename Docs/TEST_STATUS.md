@@ -1702,9 +1702,38 @@ ACT4_PROFILE=rv64vfullaudit ACT4_SIM=build/rv64-integration/obj/sim \
 | Area | Evidence | What the evidence does not establish |
 | --- | --- | --- |
 | Base V instruction behavior | One pinned full-V corpus plus directed overlap, mask and restart cases | Exhaustive instruction, operand, and cross-extension coverage |
-| Memory and restart | Selected synchronous page faults preserve completed elements, including masked segments and an overlapping index/destination group | The implementation defers interrupts until a vector instruction finishes. Interrupt latency under prolonged memory stalls, and integration of vector alignment behavior with the platform memory guarantees, have not been established |
+| Memory and restart | Selected synchronous faults preserve completed elements. [Vector memory and timer overlap](#vector-memory-and-timer-overlap) checks the interrupt boundary and data after resume under four RAM wait schedules | General interrupt response bounds and vector alignment behavior across platform memory types |
 | Software and implementation | A single-hart Linux workload switches vector state in Verilator and Spike | A production V-enabled Linux profile or FPGA operation |
 | Zvkt | Sampled retirement timing with differing operands | A guarantee across the required instructions and supported execution conditions |
+
+### Vector memory and timer overlap
+
+The integrated architecture configuration, with a test-only delayed RAM
+path and passive Verilator probe, passes **8/8** directed replays. One
+strided load and one strided store transfer sixteen 64-bit elements
+under a fixed extra 40-cycle RAM delay and three seeded wait profiles.
+The RTL probe requires an actual machine-timer assertion after the
+vector instruction starts and while an element access is stalled. It
+records the vector completion, trap acceptance and handler retirement
+separately. The ELF checks the timer cause, the following instruction
+as the return PC, zero `vstart` and all elements after return. The store
+test also checks guard words and exactly one completed RAM write per
+element.
+
+| Operation | Pending timer to trap acceptance (cycles) |
+| --- | ---: |
+| Strided load | 4,249–5,761 |
+| Strided store | 219–297 |
+
+The timer trap is accepted on the retirement cycle of the vector
+instruction in these fixtures. The first handler instruction retires
+later. These are observations of the current completion-before-interrupt
+policy, not a general bound, a proof of mid-instruction restart, or
+measurements from FPGA hardware.
+
+```sh
+bash tools/test-rvv-mem-irq.sh
+```
 
 ## Experimental Bare-mode H
 
