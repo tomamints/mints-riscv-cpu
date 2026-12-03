@@ -2164,7 +2164,9 @@ missing required declaration. The new directed groups pass **38/38**
 on the candidate and **29/29** on the baseline, including existing
 vector memory or scalar regressions respectively. The fixed Supervisor
 1.13/Sha ACT4 subset replays **93/93 → 93/93** on the candidate's
-separate interrupt-enabled simulator.
+separate interrupt-enabled simulator. The same pinned full-V ELF corpus
+replays **2,301/2,301** with exit code zero on the candidate with V
+advertised.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -2195,6 +2197,11 @@ RVV_DISCOVERY=1 RVV_TIMEOUT=7200 bash tools/test-linux-rvv.sh
 Set `RVV_SIM` and `RVV_NEGATIVE_SIM` to reuse the two simulator binaries.
 The monitor requires the expected capability marker in addition to the
 usual RVV pass marker and verifies the input artifacts in each run.
+Both Linux probes passed on the same kernel build. The candidate
+reported the expected capabilities, zeroed exactly the measured block,
+and completed the RVV workload including task context and signal
+return. The baseline reported C but no V/B/Zicboz. These are
+standalone Linux boots, not a new full KVM guest replay.
 
 ### Upstream hypervisor interrupt tests
 
