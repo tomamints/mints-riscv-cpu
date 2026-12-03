@@ -33,7 +33,7 @@ def require(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=tuple(f"{kind}-{width}"
-                        for kind in ("quiet", "disjoint", "overlap") for width in ("d", "w")))
+                        for kind in ("quiet", "disjoint", "adjacent", "overlap") for width in ("d", "w")))
     parser.add_argument("symbols", type=Path)
     parser.add_argument("log", type=Path)
     args = parser.parse_args()
@@ -69,6 +69,23 @@ def main():
                 (target, dma_data, 0xff), "expected only the completed DMA write before failed SC")
         checked_writes.extend(overlap)
         value = 42
+    elif kind == "adjacent":
+        before, after = records("overlap_lr"), records("overlap_sc")
+        require(len(before) == len(after) == 1 and before[0][1] == 5 and after[0][1] == 0,
+                "write to the neighboring beat defeated SC")
+        adjacent = symbols["adjacent_word"]
+        require(adjacent == target + 8 and adjacent // 64 == target // 64,
+                "neighbor is not the next beat in the same aligned 64 bytes")
+        nearby = [w for w in writes if (w.addr & ~7) == adjacent]
+        dma_data = 0x0000002a0000002a if width == "w" else 42
+        require(len(nearby) == 1 and (nearby[0].addr, nearby[0].data, nearby[0].mask) == (adjacent, dma_data, 0xff) and
+                before[0][0] < nearby[0].cycle < after[0][0],
+                "did not observe the adjacent DMA write during the reservation")
+        update = [w for w in touches_target if nearby[0].cycle < w.cycle <= after[0][0]]
+        data, mask = (5 << 32, 0xf0) if width == "w" else (5, 0xff)
+        require(len(update) == 1 and (update[0].addr, update[0].data, update[0].mask) ==
+                (update_addr, data, mask), "adjacent-case SC did not complete its exact RAM write")
+        checked_writes.extend(update)
 
     reads, stores = records("loop_lr"), records("loop_sc")
     require(len(reads) == len(stores) and len(stores) > 0, "missing constrained loop attempts")
@@ -111,7 +128,8 @@ def main():
 
     interlocks = log.count("UVM_SC_DMA_INTERLOCK")
     print(f"LRSC-PASS case={args.case} successful={success} retries={len(stores) - success} "
-          f"overlap_sc_failed={int(kind == 'overlap')} stale_sc_failed=1 "
+          f"overlap_sc_failed={int(kind == 'overlap')} adjacent_sc_passed={int(kind == 'adjacent')} "
+          f"stale_sc_failed=1 "
           f"dma_during={dma_during} sc_queue_interlocks={interlocks}")
 
 

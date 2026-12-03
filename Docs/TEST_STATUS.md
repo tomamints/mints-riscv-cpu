@@ -184,7 +184,12 @@ The disjoint fixtures observe DMA writes while the loops run, including
 The overlap fixtures check that a completed DMA write defeats the
 pending reservation, that the failed SC writes nothing, and that a
 fresh LR/SC succeeds. They also check that a successful SC consumes
-the reservation.
+the reservation. Four additional cases per cache geometry place a DMA
+write to the neighboring eight-byte beat in the same aligned 64 bytes
+between LR and SC. The adjacent write completes without invalidating
+the reservation, while the same-beat control still invalidates it.
+These tests check the implemented reservation granularity for the
+single-hart platform, not general LR/SC progress.
 
 The baseline with base A and without Zawrs failed the overlapping
 DMA check in both widths. Reservation invalidation now applies
@@ -235,7 +240,7 @@ UVM_MEMBUS_BLOCK_BYTES=64 bash tools/test-uvm-membus.sh all
 ```
 
 With both 32- and 64-byte blocks, all **12/12** PMA runs per
-geometry pass along with **12/12** LR/SC runs, four fence runs and
+geometry pass along with **16/16** LR/SC runs, four fence runs and
 three negative controls per geometry. The fetch cases each observe
 10–16 target retirements during the copy. An altered fetch trace with
 portions from different encodings is

@@ -85,7 +85,7 @@ build_elf() {
     riscv64-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
     python3 tools/bin2hex.py 8 "$elf.bin" > "$elf.hex"
     riscv64-unknown-elf-nm "$elf" | \
-        awk '$3 ~ /^(patch_[0-9]+|markers|tohost|lrsc_word|dma_disjoint|loop_lr|loop_sc|overlap_lr|overlap_sc|consumed_sc|fetch_targets|fetch_replacement|amo_target|amo_race_instruction)$/ {print $1, $3}' > "$elf.symbols"
+        awk '$3 ~ /^(patch_[0-9]+|markers|tohost|lrsc_word|dma_disjoint|adjacent_word|loop_lr|loop_sc|overlap_lr|overlap_sc|consumed_sc|fetch_targets|fetch_replacement|amo_target|amo_race_instruction)$/ {print $1, $3}' > "$elf.symbols"
     artifacts+=("$elf" "$elf.bin" "$elf.hex" "$elf.symbols")
 }
 
@@ -101,12 +101,13 @@ if [[ $case_name != lrsc && $case_name != pma ]]; then
     done
 fi
 if [[ $case_name == all || $case_name == lrsc ]]; then
-    for shape in quiet disjoint overlap; do
+    for shape in quiet disjoint adjacent overlap; do
         for width in d w; do
             flags=()
             if [[ $width == w ]]; then flags+=(-DTEST_word); fi
             case "$shape" in
                 overlap) flags+=(-DTEST_overlap) ;;
+                adjacent) flags+=(-DTEST_adjacent) ;;
                 disjoint) flags+=(-DTEST_disjoint) ;;
             esac
             build_elf "$shape-$width" tb/sw/directed/rv64_uvm_lrsc.S tb/sw/directed/rv64_arch.ld "${flags[@]}"
@@ -151,6 +152,7 @@ run() {
         if [[ $type == amodma ]]; then len0=511; fi
     else
         symbol0=lrsc_word; len0=7; symbol1=dma_disjoint; len1=511
+        if [[ $type == adjacent-* ]]; then symbol1=adjacent_word; len1=7; fi
         trace+=(+UVM_TRACE_SC_DMA)
     fi
     local range0 range1
@@ -212,7 +214,7 @@ selected flipped-read miss fixed40 CPU_READ_DATA +UVM_FLIP_READ_DATA
 selected response-timeout miss timeout CPU_RESPONSE_TIMEOUT
 if [[ $case_name == all || $case_name == lrsc ]]; then
     for profile in fixed40 seeded; do
-        for shape in quiet disjoint overlap; do
+        for shape in quiet disjoint adjacent overlap; do
             for width in d w; do
                 run "lrsc-$shape-$width-$profile" "$shape-$width" "$profile"
             done
