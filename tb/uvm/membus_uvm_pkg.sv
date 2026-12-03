@@ -105,8 +105,10 @@ package membus_uvm_pkg;
                 // Read the directed ELF's completion value after the
                 // actual write reaches RAM, not at instruction issue.
                 if (req.write && req.addr == tohost) begin
-                    if (req.mask[3:0] != 4'hf || req.wdata[31:0] != 32'd1)
-                        `uvm_fatal("FENCE_I_ELF", $sformatf("ELF reported tohost=%h mask=%h", req.wdata, req.mask))
+                    if (req.mask[3:0] != 4'hf || req.wdata[31:0] != 32'd1) begin
+                        `uvm_fatal("ELF_STATUS", $sformatf("ELF reported tohost=%h mask=%h", req.wdata, req.mask))
+                        return;
+                    end
                     done = 1;
                 end
             end
@@ -137,9 +139,14 @@ package membus_uvm_pkg;
         endfunction
 
         function void check_phase(uvm_phase phase);
+            uvm_report_server server = uvm_report_server::get_server();
+            if (server.get_severity_count(UVM_ERROR) != 0 || server.get_severity_count(UVM_FATAL) != 0)
+                return;
             if (!done || read_count == 0 || write_count == 0 ||
-                ram_count != response_count || accepted_count != response_count + int'(pending))
+                ram_count != response_count || accepted_count != response_count + int'(pending)) begin
                 `uvm_fatal("MEMBUS_ACCOUNTING", "Incomplete transaction check or missing ELF completion")
+                return;
+            end
             `uvm_info("MEMBUS_CHECK", $sformatf("checked=%0d reads=%0d writes=%0d same_cycle=%0d latency=%0d..%0d final_pending=%0b",
                       response_count, read_count, write_count, same_cycle_count, min_latency, max_latency, pending), UVM_NONE)
             // Preserve the as-is trace checker's existing pass marker.
@@ -148,8 +155,8 @@ package membus_uvm_pkg;
         endfunction
     endclass
 
-    class membus_fence_test extends uvm_test;
-        `uvm_component_utils(membus_fence_test)
+    class membus_trace_test extends uvm_test;
+        `uvm_component_utils(membus_trace_test)
         membus_monitor mon;
         membus_scoreboard chk;
 

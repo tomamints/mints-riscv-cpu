@@ -101,6 +101,12 @@ module cpu_probe_top #(
     amounit amou (
         .clk(clk), .rst(rst),
         .reservation_clear(amo_reservation_clear),
+        .dma_write_fire(1'b0),
+        .dma_write_addr('0),
+        .master_is_sc(),
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+        .reservation_valid(),
+`endif
         .slave_low_priority(dcache_mem_low_priority),
         .master_low_priority(d_membus_low_priority),
         .slave(dcache_membus_core),

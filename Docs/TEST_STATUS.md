@@ -172,6 +172,38 @@ under `build/uvm-membus/run.*/`. This is a check of a single-hart
 simulation RAM path, not validation of the FPGA SDRAM interface,
 coherence, or all main-memory guarantees.
 
+### LR/SC with RAM stalls and DMA
+
+The same bench runs both RV64 doubleword and word LR/SC fixtures, with
+fixed and seeded wait schedules. It covers constrained loops with no
+DMA, with disjoint DMA traffic, and recovery after an overlapping DMA
+write. All **12/12** cases pass and the independent trace checker
+matches **260** successful SC instructions to real masked RAM writes.
+The disjoint fixtures observe DMA writes while the loops run, including
+**12** cycles in which CPU SC acceptance blocks a competing DMA request.
+The overlap fixtures check that a completed DMA write defeats the
+pending reservation, that the failed SC writes nothing, and that a
+fresh LR/SC succeeds. They also check that a successful SC consumes
+the reservation.
+
+The baseline with base A and without Zawrs failed the overlapping
+DMA check in both widths. Reservation invalidation now applies
+independently of Zawrs. A waiting SC remains conditional until the
+CPU hands it to MMIO, and DMA is excluded from the handoff cycle before
+normal RAM arbitration takes over. The original UVM fence checks still
+pass, as do the default directed tests (28/28), the five development
+tests including Zawrs, and the unchanged upstream PMA ACT4 corpus (8/8).
+
+```sh
+bash tools/test-uvm-membus.sh lrsc
+```
+
+The result covers the sampled single-hart RAM and DMA schedules. It
+does not demonstrate general multicore or platform-wide progress. The
+[RISC-V Zalrsc specification](https://docs.riscv.org/reference/isa/v20250508/unpriv/a-st-ext.html#_eventual_success_of_store_conditional_instructions)
+distinguishes constrained-loop progress from interference with the
+reservation. No new FPGA fit or board test was run.
+
 ## Experimental scalar FP
 
 Build and test the development-only state and data-transfer slice in Verilator:

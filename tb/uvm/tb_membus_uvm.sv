@@ -23,8 +23,19 @@ module tb_membus_uvm;
                 repeat (4) @(negedge clk);
                 rst_n = 1;
             end
-            run_test("membus_fence_test");
+            run_test("membus_trace_test");
         join
+    end
+
+    bit trace_sc_dma;
+    initial trace_sc_dma = $test$plusargs("UVM_TRACE_SC_DMA");
+    always @(posedge clk) begin
+        if (trace_sc_dma && rst_n && dut.amou_master_is_sc && dut.d_membus.ready &&
+            dut.dma_ram_membus.valid && dut.arb_ram_membus.ready && dut.ram_arb.astate == 2'd0) begin
+            if (dut.dma_ram_membus.ready)
+                $fatal(1, "DMA accepted while CPU queued SC");
+            $display("UVM_SC_DMA_INTERLOCK");
+        end
     end
 
     initial begin

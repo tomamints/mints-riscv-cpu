@@ -4,17 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case_name=${1:-all}
 case "$case_name" in
-    all|fixed40-hit|fixed40-miss|seeded-hit|seeded-miss|missing-response|flipped-read|response-timeout) ;;
+    all|lrsc|fixed40-hit|fixed40-miss|seeded-hit|seeded-miss|missing-response|flipped-read|response-timeout) ;;
     *) echo "Unknown test case: $case_name" >&2; exit 2 ;;
 esac
 if [[ $# -gt 1 ]]; then
-    echo "Usage: $0 [all|fixed40-hit|fixed40-miss|seeded-hit|seeded-miss|missing-response|flipped-read|response-timeout]" >&2
+    echo "Usage: $0 [all|lrsc|fixed40-hit|fixed40-miss|seeded-hit|seeded-miss|missing-response|flipped-read|response-timeout]" >&2
     exit 2
 fi
 if [[ -d /Applications/Docker.app/Contents/Resources/bin ]]; then
     export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
 fi
-if [[ ! -f build/riscv-tests/env/p/riscv_test.h || ! -f build/riscv-tests/isa/macros/scalar/test_macros.h ]]; then
+if [[ $case_name != lrsc &&
+      ( ! -f build/riscv-tests/env/p/riscv_test.h || ! -f build/riscv-tests/isa/macros/scalar/test_macros.h ) ]]; then
     bash tools/setup-riscv-tests.sh
 fi
 mkdir -p build/uvm-membus
@@ -46,8 +47,10 @@ printf 'uvm-verilator=%s\nuvm-archive-sha256=%s\nUVM_MEMBUS_SEED=%s\n' "$revisio
 if [[ -f build/riscv-tests/versions.txt ]]; then
     cat build/riscv-tests/versions.txt >> "$out/versions.txt"
 fi
-sha256sum build/riscv-tests/{env/encoding.h,env/p/riscv_test.h,env/p/link.ld,isa/macros/scalar/test_macros.h} \
-    > "$out/test-env.sha256"
+if [[ $case_name != lrsc ]]; then
+    sha256sum build/riscv-tests/{env/encoding.h,env/p/riscv_test.h,env/p/link.ld,isa/macros/scalar/test_macros.h} \
+        > "$out/test-env.sha256"
+fi
 verilator --binary --timing --assert --timescale 1ns/1ps --top-module tb_membus_uvm \
     -Wno-fatal -j "$jobs" --Mdir "$base/obj" -o sim +define+UVM_NO_DPI \
     +incdir+"$uvm/src" "$uvm/src/uvm_pkg.sv" \
@@ -59,21 +62,46 @@ verilator --binary --timing --assert --timescale 1ns/1ps --top-module tb_membus_
     }
 sim="$base/obj/sim"
 make -s bootrom-build TEST_BUILD_DIR="$out/boot"
-envdir=build/riscv-tests/env/p
-macros=build/riscv-tests/isa/macros/scalar
-for hitmiss in miss hit; do
-    flags=()
-    if [[ $hitmiss == hit ]]; then flags+=(-DFENCE_I_HIT); fi
-    elf="$out/$hitmiss.elf"
+artifacts=("$sim" "$out/boot/bootrom.hex")
+build_elf() {
+    local type=$1 asm=$2 linker=$3
+    shift 3
+    local elf="$out/$type.elf"
     riscv64-unknown-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany \
-        -mno-relax -static -nostdlib -nostartfiles -fvisibility=hidden "${flags[@]}" \
-        -I"$envdir" -I"$macros" -T "$envdir/link.ld" tb/sw/directed/fence_i_posted_store.S -o "$elf"
+        -mno-relax -static -nostdlib -nostartfiles -fvisibility=hidden \
+        "$@" -T "$linker" "$asm" -o "$elf"
     riscv64-unknown-elf-objcopy -O binary "$elf" "$elf.bin"
     python3 tools/bin2hex.py 8 "$elf.bin" > "$elf.hex"
-    riscv64-unknown-elf-nm "$elf" | awk '$3 ~ /^(patch_[0-9]+|markers|tohost)$/ {print $1, $3}' > "$elf.symbols"
-    awk '$2 != "tohost"' "$elf.symbols" > "$elf.trace-symbols"
-done
-sha256sum "$sim" "$out/boot/bootrom.hex" "$out/"{hit,miss}.elf{,.hex} > "$out/artifacts.sha256"
+    riscv64-unknown-elf-nm "$elf" | \
+        awk '$3 ~ /^(patch_[0-9]+|markers|tohost|lrsc_word|dma_disjoint|loop_lr|loop_sc|overlap_lr|overlap_sc|consumed_sc)$/ {print $1, $3}' > "$elf.symbols"
+    artifacts+=("$elf" "$elf.hex")
+}
+
+if [[ $case_name != lrsc ]]; then
+    envdir=build/riscv-tests/env/p
+    macros=build/riscv-tests/isa/macros/scalar
+    for hitmiss in miss hit; do
+        flags=()
+        if [[ $hitmiss == hit ]]; then flags+=(-DFENCE_I_HIT); fi
+        build_elf "$hitmiss" tb/sw/directed/fence_i_posted_store.S "$envdir/link.ld" \
+            -I"$envdir" -I"$macros" "${flags[@]}"
+        awk '$2 != "tohost"' "$out/$hitmiss.elf.symbols" > "$out/$hitmiss.elf.trace-symbols"
+    done
+fi
+if [[ $case_name == all || $case_name == lrsc ]]; then
+    for shape in quiet disjoint overlap; do
+        for width in d w; do
+            flags=()
+            if [[ $width == w ]]; then flags+=(-DTEST_word); fi
+            case "$shape" in
+                overlap) flags+=(-DTEST_overlap) ;;
+                disjoint) flags+=(-DTEST_disjoint) ;;
+            esac
+            build_elf "$shape-$width" tb/sw/directed/rv64_uvm_lrsc.S tb/sw/directed/rv64_arch.ld "${flags[@]}"
+        done
+    done
+fi
+sha256sum "${artifacts[@]}" > "$out/artifacts.sha256"
 
 run() {
     local name=$1 type=$2 profile=$3 expected=${4:-} perturbation=${5:-}
@@ -87,15 +115,27 @@ run() {
         seeded) schedule=(+RAM_SHIM_READY_MAX=7 +RAM_SHIM_RSP_MIN=3 +RAM_SHIM_RSP_MAX=48 +RAM_SHIM_REFRESH_PERIOD=211 +RAM_SHIM_REFRESH_LEN=12) ;;
         timeout) schedule=(+RAM_SHIM_READY_MAX=0 +RAM_SHIM_RSP_MIN=600 +RAM_SHIM_RSP_MAX=600 +RAM_SHIM_REFRESH_PERIOD=0) ;;
     esac
-    local mark first last
-    mark=$(awk '$2 == "markers" {print $1}' "$elf.symbols")
-    first=$(awk '$2 == "patch_0" {print $1}' "$elf.symbols")
-    last=$(awk '$2 == "patch_15" {print $1}' "$elf.symbols")
-    local trace=(+TRACE_RETIRE +RAM_SHIM_TRACE_FENCE
-        "+RAM_SHIM_TRACE0_LO=$(printf %x "$((0x$mark - 0x80000000))")"
-        "+RAM_SHIM_TRACE0_HI=$(printf %x "$((0x$mark - 0x80000000 + 127))")"
-        "+RAM_SHIM_TRACE1_LO=$(printf %x "$((0x$first - 0x80000000))")"
-        "+RAM_SHIM_TRACE1_HI=$(printf %x "$((0x$last - 0x80000000 + 7))")")
+    local symbol0 symbol1 len0 len1
+    local trace=(+TRACE_RETIRE)
+    if [[ $type == hit || $type == miss ]]; then
+        symbol0=markers; len0=127; symbol1=patch_0
+        local last
+        last=$(awk '$2 == "patch_15" {print $1}' "$elf.symbols")
+        local first
+        first=$(awk '$2 == "patch_0" {print $1}' "$elf.symbols")
+        len1=$((0x$last - 0x$first + 7))
+        trace+=(+RAM_SHIM_TRACE_FENCE)
+    else
+        symbol0=lrsc_word; len0=7; symbol1=dma_disjoint; len1=511
+        trace+=(+UVM_TRACE_SC_DMA)
+    fi
+    local range0 range1
+    range0=$(awk -v name="$symbol0" '$2 == name {print $1}' "$elf.symbols")
+    range1=$(awk -v name="$symbol1" '$2 == name {print $1}' "$elf.symbols")
+    trace+=("+RAM_SHIM_TRACE0_LO=$(printf %x "$((0x$range0 - 0x80000000))")"
+        "+RAM_SHIM_TRACE0_HI=$(printf %x "$((0x$range0 - 0x80000000 + len0))")"
+        "+RAM_SHIM_TRACE1_LO=$(printf %x "$((0x$range1 - 0x80000000))")"
+        "+RAM_SHIM_TRACE1_HI=$(printf %x "$((0x$range1 - 0x80000000 + len1))")")
     local log="$out/$name.log"
     local cmd=(timeout --kill-after=5 "$limit" "$sim" "+TOHOST_OFFSET=$offset"
         "+RAM_SHIM_SEED=$seed" "${schedule[@]}" "${trace[@]}")
@@ -115,11 +155,17 @@ run() {
         fi
     elif [[ $status -eq 0 ]] && grep -qx UVM-MEMBUS-PASS "$log" &&
         grep -Eq '^UVM_ERROR[[:space:]]*:[[:space:]]+0$' "$log" &&
-        grep -Eq '^UVM_FATAL[[:space:]]*:[[:space:]]+0$' "$log" &&
-        python3 tools/analyze-fence-i-trace.py "$log" "$elf.trace-symbols" 1 > "$out/$name.fence.txt" &&
-        grep -q '^PASS all 16 patches' "$out/$name.fence.txt"; then
-        echo "PASS $name ($(grep -o 'checked=.*' "$log"))"
-        return 0
+        grep -Eq '^UVM_FATAL[[:space:]]*:[[:space:]]+0$' "$log"; then
+        if [[ $type == hit || $type == miss ]]; then
+            if python3 tools/analyze-fence-i-trace.py "$log" "$elf.trace-symbols" 1 > "$out/$name.fence.txt" &&
+                grep -q '^PASS all 16 patches' "$out/$name.fence.txt"; then
+                echo "PASS $name ($(grep -o 'checked=.*' "$log"))"
+                return 0
+            fi
+        elif python3 tools/check-uvm-lrsc.py "$type" "$elf.symbols" "$log" > "$out/$name.lrsc.txt"; then
+            echo "PASS $name ($(cat "$out/$name.lrsc.txt"))"
+            return 0
+        fi
     fi
     echo "FAIL $name (simulator exit $status; see $log)" >&2
     return 1
@@ -135,4 +181,13 @@ selected seeded-hit hit seeded
 selected missing-response miss fixed40 CPU_MISSING_RESPONSE +UVM_DROP_RESPONSE
 selected flipped-read miss fixed40 CPU_READ_DATA +UVM_FLIP_READ_DATA
 selected response-timeout miss timeout CPU_RESPONSE_TIMEOUT
+if [[ $case_name == all || $case_name == lrsc ]]; then
+    for profile in fixed40 seeded; do
+        for shape in quiet disjoint overlap; do
+            for width in d w; do
+                run "lrsc-$shape-$width-$profile" "$shape-$width" "$profile"
+            done
+        done
+    done
+fi
 CONTAINER

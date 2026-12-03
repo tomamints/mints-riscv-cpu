@@ -4,9 +4,10 @@ module amounit (
     input  logic           clk,
     input  logic           rst,   // active-low reset
     input  logic           reservation_clear,
-`ifdef SVCPU_EXPERIMENTAL_ZAWRS
     input  logic           dma_write_fire,
     input  Addr            dma_write_addr,
+    output logic           master_is_sc,
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
     output logic           reservation_valid,
 `endif
     core_data_if.slave     slave,
@@ -54,6 +55,9 @@ logic slave_saved_low_priority;
 // ======================================================
 logic is_addr_reserved;
 Addr  reserved_addr;
+// A queued SC keeps the reservation while waiting for the MMIO handoff.
+// If DMA invalidates it before acceptance, no write request may be sent.
+wire sc_can_queue = !reservation_clear && is_addr_reserved && slave.addr == reserved_addr;
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
 assign reservation_valid = is_addr_reserved;
 `endif
@@ -232,9 +236,8 @@ function automatic void accept_request_comb();
                 end
 
                 SC: begin
-                    if (!reservation_clear &&
-                        is_addr_reserved &&
-                        (slave.addr == reserved_addr)) begin
+                    if (sc_can_queue) begin
+                        master_is_sc = 1'b1;
                         assign_master(
                             slave.addr,
                             1'b1,
@@ -317,6 +320,7 @@ end
 // ======================================================
 always_comb begin
     reset_master();
+    master_is_sc = 1'b0;
 
     unique case (state)
 
@@ -330,7 +334,8 @@ always_comb begin
                     LR: assign_master(slave_saved.addr, 1'b0, '0, '0, 1'b0);
 
                     SC: begin
-                        if (!reservation_clear) begin
+                        if (!reservation_clear && is_addr_reserved) begin
+                            master_is_sc = 1'b1;
                             assign_master(
                                 slave_saved.addr,
                                 1'b1,
@@ -513,15 +518,8 @@ always_ff @(posedge clk or negedge rst) begin
                             end
 
                             SC: begin
-                                //reset reserved
-                                logic prev;
-                                prev = is_addr_reserved;
-                                is_addr_reserved <= 1'b0;
-                                //check
-                                if (!reservation_clear && prev && (slave.addr == reserved_addr))
-                                    state <= master.ready ? SCSuccess : WaitReady;
-                                else
-                                    state <= SCFail;
+                                is_addr_reserved <= sc_can_queue && !master.ready;
+                                state <= sc_can_queue ? (master.ready ? SCSuccess : WaitReady) : SCFail;
                             end
 
                             default: begin
@@ -545,10 +543,12 @@ always_ff @(posedge clk or negedge rst) begin
             : begin
                 if (slave_saved.is_amo &&
                     slave_saved.amoop == SC &&
-                    reservation_clear) begin
+                    (reservation_clear || !is_addr_reserved)) begin
+                    is_addr_reserved <= 1'b0;
                     state <= SCFail;
                 end else if (master.ready) begin
                     if (slave_saved.is_amo && slave_saved.amoop == SC) begin
+                        is_addr_reserved <= 1'b0;
                         state <= SCSuccess;
                     end else begin
                         state <= WaitValid;
@@ -586,14 +586,8 @@ always_ff @(posedge clk or negedge rst) begin
                                 end
 
                                 SC: begin
-                                    logic prev;
-                                    prev = is_addr_reserved;
-                                    is_addr_reserved <= 1'b0;
-
-                                    if (!reservation_clear && prev && (slave.addr == reserved_addr))
-                                        state <= master.ready ? SCSuccess : WaitReady;
-                                    else
-                                        state <= SCFail;
+                                    is_addr_reserved <= sc_can_queue && !master.ready;
+                                    state <= sc_can_queue ? (master.ready ? SCSuccess : WaitReady) : SCFail;
                                 end
 
                                 default: begin
@@ -641,13 +635,8 @@ always_ff @(posedge clk or negedge rst) begin
                                 end
 
                                 SC: begin
-                                    logic prev;
-                                    prev = is_addr_reserved;
-                                    is_addr_reserved <= 1'b0;
-                                    if (!reservation_clear && prev && slave.addr == reserved_addr)
-                                        state <= master.ready ? SCSuccess : WaitReady;
-                                    else
-                                        state <= SCFail;
+                                    is_addr_reserved <= sc_can_queue && !master.ready;
+                                    state <= sc_can_queue ? (master.ready ? SCSuccess : WaitReady) : SCFail;
                                 end
 
                                 default: begin
@@ -694,14 +683,8 @@ always_ff @(posedge clk or negedge rst) begin
                             end
 
                             SC: begin
-                                logic prev;
-                                prev = is_addr_reserved;
-                                is_addr_reserved <= 1'b0;
-
-                                if (!reservation_clear && prev && slave.addr == reserved_addr)
-                                    state <= master.ready ? SCSuccess : WaitReady;
-                                else
-                                    state <= SCFail;
+                                is_addr_reserved <= sc_can_queue && !master.ready;
+                                state <= sc_can_queue ? (master.ready ? SCSuccess : WaitReady) : SCFail;
                             end
 
                             default: begin
@@ -777,14 +760,8 @@ always_ff @(posedge clk or negedge rst) begin
                                 end
 
                                 SC: begin
-                                    logic prev;
-                                    prev = is_addr_reserved;
-                                    is_addr_reserved <= 1'b0;
-
-                                    if (!reservation_clear && prev && slave.addr == reserved_addr)
-                                        state <= master.ready ? SCSuccess : WaitReady;
-                                    else
-                                        state <= SCFail;
+                                    is_addr_reserved <= sc_can_queue && !master.ready;
+                                    state <= sc_can_queue ? (master.ready ? SCSuccess : WaitReady) : SCFail;
                                 end
 
                                 default: begin
@@ -813,13 +790,10 @@ always_ff @(posedge clk or negedge rst) begin
         // A trap/interrupt may invalidate an outstanding LR reservation.
         // This keeps SC behavior conservative and aligned with the
         // architectural freedom allowed for LR/SC implementations.
-        if (reservation_clear
-`ifdef SVCPU_EXPERIMENTAL_ZAWRS
-            // This DMA port only writes whole eight-byte words. The CPU and
-            // DMA writes are serialized by the RAM arbiter.
-            || (dma_write_fire && dma_write_addr[XLEN-1:3] == reserved_addr[XLEN-1:3])
-`endif
-        ) begin
+        // DMA writes whole aligned eight-byte words. Clear base A reservations
+        // even when the optional wait-on-reservation instructions are absent.
+        if (reservation_clear ||
+            (dma_write_fire && dma_write_addr[XLEN-1:3] == reserved_addr[XLEN-1:3])) begin
             is_addr_reserved <= 1'b0;
         end
     end

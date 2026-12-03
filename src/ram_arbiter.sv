@@ -1,6 +1,7 @@
 module ram_arbiter_cpu_prio (
     input logic clk,
     input logic rst,
+    input logic hold_dma,   // CPU is queuing an SC before its RAM request appears.
     Membus.slave  cpu,
     Membus.slave  dma,
     Membus.master out
@@ -12,8 +13,8 @@ module ram_arbiter_cpu_prio (
     logic last_is_cpu;
 
     wire grant_cpu = cpu.valid;
-    wire grant_dma = !cpu.valid && dma.valid;
-    wire any_valid = cpu.valid | dma.valid;
+    wire grant_dma = !cpu.valid && dma.valid && !hold_dma;
+    wire any_valid = grant_cpu | grant_dma;
 
     wire out_fire = out.valid && out.ready;
 
