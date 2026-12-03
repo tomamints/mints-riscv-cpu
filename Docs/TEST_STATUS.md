@@ -727,7 +727,7 @@ They do not add ISA claims to the default device tree.
 | Svinval | SINVAL.VMA uses a full, ordered local invalidation. The two ordering instructions do not trap in S-mode just because TVM is set. No batching speedup or guest instruction support is claimed. |
 | Svnapot | Sv39 accepts the 64 KiB NAPOT leaf encoding and substitutes the page number for the requested 4 KiB slice. Other NAPOT leaf encodings fault. No reduction in TLB entry use is claimed. |
 | Zawrs | A live LR reservation can stall execution. Directed checks cover no-reservation completion, the short timeout, masked wakeup and enabled timer interrupt delivery, DMA writing the reserved word, and the TW trap in U-mode. This does not establish Za64rs or general multicore LR/SC progress. |
-| Ssnpm (without H) | U-mode data addresses support both 7- and 16-bit pointer masking. The directed test covers Bare, Sv39 sign extension, MPRV and MXR. Linux exposing the user control interface required by Supm has not been verified. |
+| Ssnpm (without H) | U-mode data addresses support both 7- and 16-bit pointer masking. The directed test covers Bare, Sv39 sign extension, MPRV and MXR. The Linux userspace interface is tested separately with the [Supm fixture](#experimental-linux-supm-userspace). |
 
 The [pinned ACT4 checkout](https://github.com/riscv/riscv-arch-test/tree/98a1ec7b0ae0373e25b015cb0f4bf8b0dd5f9924)
 passes **158/161** in the 64-byte development profile with external interrupt
@@ -911,6 +911,30 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
 Use a separate `OBJ_DIR`, `RAM_LATENCY_SHIM=1`, and the same
 `TEST_ARGS` as the [Svpbmt latency test](#experimental-svpbmt) for a repeat
 with request backpressure and delayed responses.
+
+## Experimental Linux Supm userspace
+
+This Verilator fixture boots stock Linux 6.13 with `CONFIG_RISCV_ISA_SUPM=y`
+and an Ssnpm test device tree. It runs the unmodified upstream
+[`pointer_masking` selftest](https://github.com/torvalds/linux/blob/v6.13/tools/testing/selftests/riscv/abi/pointer_masking.c)
+as a userspace process. Tests include the tagged-address `prctl` ABI,
+actual dereferences with PMLEN 0, 7 and 16, and checks across fork and exec.
+The integrated simulator passed **61/61** TAP cases with no skips and a
+clean userspace exit (`SUPM-SELFTEST-PASS`). This fixture does not change
+the standard Linux 6.12 or FPGA targets.
+
+Use the [combined simulator](#combined-rv64-verification) and the generic
+OpenSBI `fw_jump.bin` from the normal
+[firmware build](REBUILD_FROM_CLEAN.md#linux-dependencies-and-stages).
+
+```sh
+SUPM_SIM=build/rv64-integration/obj/sim \
+  SUPM_OPENSBI_BIN=build/external/opensbi/build/platform/generic/firmware/fw_jump.bin \
+  bash tools/test-linux-supm.sh
+```
+
+Each run keeps the UART transcript, kernel configuration and artifact
+hashes under its own `build/linux-supm/` directory.
 
 ## Scalar Zkt timing regression
 

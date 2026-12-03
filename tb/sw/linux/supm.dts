@@ -1,0 +1,22 @@
+/* Test-only discovery of Ssnpm for the upstream Linux Supm selftest. */
+/include/ "riscv_cpu_rv64gc.dts"
+
+/ {
+    model = "MiNTs-CPU Supm verification";
+
+    chosen {
+        bootargs = "earlycon=uart8250,mmio,0x10000000 console=ttyS0,115200 loglevel=4";
+    };
+
+    memory@80000000 {
+        reg = <0x0 0x80000000 0x0 0x04000000>;
+    };
+
+    cpus {
+        cpu@0 {
+            riscv,isa = "rv64imafdc_zicntr_zicsr_zifencei_ssnpm";
+            riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
+                                   "zicntr", "zicsr", "zifencei", "ssnpm";
+        };
+    };
+};
