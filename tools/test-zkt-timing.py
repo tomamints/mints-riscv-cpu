@@ -27,6 +27,7 @@ BITMANIP = (
     [f"{op} t0,s0,s1" for op in "ror rol rorw rolw andn orn xnor".split()]
     + ["rori t0,s0,17", "roriw t0,s0,17", "rev8 t0,s0", "zext.h t0,s0"]
 )
+ZICOND = [f"czero.{cond} t0,s0,s1" for cond in ("eqz", "nez")]
 VECTOR = (
     [f"{op}.vv v24,v8,v16" for op in "vadd vsub vand vor vxor vsll vsrl vsra".split()]
     + ["vrsub.vx v24,v8,s1", "vslidedown.vi v24,v8,1"]
@@ -34,9 +35,31 @@ VECTOR = (
     + [f"{op}.vv v24,v8,v16" for op in "vandn vrol vror vwsll".split()]
     + [f"{op}.v v24,v8" for op in "vbrev vbrev8 vrev8 vclz vctz vcpop".split()]
     + ["vror.vi v24,v8,37"]
+    + [f"{op}.vx v24,v8,s1" for op in
+       "vadd vsub vand vor vxor vsll vsrl vsra vandn vrol vror".split()]
+    + [f"{op}.vi v24,v8,3" for op in "vadd vand vor vxor vsll vsrl vsra vrsub".split()]
+    + [f"{op}.vv v24,v8,v16" for op in "vmul vmulh vmulhu vmulhsu".split()]
+    + [f"{op}.vx v24,v8,s1" for op in "vmul vmulh vmulhu vmulhsu".split()]
+    + [f"{op}.{form} v24,{src}" for op in "vmacc vmadd vnmsac vnmsub".split()
+       for form, src in (("vv", "v16,v8"), ("vx", "s1,v8"))]
     # e8,m4 uses v8-v15 for the twice-wide source and v16-v19 for WV counts.
     + [f"{op}.{form} v24,v8,{count}" for op in ("vnsrl", "vnsra")
        for form, count in (("wv", "v16"), ("wx", "s1"), ("wi", "7"))]
+)
+VECTOR_WIDE = (
+    [f"{op}.{form} v24,v8,{src}" for op in "vwadd vwaddu vwsub vwsubu".split()
+     for form, src in (("vv", "v16"), ("vx", "s1"), ("wv", "v16"), ("wx", "s1"))]
+    + [f"{op}.{form} v24,v8,{src}" for op in "vwmul vwmulu vwmulsu".split()
+       for form, src in (("vv", "v16"), ("vx", "s1"))]
+    + [f"{op}.{form} v24,{src}" for op in "vwmacc vwmaccu vwmaccsu".split()
+       for form, src in (("vv", "v16,v8"), ("vx", "s1,v8"))]
+    + ["vwmaccus.vx v24,s1,v8", "vwsll.vx v24,v8,s1", "vwsll.vi v24,v8,7"]
+)
+VECTOR_UNMASKED = (
+    [f"{op}.mm v24,v8,v16" for op in
+     "vmand vmnand vmandn vmxor vmor vmnor vmorn vmxnor".split()]
+    + ["vmv.s.x v24,s1", "vmv.v.v v24,v8", "vmv.v.x v24,s1"]
+    + [f"vmerge.{form} v24,v8,{src},v0" for form, src in (("vvm", "v16"), ("vxm", "s1"), ("vim", "3"))]
 )
 VECTOR_CARRY = [
     f"{op}.{form} v24,v8," + {"v": "v16", "x": "s1", "i": "-1"}[form[1]]
@@ -53,28 +76,28 @@ ITERATIONS = 64
 MASK = (1 << 64) - 1
 
 
-def operands(varied: bool):
+def operands(varied: bool, iterations: int):
     if not varied:
-        return [(0, 0)] * ITERATIONS
+        return [(0, 0)] * iterations
     rng = random.Random(23)
     corners = [0, 1, 31, 32, 63, 64, 1 << 31, 1 << 63, MASK,
                0x5555555555555555, 0xAAAAAAAAAAAAAAAA]
     pairs = [(x, corners[-1 - i]) for i, x in enumerate(corners)]
     return pairs + [(rng.getrandbits(64), rng.getrandbits(64))
-                    for _ in range(ITERATIONS - len(pairs))]
+                    for _ in range(iterations - len(pairs))]
 
 
-def program(ops, varied, vector_int):
+def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True):
     lines = [
         ".option norvc", ".option norelax", '.section .text.init,"ax"',
         ".globl _start", "_start:", "la t0, failed", "csrw mtvec,t0",
-        "la a2,inputs", f"li a3,{ITERATIONS}",
+        "la a2,inputs", f"li a3,{iterations}",
     ]
     if vector_int:
         lines += [
             "li t0,0x200", "csrs mstatus,t0",
             "vsetivli zero,2,e64,m1,tu,mu", "li t0,0x5555555555555555", "vmv.v.x v0,t0",
-            "vsetvli t0,zero,e8,m4,tu,mu",
+            f"vsetvli t0,zero,e{sew},m4,tu,mu",
         ]
     lines += ["loop:", "ld a0,0(a2)", "ld s1,8(a2)"]
     if vector_int:
@@ -82,13 +105,17 @@ def program(ops, varied, vector_int):
     for i, op in enumerate(ops):
         # Keep the encoded registers and control flow identical in the two runs.
         if vector_int:
-            widen = op.startswith("vwsll")
+            widen = adjust_wide and op.startswith(("vwsll", "vwadd", "vwsub", "vwmul", "vwmacc"))
             lines += [f"check_{i}:", op]
             if widen:
-                lines += ["vsetvli t0,zero,e16,m8,tu,mu"]
-            lines += [f"result_{i}:", "vmv.x.s t0,v24"]
+                lines += [f"vsetvli t0,zero,e{2 * sew},m8,tu,mu"]
+            if op.startswith("vmerge.vim"):
+                # v0[0] selects the constant, v0[1] selects variable data.
+                lines += ["vslidedown.vi v4,v24,1", f"result_{i}:", "vmv.x.s t0,v4"]
+            else:
+                lines += [f"result_{i}:", "vmv.x.s t0,v24"]
             if widen:
-                lines += ["vsetvli t0,zero,e8,m4,tu,mu"]
+                lines += [f"vsetvli t0,zero,e{sew},m4,tu,mu"]
         else:
             lines += ["addi s0,a0,0", ".option push",
                       ".option rvc" if op.startswith("c.") else ".option norvc",
@@ -99,17 +126,18 @@ def program(ops, varied, vector_int):
         "report:", "la t0,tohost", "sw a0,0(t0)", "j report",
         '.section .data,"aw"', ".balign 8", "inputs:",
     ]
-    lines.extend(f".dword 0x{a:016x},0x{b:016x}" for a, b in operands(varied))
+    lines.extend(f".dword 0x{a:016x},0x{b:016x}" for a, b in operands(varied, iterations))
     lines += ['.section .tohost,"aw"', ".balign 8", ".globl tohost", "tohost: .dword 0"]
     return "\n".join(lines) + "\n"
 
 
-def run(args, ops, name, varied):
+def run(args, ops, name, varied, *, adjust_wide=True):
     base = args.output / name
     asm, elf, binary, mem, log = (base.with_suffix(s)
                                   for s in (".S", ".elf", ".bin", ".hex", ".log"))
-    asm.write_text(program(ops, varied, args.vector_int))
-    march = "rv64imac_zicsr" + ("_zbb" if args.bitmanip else "")
+    asm.write_text(program(ops, varied, args.vector_int, args.vector_sew, args.iterations,
+                           adjust_wide=adjust_wide))
+    march = "rv64imac_zicsr_zicond" + ("_zbb" if args.bitmanip else "")
     if args.vector_int:
         march += "_zve64x_zvbb"
     subprocess.run([args.prefix + "gcc", f"-march={march}", "-mabi=lp64",
@@ -122,10 +150,11 @@ def run(args, ops, name, varied):
     with mem.open("w") as out:
         subprocess.run(["python3", "tools/bin2hex.py", "8", binary], stdout=out, check=True)
     with log.open("w") as out:
+        max_cycles = 2_000_000 + 1024 * len(ops) * args.iterations if args.vector_int else 1_000_000
         code = subprocess.run(
-            [args.simulator, args.rom, mem, "1000000", "+TRACE_RETIRE", *args.sim_arg],
+            [args.simulator, args.rom, mem, str(max_cycles), "+TRACE_RETIRE", *args.sim_arg],
             env=dict(os.environ, DBG_ADDR=str(symbols["tohost"])),
-            stdout=out, stderr=subprocess.STDOUT, timeout=60)
+            stdout=out, stderr=subprocess.STDOUT, timeout=600 if args.vector_int else 60)
     log_text = log.read_text()
     if code.returncode or "test success!" not in log_text:
         raise SystemExit(f"No passing test marker in {log}")
@@ -145,8 +174,8 @@ def compare_widening_timing(args):
     # change vtype (directed tests separately check the full result).
     narrow = ["vadd.vv v24,v8,v16", "vsub.vx v24,v8,s1,v0.t"]
     wide = ["vwaddu.vv v24,v8,v16", "vwsub.vx v24,v8,s1,v0.t"]
-    base_syms, base = run(args, narrow, "widen-control", True)
-    wide_syms, extended = run(args, wide, "widen-candidate", True)
+    base_syms, base = run(args, narrow, "widen-control", True, adjust_wide=False)
+    wide_syms, extended = run(args, wide, "widen-candidate", True, adjust_wide=False)
     if base_syms != wide_syms or not base:
         raise SystemExit("Widening timing probe changed the symbol map or did not retire")
     targets = {base_syms[f"check_{i}"] for i in range(len(narrow))}
@@ -160,7 +189,7 @@ def compare_widening_timing(args):
             count[a[0]] += 1
         elif a[1] != b[1]:
             raise SystemExit(f"Unexpected difference outside the widen opcodes: {a} vs {b}")
-    if count != Counter({pc: ITERATIONS for pc in targets}):
+    if count != Counter({pc: args.iterations for pc in targets}):
         raise SystemExit(f"Missing widen timing samples: {count}")
     print(f"VWIDE_TIMING_PASS: {sum(count.values())} matched add/sub retirements")
 
@@ -173,12 +202,24 @@ def main():
     parser.add_argument("--prefix", default="riscv64-unknown-elf-")
     parser.add_argument("--bitmanip", action="store_true")
     parser.add_argument("--vector-int", action="store_true")
+    parser.add_argument("--vector-sew", type=int, choices=(8, 16, 32, 64), default=8)
+    parser.add_argument("--iterations", type=int, choices=range(16, ITERATIONS + 1), default=ITERATIONS,
+                        metavar="16..64")
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     whole = [f"vmv{n}r.v v24,v8" for n in (1, 2, 4, 8)]
-    ops = (VECTOR + [f"{op},v0.t" for op in VECTOR] + VECTOR_CARRY + whole) if args.vector_int else (
-        BASE + COMPRESSED + (BITMANIP if args.bitmanip else []))
+    if args.vector_int:
+        maskable = list(VECTOR)
+        if args.vector_sew == 64:
+            maskable = [op for op in maskable if not op.startswith(("vwsll", "vnsr"))]
+        else:
+            maskable += VECTOR_WIDE
+        maskable += [f"v{signed}ext.vf{factor} v24,v8" for signed in ("s", "z")
+                     for factor in (2, 4, 8) if args.vector_sew >= factor * 8]
+        ops = maskable + [f"{op},v0.t" for op in maskable] + VECTOR_CARRY + VECTOR_UNMASKED + whole
+    else:
+        ops = BASE + COMPRESSED + ZICOND + (BITMANIP if args.bitmanip else [])
     symbols, fixed = run(args, ops, "fixed", False)
     varied_symbols, varied = run(args, ops, "varied", True)
     if symbols != varied_symbols or not fixed:
@@ -196,14 +237,14 @@ def main():
         if pc in observed_pc:
             changed[observed_pc[pc]] += a[3] != b[3]
     for pc, op in target.items():
-        if hits[pc] != ITERATIONS:
-            raise SystemExit(f"{op} retired {hits[pc]} rather than {ITERATIONS} times")
+        if hits[pc] != args.iterations:
+            raise SystemExit(f"{op} retired {hits[pc]} rather than {args.iterations} times")
         if op.split()[0] not in ("lui", "auipc", "c.lui", "c.nop") and not changed[pc]:
             raise SystemExit(f"Test did not exercise differing results for {op}")
     label = "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS"
-    print(f"{label}: {len(ops)} encodings × {ITERATIONS} pairs, "
+    print(f"{label}: {len(ops)} encodings × {args.iterations} pairs, "
           f"{len(fixed)} identical retirement timestamps")
-    if args.vector_int:
+    if args.vector_int and args.vector_sew == 8:
         compare_widening_timing(args)
 
 

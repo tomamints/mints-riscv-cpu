@@ -15,7 +15,8 @@ def main():
         "rv64imac", "rv64pma", "rv64gc", "rv64b", "rv64zfhmin", "rv64zfa", "rv64mop", "rv64scalar",
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
-        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64hprobe", "rv64sha113probe",
+        "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64vfullaudit",
+        "rv64hprobe", "rv64sha113probe", "rv64sha113audit",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -24,7 +25,7 @@ def main():
     parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    sha_probe = args.profile == "rv64sha113probe"
+    sha_probe = args.profile in ("rv64sha113probe", "rv64sha113audit")
     h_probe = args.profile == "rv64hprobe" or sha_probe
     sha_extensions = ("Sha", "Smstateen", "Ssstateen", "Shcounterenw", "Shgatpa", "Shtvala",
                       "Shvsatpa", "Shvstvala", "Shvstvecd", "Sstvala")
@@ -33,7 +34,8 @@ def main():
     rva23extra = sha_probe or args.profile == "rv64rva23scalar"
     pma_audit = ("Ziccif", "Ziccrse", "Ziccamoa", "Za64rs", "Za128rs", "Ssccptr", "Sstvala") if args.profile == "rv64pma" else ()
     vls_probe = args.profile == "rv64vls32probe"
-    full_v_probe = sha_probe or args.profile == "rv64vx64fullvprobe"
+    full_v_audit = args.profile == "rv64vfullaudit"
+    full_v_probe = sha_probe or full_v_audit or args.profile == "rv64vx64fullvprobe"
     vector_fp_probe = full_v_probe or args.profile in ("rv64zvfhminprobe", "rv64vopsprobe", "rv64vregmoveprobe", "rv64vfwideprobe", "rv64vfaudit")
     vector_probe = vls_probe or vector_fp_probe or args.profile in ("rv64vls32audit", "rv64vlsaudit", "rv64zvbbprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vx32audit", "rv64vxaudit")
     fp_enabled = scalar_enabled or vector_fp_probe or args.profile in ("rv64gc", "rv64zfhmin", "rv64zfa")
@@ -180,6 +182,8 @@ def main():
         config_path = output / "mints-rv64.yaml"
         dependencies = ("Zve32x", "Zve64x", "Zvl32b", "Zvl64b", "Zvl128b")
         dependencies += ("Zve32f", "Zve64f", "Zve64d", "Zvfhmin") if vector_fp_probe else ("Zvbb", "Zvkb")
+        if full_v_audit:
+            dependencies += ("Zvbb", "Zvkb")
         if full_v_probe:
             dependencies = ("V",) + dependencies
         declarations = "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in dependencies)
@@ -242,6 +246,8 @@ def main():
         config["platform"]["simple_interrupt_generator"].update(supported=True, base=irq_base)
     extensions = config["extensions"]
     if h_probe:
+        # Match VMID_WIDTH=0 in h-probe-params.inc (legal for Sv39x4).
+        config["memory"]["vmidlen"] = 0
         h = extensions["H"]
         h.update(supported=True, mutable_misa=False, geilen=0, guest_page_fault_writes_htval=True)
         h["vsatp_modes"] = {name: name == "Sv39" for name in h["vsatp_modes"]}
@@ -291,7 +297,7 @@ def main():
         vector["vstart"]["zero_required"].update(arith=False, scalar_move=False)
         if vector_fp_probe:
             extensions["Zvfhmin"]["supported"] = True
-        else:
+        if not vector_fp_probe or full_v_audit:
             extensions["Zvbb"]["supported"] = True
             extensions["Zvkb"]["supported"] = True
     for name in ("S", "U", "Svbare", "Sv39", "Zicond"):

@@ -70,19 +70,23 @@ external_irq=$(fixture_flag ACT4_EXT_IRQ external-irq)
 svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
 sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
 zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
-if [[ $profile == rv64hprobe || $profile == rv64sha113probe ]]; then zicclsm=1; fi
-if [[ $profile == rv64sha113probe ]]; then
+if [[ $profile == rv64hprobe || $profile == rv64sha113* ]]; then zicclsm=1; fi
+if [[ $profile == rv64sha113* ]]; then
     sscofpmf=1
     svpbmt=1
     if [[ -z $sim_override ]]; then
-        echo "rv64sha113probe requires ACT4_SIM from EXPERIMENTAL_RVA23_INTEGRATION=1." >&2
+        echo "$profile requires ACT4_SIM from EXPERIMENTAL_RVA23_INTEGRATION=1." >&2
         exit 2
     fi
+fi
+if [[ $profile == rv64vfullaudit && -z $sim_override ]]; then
+    echo "rv64vfullaudit requires ACT4_SIM from EXPERIMENTAL_RVA23_INTEGRATION=1." >&2
+    exit 2
 fi
 
 default_cache_block_bytes=32
 case "$profile" in
-    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113probe) default_cache_block_bytes=64 ;;
+    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113*|rv64vfullaudit) default_cache_block_bytes=64 ;;
 esac
 cache_block_bytes=${CACHE_BLOCK_BYTES:-$default_cache_block_bytes}
 if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
@@ -97,6 +101,7 @@ case "$profile" in
     rv64imac) default_suites=all ;;
     rv64hprobe) fixed_suites=Sv,Svinval ;;
     rv64sha113probe) fixed_suites=S,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
+    rv64sha113audit) fixed_suites=S,H,Sstc,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vls32probe) default_suites=Vls32 ;;
     rv64vls32audit) fixed_suites=Vls32 ;;
@@ -109,6 +114,7 @@ case "$profile" in
     rv64vx32audit) fixed_suites=Vx32 ;;
     rv64vxaudit) fixed_suites=Vx8,Vx16,Vx32,Vx64 ;;
     rv64vx64fullvprobe) fixed_suites=Vx64 ;;
+    rv64vfullaudit) fixed_suites=Vx8,Vx16,Vx32,Vx64,Vf32,Vf64,Vls8,Vls16,Vls32,Vls64,Zvfhmin,Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
     rv64vfwideprobe) fixed_suites=Vf32 ;;
     rv64vfaudit) fixed_suites=Vf32,Vf64 ;;
     rv64vopsprobe)
@@ -145,9 +151,9 @@ if [[ -n $fixed_suites ]]; then
     default_suites=$fixed_suites
     if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
-if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113probe ]]; then default_suites+=,Svpbmt; fi
-if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113probe ]]; then default_suites+=,Zihpm,Sscofpmf; fi
-if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113probe ]]; then default_suites+=,Zicclsm; fi
+if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Svpbmt; fi
+if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Zihpm,Sscofpmf; fi
+if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113* ]]; then default_suites+=,Zicclsm; fi
 if [[ $profile == rv64zvbbprobe ]]; then
     if [[ ! ${ACT4_SUITES:-$default_suites} =~ ^Zvbb(8|16|32|64)(,Zvbb(8|16|32|64))*$ ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
@@ -243,7 +249,7 @@ if [[ -z $replay ]]; then
                 cp /act4/tests/priv/Svinval/Svinval_H_sv39x4_inval-00.S \
                    /act4/tests/priv/Svinval/Svinval_H_Svinval_hstatus_vtvm-00.S "$selected/priv/Svinval/"
                 act_args+=(--test-dir "$selected")
-            elif [[ $3 == rv64sha113probe ]]; then
+            elif [[ $3 == rv64sha113* ]]; then
                 source=/work/sha113-source
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
                 ln -s /act4/tests/env "$source/env"
@@ -287,7 +293,7 @@ if [[ -z $replay ]]; then
                 ln -s /act4/tests/env "$selected/env"
                 cp "$source"/rv64i/Vx64/Vx64-vmulh*.S "$source"/rv64i/Vx64/Vx64-vsmul*.S "$selected/rv64i/Vx64/"
                 act_args+=(--enable-experimental-extensions --test-dir "$selected")
-            elif [[ $3 == rv64vls*audit || $3 == rv64vx*audit || $3 == rv64vfwideprobe || $3 == rv64vfaudit ]]; then
+            elif [[ $3 == rv64vls*audit || $3 == rv64vx*audit || $3 == rv64vfwideprobe || $3 == rv64vfaudit || $3 == rv64vfullaudit ]]; then
                 source=/work/vector-source
                 selected=$source
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
@@ -356,6 +362,26 @@ if [[ -z $replay ]]; then
         ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" "$profile" 2>&1 | tee "$out/generate.log" || generation_status=$?
 else
     echo "Reusing verified ACT4 ELFs from $replay"
+fi
+
+# The complete audit profiles must select every generated RV64 case.
+# A successful ACT4 build alone can hide cases filtered out by its config.
+if [[ -z $replay && $generation_status == 0 ]]; then
+    case "$profile" in
+        rv64vfullaudit) audit_source=vector-source; audit_tree=rv64i ;;
+        rv64sha113audit) audit_source=sha113-source; audit_tree=priv ;;
+        *) audit_source= ;;
+    esac
+    if [[ -n $audit_source ]]; then
+        (cd "$out/$audit_source" &&
+            find "$audit_tree" -type f -name '*.S' | sed 's/\.S$//' | LC_ALL=C sort) > "$out/generated-cases"
+        (cd "$out/generated/mints-rv64/elfs" &&
+            find "$audit_tree" -type f -name '*.elf' | sed 's/\.elf$//' | LC_ALL=C sort) > "$out/selected-cases"
+        if [[ ! -s $out/generated-cases ]] || ! diff -u "$out/generated-cases" "$out/selected-cases"; then
+            echo "$profile did not select exactly the generated RV64 cases." >&2
+            generation_status=1
+        fi
+    fi
 fi
 
 printf '%s\n' "$generation_status" > "$out/generation-exit"

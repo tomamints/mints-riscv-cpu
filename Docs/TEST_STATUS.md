@@ -922,9 +922,10 @@ random operands. It compares the full instruction and retirement-cycle
 sequence and verifies that the targeted instructions saw differing results,
 except for encodings whose output does not depend on the data.
 
-The default simulator matched all **6,863** retirement timestamps over
-**51 encodings × 64 iterations**. With the implemented Zbb overlap included,
-all **8,276** retirement timestamps match over **62 encodings × 64 iterations**.
+The default simulator matched all **7,119** retirement timestamps over
+**53 encodings × 64 iterations**. With the implemented Zbb overlap included,
+all **8,527** retirement timestamps match over **64 encodings × 64 iterations**,
+including the two Zicond conditional-zero encodings.
 This is a regression for sampled operands and one execution schedule, not
 a proof for all inputs or a claim about physical side channels. No Zkt
 capability is advertised.
@@ -1007,20 +1008,44 @@ policy can legally reject a software-set nonzero `vstart`, so it is not
 used as the reference for the resume test. The vector-disabled scalar
 ACT4 replay stays at **848/851**, with no changed case outcomes.
 
-The Zvkt timing test holds instruction flow, geometry and mask fixed and
-changes the data operands. **77 encodings × 64 operand
-pairs** match across **10,588** retirement timestamps both with and
-without the RAM latency shim. This includes all 15 carry/borrow forms with `v0` held fixed,
-the narrowing shifts, the single-position integer slides and the
-four whole-register copies. It also
-samples other integer and Zvbb instructions. It does not
-establish Zvkt conformance.
+The Zvkt timing test holds instruction flow, vector configuration and mask
+fixed while changing the data operands. The extended matrix on the combined
+simulator matches the following retirement timestamps.
+
+| SEW | Encodings, each with 16 operand pairs | Matching timestamps |
+| ---: | ---: | ---: |
+| 8 | 223 | 9,344 |
+| 16 | 227 | 9,472 |
+| 32 | 231 | 9,600 |
+| 64 | 159 | 5,248 |
+
+The probes sample RVV integer and Zvbb operations, including regular,
+masked, widening and narrowing forms where legal for the chosen width.
+Each data-dependent target must show at least one changed result. The
+earlier e8-only set (77 encodings × 64 pairs) also agreed with and without
+RAM stalls. These are sampled retirement checks, not proof of instruction
+latency for every input, schedule or microarchitectural state, and not a
+physical side-channel measurement.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 EXPERIMENTAL_VECTOR_INT=1 \
   test-rv64-vector-cfg test-rv64-vector-int test-rv64-directed test-zvkt-slice-timing \
   OBJ_DIR=build/rvv/obj TEST_BUILD_DIR=build/rvv/test TEST_OUT=build/rvv/results
+```
+
+To replay all four widths with the combined executable, use a bare-metal
+boot ROM such as the one produced by `make bootrom-build`.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 bash -ec '
+  make bootrom-build TEST_BUILD_DIR=build/zvkt-audit/boot
+  for sew in 8 16 32 64; do
+    python3 tools/test-zkt-timing.py build/rv64-integration/obj/sim \
+      build/zvkt-audit/boot/bootrom.hex "build/zvkt-audit/e$sew" \
+      --vector-int --vector-sew "$sew" --iterations 16
+  done
+'
 ```
 
 The reference simulators can run the generated ELFs without rebuilding
@@ -1558,24 +1583,27 @@ reference configurations and are not a whole-profile pass. The Linux
 userspace test uses a test device tree. MiNTs still leaves `misa.V` clear
 and does not advertise V in the default or DE0-CV profiles.
 
-The embedded-vector integer audit passes **822/822**. Comparing the
-generated sources with the selected ELFs identifies nine additional
-SEW=64 cases excluded by that reference configuration: the six high-product
-forms (`vmulh`, `vmulhsu`, `vmulhu`) and three fractional-multiply
-(`vsmul`) cases. The opt-in probe passes **9/9** using full-V Sail
-expectations and the vector FP simulator. Together both runs cover the
-831 source fixtures in these four pinned Vx suites, using two different
-reference configurations. Replacing the first `vmulh.vv` with a NOP in a
-copy of one payload causes its result check to fail, confirming that
-the tested code is reached. This does not enable `misa.V`.
+The pinned `rv64vfullaudit` profile uses one full-V Sail 0.16 reference
+rather than combining outcomes from embedded-vector and full-V references.
+It selects all **2,301/2,301** generated sources in the 15 vector suites and
+passes every selected ELF in the integrated Verilator configuration.
+
+| Coverage from that one reference | Passing ELFs |
+| --- | ---: |
+| Integer SEW 8, 16, 32 and 64, including the nine SEW=64 high-product and fractional multiply cases | 831 |
+| Floating-point FP32 and FP64 | 167 |
+| Memory EEW 8, 16, 32 and 64 | 1,240 |
+| Zvfhmin conversions | 2 |
+| Zvbb in four widths | 61 |
 
 ```sh
-ACT4_PROFILE=rv64vx64fullvprobe TEST_TIMEOUT=90 bash tools/run-act4.sh
+ACT4_PROFILE=rv64vfullaudit ACT4_SIM=build/rv64-integration/obj/sim \
+  TEST_TIMEOUT=90 bash tools/run-act4.sh
 ```
 
 | Area | Evidence | What the evidence does not establish |
 | --- | --- | --- |
-| Base V instruction behavior | The pinned integer, FP and memory suites plus directed overlap, mask and restart cases | A full-V reference configuration across all tested instruction suites and complete cross-extension coverage |
+| Base V instruction behavior | One pinned full-V corpus plus directed overlap, mask and restart cases | Exhaustive instruction, operand, and cross-extension coverage |
 | Memory and restart | Selected synchronous page faults preserve completed elements, including masked segments and an overlapping index/destination group | The implementation defers interrupts until a vector instruction finishes. Interrupt latency under prolonged memory stalls, and integration of vector alignment behavior with the platform memory guarantees, have not been established |
 | Software and implementation | A single-hart Linux workload switches vector state in Verilator and Spike | A production V-enabled Linux profile or FPGA operation |
 | Zvkt | Sampled retirement timing with differing operands | A guarantee across the required instructions and supported execution conditions |
@@ -1962,31 +1990,65 @@ docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   TEST_BUILD_DIR=build/guest-svpbmt/test TEST_OUT=build/guest-svpbmt/results
 ```
 
+After the two-stage change, one combined Verilator binary also passed the
+unmodified Linux 6.12 BusyBox, Linux RVV userspace, and KVM Linux-guest boot
+fixtures described under [combined verification](#combined-rv64-verification).
 The default and validated DE0-CV configurations do not enable this feature.
-These directed tests do not establish full H, Svpbmt or RVA23 conformance.
+These results do not establish full H, Svpbmt or RVA23 conformance.
 
 ### Supervisor 1.13 scope
 
 The [privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html)
 and [RVA23 v1.0 requirements](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 are the audit references. The default ACT4 reference still declares
-S 1.12. The separate `rv64sha113probe` selects S and Sm 1.13 for its
-reference and uses the combined DUT. It passes **34/34** selected ACT4
-files, including 17 supervisor cases, 12 guest trap/address/counter
-cases and five state-enable cases. This is not a full 1.13 declaration.
+S 1.12. The separate `rv64sha113audit` selects S and Sm 1.13 for its
+reference and passes **93/93** generated upstream ELFs: 51 H, 17 S,
+8 Sstc, and 17 Sha component cases (including state-enable CSRs).
+This extends the earlier **34/34** probe. It does not cover every
+1.13 requirement or advertise an ISA profile.
+
+The DUT and reference both use `VMIDLEN=0`. The base Sail template
+defaults to 14 and rejected MiNTs' readback of `hgatp.VMID` until that
+parameter was aligned. The
+[H specification](https://docs.riscv.org/reference/isa/v20250508/priv/hypervisor.html#_hypervisor_guest_address_translation_and_protection_register_hgatp)
+allows zero implemented VMID bits. No RTL or test assertion was changed
+to resolve this difference.
 
 ```sh
-ACT4_PROFILE=rv64sha113probe ACT4_SIM=build/rv64-integration/obj/sim \
-  bash tools/run-act4.sh
+ACT4_PROFILE=rv64sha113audit ACT4_EXT_IRQ=1 \
+  ACT4_SIM=build/rv64-integration/obj-irq/sim TEST_TIMEOUT=45 bash tools/run-act4.sh
 ```
+
+Build that separate `OBJ_DIR` with `EXPERIMENTAL_RVA23_INTEGRATION=1`
+and `ACT4_EXT_IRQ=1`. The simple interrupt injector is only a Verilator
+test device and is not present in the Linux or default configuration.
 
 | Area | Covered or observed | Boundary |
 |---|---|---|
 | Effective widths | The directed `priv_xlen` case checks fixed RV64 MXL, SXL and UXL and ignored unsupported writes | No RV32 or mixed-width profile is asserted |
 | Guest traps | VS page faults, nested faults, separation of VS and HS trap state, trap-return and WFI cases | Not exhaustive over all possible fault classes and interrupt combinations |
 | Translation | Svade, HFENCE/HINVAL, single-stage and guest two-stage PBMT in directed cases | The DUT uses fault-on-clear A/D rather than Svadu. PBMT does not change which physical addresses the platform maps. |
-| Counters and timers | Host Sscofpmf, virtual timer gating and injection have separate tests | Full counter virtualization and combined interrupt validation are not established |
+| Counters and timers | [Guest HPM filters and interrupt priority](#guest-performance-counters), virtual timer gating and injection have directed tests | Full PMU virtualization and all interrupt combinations are not established |
 | Vector discovery | Experimental Linux DT discovery and vector operation tests | The build does not advertise V in `misa`; vector and timing coverage is still scoped |
+
+### Guest performance counters
+
+The combined H and Sscofpmf configuration now applies separate VS/VU
+filters to retired events and cycle events. VS can only see an overflow
+bit in `scountovf` when both `mcounteren` and `hcounteren` allow it.
+
+`test-rv64-h-hpm` passes **4/4** in Verilator. The cases check guest
+retirement and cycle filtering, counter/overflow visibility, and host
+overflow interrupt priority over a pending guest software interrupt.
+The three portable fixtures pass in Sail 0.16. The cycle case uses a
+MiNTs event selector and was evaluated in Verilator. The non-H HPM
+suite also passes **3/3**.
+
+```sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 EXPERIMENTAL_RVA23_INTEGRATION=1 \
+    OBJ_DIR=build/rv64-integration/obj test-rv64-h-hpm
+```
 
 ## Main-memory and trap-value audit
 
