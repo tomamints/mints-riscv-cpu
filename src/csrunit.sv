@@ -579,6 +579,11 @@ module csrunit (
 
 	// RV64 with the existing I/M/A/C/S/U bits. Advertise F/D only in the GC simulator.
 	localparam logic [25:0] MISA_EXTENSIONS = 26'h141105
+`ifdef SVCPU_EXPERIMENTAL_RVA23_DISCOVERY
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_FP
+		| (26'd1 << 21) // Only the separately selected, full-vector development build.
+`endif
+`endif
 `ifdef SVCPU_EXPERIMENTAL_H_KVM
 		| (26'd1 << 7)  // Report H only in the experimental KVM simulator.
 `endif

@@ -2,9 +2,18 @@
 # Isolated Linux 6.12 userspace test on the experimental vector simulator.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -d /Applications/Docker.app/Contents/Resources/bin ]]; then
+    export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+fi
 image=${DOCKER_IMAGE:-mints-linux-verilator:5.046}
 compiler=${RVV_COMPILER_IMAGE:-mints-act4:sail-0.16}
 sources=${SOURCES_VOLUME:-mints-linux-sources}
+discovery=${RVV_DISCOVERY:-0}
+case "$discovery" in
+    0) default_timeout=1800 ;;
+    1) default_timeout=5400 ;;
+    *) echo "RVV_DISCOVERY must be 0 or 1" >&2; exit 2 ;;
+esac
 
 bash tools/setup-hardfloat.sh
 if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -26,6 +35,7 @@ docker run --rm --init -v "$PWD:/repo" -w /repo --entrypoint bash "$compiler" \
     exit 1
 }
 docker run --rm --init -v "$PWD:/repo" -v "$sources:/sources" -w /repo \
-    -e OUT="$out" -e JOBS="${JOBS:-5}" -e RVV_TIMEOUT="${RVV_TIMEOUT:-1800}" \
+    -e OUT="$out" -e JOBS="${JOBS:-5}" -e RVV_TIMEOUT="${RVV_TIMEOUT:-$default_timeout}" \
+    -e RVV_DISCOVERY="$discovery" -e RVV_NEGATIVE_SIM="${RVV_NEGATIVE_SIM:-}" \
     -e RVV_SIM="${RVV_SIM:-}" \
     "$image" bash tools/test-linux-rvv-container.sh

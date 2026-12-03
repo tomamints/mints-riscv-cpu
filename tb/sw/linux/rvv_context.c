@@ -3,9 +3,10 @@
 #include <linux/prctl.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "rva23_hwprobe.h"
 
 enum { VREG_BYTES = 16, VREGS = 32, ROUNDS = 8, SIGNAL_ROUNDS = 8 };
-enum { AT_HWCAP = 16, SIGUSR1 = 10 };
+enum { SIGUSR1 = 10 };
 
 struct rvv_state {
     _Alignas(16) uint8_t regs[VREGS * VREG_BYTES];
@@ -63,25 +64,13 @@ static _Noreturn void fail(const char *stage)
         syscall5(__NR_exit, 1, 0, 0, 0, 0);
 }
 
-static int has_v(const unsigned long *stack)
-{
-    const unsigned long *env = stack + 2 + stack[0];
-    while (*env++)
-        ;
-    for (const unsigned long *aux = env; aux[0]; aux += 2)
-        if (aux[0] == AT_HWCAP)
-            return (aux[1] & (1UL << ('V' - 'A'))) != 0;
-    return 0;
-}
-
 static void discovery(const unsigned long *stack)
 {
-    /* Linux 6.12 UAPI. Key 4 is IMA_EXT_0, bit 2 reports V 1.0. */
-    struct { int64_t key; uint64_t value; } result = {4, 0};
-    if (!has_v(stack))
+    struct mints_hwprobe result = {MINTS_HWPROBE_IMA_EXT_0, 0};
+    if (!(mints_linux_hwcap(stack) & (1UL << ('V' - 'A'))))
         fail("AT_HWCAP V");
     if (syscall5(__NR_riscv_hwprobe, (long)&result, 1, 0, 0, 0) ||
-        result.key != 4 || !(result.value & (1UL << 2)))
+        result.key != MINTS_HWPROBE_IMA_EXT_0 || !(result.value & MINTS_IMA_V))
         fail("riscv_hwprobe V");
     long ctrl = syscall5(__NR_prctl, PR_RISCV_V_GET_CONTROL, 0, 0, 0, 0);
     if (ctrl < 0 || (ctrl & PR_RISCV_V_VSTATE_CTRL_CUR_MASK) != PR_RISCV_V_VSTATE_CTRL_ON)
@@ -90,6 +79,41 @@ static void discovery(const unsigned long *stack)
         fail("vlenb");
     print("RVV-DISCOVERY-PASS vlenb=16\n");
 }
+
+#ifdef MINTS_TEST_RVA23_DISCOVERY
+static void candidate_contract(void)
+{
+    struct mints_hwprobe results[] = {
+        {MINTS_HWPROBE_IMA_EXT_0, 0}, {MINTS_HWPROBE_ZICBOZ_BLOCK_SIZE, 0},
+    };
+    if (syscall5(__NR_riscv_hwprobe, (long)results, 2, 0, 0, 0) ||
+        results[0].key != MINTS_HWPROBE_IMA_EXT_0 ||
+        (results[0].value & MINTS_CANDIDATE_EXTRA) != MINTS_CANDIDATE_EXTRA ||
+        results[1].key != MINTS_HWPROBE_ZICBOZ_BLOCK_SIZE || results[1].value != 64)
+        fail("candidate hwprobe V/B/Zicboz/64B");
+
+    unsigned long answer;
+    asm volatile("sh1add %0, %1, %2" : "=r"(answer) : "r"(3UL), "r"(8UL));
+    if (answer != 14)
+        fail("Zba sh1add");
+    asm volatile("andn %0, %1, %2" : "=r"(answer) : "r"(15UL), "r"(3UL));
+    if (answer != 12)
+        fail("Zbb andn");
+    asm volatile("bset %0, %1, %2" : "=r"(answer) : "r"(3UL), "r"(8UL));
+    if (answer != 259)
+        fail("Zbs bset");
+
+    static _Alignas(64) volatile uint8_t blocks[192];
+    for (size_t i = 0; i < sizeof blocks; ++i)
+        blocks[i] = 0xa5;
+    asm volatile("fence rw,rw; cbo.zero (%0); fence rw,rw"
+                 : : "r"(&blocks[64 + 17]) : "memory");
+    for (size_t i = 0; i < sizeof blocks; ++i)
+        if (blocks[i] != (i >= 64 && i < 128 ? 0 : 0xa5))
+            fail("Zicboz 64B extent and adjacent guards");
+    print("RVA23-DISCOVERY-PASS V/B/Zicboz block=64\n");
+}
+#endif
 
 static void seed(struct rvv_state *s, unsigned tag, unsigned round)
 {
@@ -228,6 +252,9 @@ int rvv_test_main(const unsigned long *stack)
 {
     print("RVV-TEST-BEGIN\n");
     discovery(stack);
+#ifdef MINTS_TEST_RVA23_DISCOVERY
+    candidate_contract();
+#endif
     int result = vector_c_main();
     if (result != 1) {
         print("C workload result=");

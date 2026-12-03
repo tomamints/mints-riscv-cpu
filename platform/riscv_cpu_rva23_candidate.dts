@@ -1,0 +1,15 @@
+/* Opt-in simulator discovery only. This DT does not declare RVA23 conformance. */
+/include/ "riscv_cpu_rv64gcv.dts"
+
+/ {
+	model = "MiNTs-CPU ISA discovery candidate (simulation)";
+};
+
+&{/cpus/cpu@0} {
+	riscv,isa = "rv64imafdcv_zba_zbb_zbs_zicbom_zicboz_zicntr_zicsr_zifencei";
+	riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v",
+			      "zba", "zbb", "zbs", "zicbom", "zicboz",
+			      "zicntr", "zicsr", "zifencei";
+	riscv,cbom-block-size = <64>;
+	riscv,cboz-block-size = <64>;
+};

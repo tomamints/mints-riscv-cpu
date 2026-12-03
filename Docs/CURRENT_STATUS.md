@@ -93,6 +93,12 @@ The [RVA23 development slice](TEST_STATUS.md#rva23-development-slice) extends th
 Zicclsm added, the [experimental simulator passes 848/851](TEST_STATUS.md#experimental-hardware-performance-counters).
 Those counts do not establish profile conformance.
 
+The [separate ISA-discovery candidate](TEST_STATUS.md#opt-in-linux-isa-discovery-candidate)
+ties selected architectural advertisement and Linux DT capabilities to
+an explicit simulator configuration. It does not change the original
+integration flags, default build or validated DE0-CV profile.
+
+
 The RVA23S64 audit is separate from the physical DE0-CV Linux results. The
 initial Zicond result is a simulator result. See
 [the verification scope and reproduction commands](TEST_STATUS.md#rv64-act4-sail-and-spike).

@@ -1731,8 +1731,10 @@ ACT4_PROFILE=rv64vfaudit TEST_TIMEOUT=90 bash tools/run-act4.sh
 
 The simulator runs with VLEN=128 and ELEN=64. The ACT4 probes use scoped
 reference configurations and are not a whole-profile pass. The Linux
-userspace test uses a test device tree. MiNTs still leaves `misa.V` clear
-and does not advertise V in the default or DE0-CV profiles.
+userspace test uses a test device tree. The default, DE0-CV and
+original integration configurations keep `misa.V` clear. The separate
+[discovery candidate](#opt-in-linux-isa-discovery-candidate) sets it
+only on its explicitly selected simulation configuration.
 
 The pinned `rv64vfullaudit` profile uses one full-V Sail 0.16 reference
 rather than combining outcomes from embedded-vector and full-V references.
@@ -2136,6 +2138,64 @@ The pinned Supervisor 1.13/Sha fixture replays **93/93 → 93/93** on the
 interrupt-enabled build with equal firmware and ELF hashes. This does
 not change the advertised supervisor version of the default target.
 
+The unchanged plain Linux, RVV Linux and KVM images also pass on one
+simulator of this AMO/DMA RTL revision, including the guest's
+`BUSYBOX-TEST-PASS` and the host's `KVM-GUEST-SMOKE-PASS`. The pinned
+full-vector ACT4 replay on the same executable finishes 2,301/2,301
+with exit code zero. This result is for the existing integrated
+configuration and does not qualify the later discovery configuration.
+
+### Opt-in Linux ISA discovery candidate
+
+`EXPERIMENTAL_RVA23_DISCOVERY=1` is a separate simulator configuration
+with the existing integration flags and 64-byte blocks. It exposes
+`misa.V` on that configuration only and selects a matching standalone
+Linux device tree. The DT describes V, F/D, Zba/Zbb/Zbs, Zicbom and
+Zicboz, including the two 64-byte CBO size properties. It is not a full
+RVA23S64 declaration. The standard, previous integration and DE0-CV
+builds keep their existing behavior and metadata.
+
+The directed smoke checks `misa`, vector status and `vlenb` on the
+candidate and verifies that the baseline leaves V clear and traps the
+vector CSR read. A separate DT check compares the recorded simulator
+build flags, declared extensions and CBO geometry. It rejects a
+candidate DT paired with the baseline, a mismatching block size, or a
+missing required declaration. The new directed groups pass **38/38**
+on the candidate and **29/29** on the baseline, including existing
+vector memory or scalar regressions respectively. The fixed Supervisor
+1.13/Sha ACT4 subset replays **93/93 → 93/93** on the candidate's
+separate interrupt-enabled simulator.
+
+```sh
+bash tools/setup-hardfloat.sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 EXPERIMENTAL_RVA23_DISCOVERY=1 \
+  OBJ_DIR=build/isa-discovery/candidate/obj TEST_BUILD_DIR=build/isa-discovery/candidate/test \
+  TEST_OUT=build/isa-discovery/candidate/results test-rva23-discovery test-rv64-vector-cfg
+
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 OBJ_DIR=build/isa-discovery/baseline/obj TEST_BUILD_DIR=build/isa-discovery/baseline/test \
+  TEST_OUT=build/isa-discovery/baseline/results test-rva23-discovery
+```
+
+The Linux comparison uses the **same** vector/CBO-enabled Linux 6.12
+kernel on each side with separate DTs and initramfs. The candidate
+checks the V HWCAP and V/B/Zicboz hwprobe results, runs representative
+Zba/Zbb/Zbs operations, and verifies that a `cbo.zero` issued at an
+interior address clears exactly 64 bytes without modifying adjacent
+words. It then runs the ordinary RVV C, context and signal regression.
+The baseline checks that Linux sees C but does not expose V, B or
+Zicboz. Zicbom has a separate directed privilege test and is not
+reported as a userspace hwprobe bit by this fixture.
+
+```sh
+RVV_DISCOVERY=1 RVV_TIMEOUT=7200 bash tools/test-linux-rvv.sh
+```
+
+Set `RVV_SIM` and `RVV_NEGATIVE_SIM` to reuse the two simulator binaries.
+The monitor requires the expected capability marker in addition to the
+usual RVV pass marker and verifies the input artifacts in each run.
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
@@ -2227,6 +2287,17 @@ test device and is not present in the Linux or default configuration.
 | Translation | Svade, HFENCE/HINVAL, single-stage and guest two-stage PBMT in directed cases | The DUT uses fault-on-clear A/D rather than Svadu. PBMT does not change which physical addresses the platform maps. |
 | Counters and timers | [Guest HPM filters and interrupt priority](#guest-performance-counters), virtual timer gating and injection have directed tests | Full PMU virtualization and all interrupt combinations are not established |
 | Vector discovery | Experimental Linux DT discovery and vector operation tests | The build does not advertise V in `misa`; vector and timing coverage is still scoped |
+
+### Instruction encodings in supervisor trap values
+
+`test-rv64-priv-tval` checks delegated illegal-instruction traps from S
+and U on the baseline (**2/2**) and the candidate (**3/3**, including H).
+The S/U cases compare `scause`, `sepc` and `stval` to the actual 32-bit
+instruction or the original 16-bit compressed encoding. The H case
+checks the original instruction in HS `stval` and zero `htval` for the
+selected guest virtual-instruction and illegal-instruction traps.
+This complements the ACT4 page/access-fault fixtures and does not close
+all `Sstvala` or `Shvstvala` requirements.
 
 ### Guest performance counters
 

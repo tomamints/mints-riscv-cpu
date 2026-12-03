@@ -23,21 +23,27 @@ def main():
     standalone = parser.add_mutually_exclusive_group()
     standalone.add_argument("--plain-linux", action="store_true", help="check a non-virtualized BusyBox boot")
     standalone.add_argument("--rvv-userspace", action="store_true", help="check standalone Linux RVV workloads")
+    standalone.add_argument("--discovery-negative", action="store_true", help="require the baseline Linux probe to reject candidate extensions")
+    parser.add_argument("--candidate-discovery", action="store_true", help="require the V/B/Zicboz candidate probe in the RVV workload")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("expected simulator command")
-    if (args.plain_linux or args.rvv_userspace) and (args.host_only or args.vector):
+    if (args.plain_linux or args.rvv_userspace or args.discovery_negative) and (args.host_only or args.vector):
         parser.error("a standalone Linux check cannot be combined with KVM checks")
+    if args.candidate_discovery and not args.rvv_userspace:
+        parser.error("--candidate-discovery requires --rvv-userspace")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     api = host = guest = busybox = False
     vector = not args.vector
     pending_uart = ""
     expected_rvv = set(RVV_MARKERS)
+    if args.candidate_discovery:
+        expected_rvv.add("RVA23-DISCOVERY-PASS V/B/Zicboz block=64")
     with args.log.open("w") as log, subprocess.Popen(
         ["stdbuf", "-oL", *command],
-        stdin=subprocess.DEVNULL if args.rvv_userspace else None, stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL if (args.rvv_userspace or args.discovery_negative) else None, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, errors="replace",
     ) as sim:
         try:
@@ -54,6 +60,12 @@ def main():
                     return 1
                 if args.plain_linux and line == "BUSYBOX-TEST-PASS":
                     return 0
+                if args.discovery_negative:
+                    if line.startswith("RVA23-DISCOVERY-NEGATIVE-FAIL"):
+                        return 1
+                    if line == "RVA23-DISCOVERY-NEGATIVE-PASS no V/B/Zicboz":
+                        return 0
+                    continue
                 if args.rvv_userspace:
                     if line.startswith("RVV-TEST-FAIL"):
                         return 1

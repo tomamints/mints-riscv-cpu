@@ -60,7 +60,6 @@ class SmokeMonitorTest(unittest.TestCase):
         self.assertEqual(self.run_markers([GUEST], "--plain-linux").returncode, 0)
         self.assertEqual(self.run_markers([DONE], "--plain-linux").returncode, 1)
 
-
     def test_rvv(self):
         markers = [
             "RVV-DISCOVERY-PASS vlenb=16",
@@ -75,6 +74,20 @@ class SmokeMonitorTest(unittest.TestCase):
         error = [*markers[:-1], "RVV-TEST-FAIL context", markers[-1]]
         self.assertEqual(self.run_markers(error, "--rvv-userspace").returncode, 1)
         self.assertEqual(self.run_markers(markers, "--rvv-userspace", "--vector").returncode, 2)
+        options = ("--rvv-userspace", "--candidate-discovery")
+        self.assertEqual(self.run_markers(markers, *options).returncode, 1)
+        supported = "RVA23-DISCOVERY-PASS V/B/Zicboz block=64"
+        self.assertEqual(self.run_markers([markers[0], supported, *markers[1:]], *options).returncode, 0)
+        self.assertEqual(self.run_markers(markers, "--candidate-discovery").returncode, 2)
+
+    def test_discovery_negative(self):
+        options = ("--discovery-negative",)
+        passed = "RVA23-DISCOVERY-NEGATIVE-PASS no V/B/Zicboz"
+        failed = "RVA23-DISCOVERY-NEGATIVE-FAIL baseline hardware probe"
+        self.assertEqual(self.run_markers([passed], *options).returncode, 0)
+        self.assertEqual(self.run_markers([failed, passed], *options).returncode, 1)
+        self.assertEqual(self.run_markers(["RVV-TEST-PASS"], *options).returncode, 1)
+        self.assertEqual(self.run_markers([passed], *options, "--vector").returncode, 2)
 
 
 if __name__ == "__main__":

@@ -252,6 +252,15 @@ guard_illegal:
     csrr t0, sepc
     expect_pc t0, guard5
 guard_resume:
+#if EXPECT_GUARD_TVAL
+    /* Both virtual-instruction and illegal-instruction traps carry the
+       original instruction in HS stval. Neither is a G-stage fault. */
+    lwu t3, 0(t0)
+    csrr t2, stval
+    bne t2, t3, fail
+    csrr t2, htval
+    bnez t2, fail
+#endif
     addi t0, t0, 4
     csrw sepc, t0
     addi s1, s1, 1

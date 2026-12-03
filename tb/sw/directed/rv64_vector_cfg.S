@@ -20,7 +20,11 @@ _start:
     csrr t0, misa
     li t1, (1 << 21)
     and t0, t0, t1
+#if EXPECT_MISA_V
+    beqz t0, fail
+#else
     bnez t0, fail
+#endif
 
     illegal off_csr, after_off_csr
 off_csr:

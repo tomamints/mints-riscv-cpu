@@ -14,6 +14,14 @@ RISCV_GCC ?= $(RISCV_PREFIX)gcc
 RISCV_OBJCOPY ?= $(RISCV_PREFIX)objcopy
 RISCV_CFLAGS ?= -march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles
 DTC ?= dtc
+# Separate opt-in simulation platform for testing software discovery.
+# This is not a claim of full RVA23S64 conformance.
+EXPERIMENTAL_RVA23_DISCOVERY ?= 0
+ifeq ($(EXPERIMENTAL_RVA23_DISCOVERY),1)
+override EXPERIMENTAL_RVA23_INTEGRATION = 1
+else ifneq ($(EXPERIMENTAL_RVA23_DISCOVERY),0)
+$(error EXPERIMENTAL_RVA23_DISCOVERY must be 0 or 1)
+endif
 EXPERIMENTAL_RVA23_INTEGRATION ?= 0
 ifeq ($(EXPERIMENTAL_RVA23_INTEGRATION),1)
 # One simulator to exercise the combined implementation. This is not an ISA
@@ -68,6 +76,9 @@ VERILATOR_DEFINES += -DSVCPU_TLB_ENTRIES=$(TLB_ENTRIES)
 endif
 # Carry-chain PMP compares on the critical checkers (same results; board timing).
 PMP_CARRY_COMPARE ?= 0
+ifeq ($(EXPERIMENTAL_RVA23_DISCOVERY),1)
+VERILATOR_DEFINES += -DSVCPU_EXPERIMENTAL_RVA23_DISCOVERY=1
+endif
 ACT4_EXT_IRQ ?= 0
 ifeq ($(ACT4_EXT_IRQ),1)
 VERILATOR_DEFINES += -DSVCPU_ACT4_EXT_IRQ=1
@@ -339,14 +350,28 @@ OS2_MIN_HEX = $(OS2_MIN_BUILD_DIR)/$(OS2_MIN_NAME).bin.hex
 #             0x83f00000, outputs in build/platform/de0cv64/ so the artifacts of
 #             the two profiles never mix.
 PLATFORM_PROFILE ?= legacy
+ifeq ($(EXPERIMENTAL_RVA23_DISCOVERY),1)
+ifneq ($(PLATFORM_PROFILE),legacy)
+$(error EXPERIMENTAL_RVA23_DISCOVERY is only supported on the legacy simulation platform)
+endif
+endif
 LINUX_BOOTROM_ADDR ?= 0x80000000
 # Offset of OpenSBI's FDT copy (generic FW_JUMP_FDT_ADDR - FW_TEXT_START; the
 # built fw_jump.elf has fw_next_arg1 = 0x82200000). Reserved in the RAM image.
 LINUX_FDT_RELOC_OFFSET ?= 0x2200000
 LINUX_FDT_RELOC_RESERVE ?= 0x10000
 ifeq ($(PLATFORM_PROFILE),legacy)
+ifeq ($(EXPERIMENTAL_RVA23_DISCOVERY),1)
+PLATFORM_BUILD_DIR = build/platform/rva23-discovery
+DTS ?= platform/riscv_cpu_rva23_candidate.dts
+OBJ_DIR = obj_dir_rva23_discovery
+INPUT_OBJ_DIR = obj_dir_rva23_discovery_input
+TRACE_OBJ_DIR = obj_dir_rva23_discovery_trace
+LOCKSTEP_OBJ_DIR = obj_dir_rva23_discovery_lockstep
+else
 PLATFORM_BUILD_DIR = build/platform
 DTS ?= platform/riscv_cpu.dts
+endif
 LINUX_DTB_ADDR ?= 0x87f00000
 LINUX_DTB_OFFSET ?= 0x7f00000
 LINUX_RAM_SIZE ?= 0x8000000
@@ -652,12 +677,47 @@ test-rv64-h-linux: $(SIM) bootrom-build $(H_LINUX_DIR)/monitor.bin $(H_LINUX_DIR
 	DBG_ADDR=$(DBG_ADDR) $(PYTHON) tools/run-h-linux-smoke.py --log "$(H_LINUX_DIR)/uart.log" -- \
 		$(SIM) $(BOOTROM) "$(H_LINUX_DIR)/ram.hex" $(H_LINUX_CYCLES) $(SIM_EXTRA_ARGS)
 
+PRIV_TVAL_TEST = rv64-priv-tval$(if $(filter 1,$(EXPERIMENTAL_H_G_SV39X4)),-h)
+.PHONY: test-rv64-priv-tval
+test-rv64-priv-tval: $(SIM) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)
+	set -e; for mode in s u; do \
+		elf=$(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)/stval-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$mode tb/sw/directed/rv64_stval_instr.S -o "$$elf"; \
+	done
+ifeq ($(EXPERIMENTAL_H_G_SV39X4),1)
+	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld -DTEST_guards -DVS_IRQ_CODE=1 -DEXPECT_GUARD_TVAL=1 \
+		tb/sw/directed/rv64_h_bare_edges.S -o $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)/hs-guest-instr.elf
+endif
+	set -e; for elf in $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)/*.elf; do \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST) --rom $(BOOTROM) \
+		-o $(TEST_OUT)/$(PRIV_TVAL_TEST) -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rva23-discovery
+test-rva23-discovery: $(SIM) $(DTB) bootrom-build
+	mkdir -p $(TEST_BUILD_DIR)/rva23-discovery
+	$(PYTHON) tools/check-rva23-discovery.py $(OBJ_DIR)/sim.cfg $(DTB) \
+		--expect $(EXPERIMENTAL_RVA23_DISCOVERY)
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld -DEXPECT_DISCOVERY=$(EXPERIMENTAL_RVA23_DISCOVERY) \
+		tb/sw/directed/rv64_discovery.S -o $(TEST_BUILD_DIR)/rva23-discovery/discovery.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rva23-discovery/discovery.elf $(TEST_BUILD_DIR)/rva23-discovery/discovery.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rva23-discovery/discovery.bin > $(TEST_BUILD_DIR)/rva23-discovery/discovery.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rva23-discovery --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rva23-discovery -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: test-rv64-vector-cfg
 test-rv64-vector-cfg: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_VECTOR_CFG)" = 1
 	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-cfg
 	$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
-		-T tb/sw/directed/rv64_arch.ld -DEXPECT_VECTOR_INT=$(EXPERIMENTAL_VECTOR_INT) tb/sw/directed/rv64_vector_cfg.S \
+		-T tb/sw/directed/rv64_arch.ld -DEXPECT_VECTOR_INT=$(EXPERIMENTAL_VECTOR_INT) \
+		-DEXPECT_MISA_V=$(EXPERIMENTAL_RVA23_DISCOVERY) tb/sw/directed/rv64_vector_cfg.S \
 		-o $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf
 	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-cfg/config.bin > $(TEST_BUILD_DIR)/rv64-vector-cfg/config.elf.bin.hex
@@ -1018,6 +1078,10 @@ $(PLATFORM_CFG): FORCE
 	@mkdir -p $(dir $@)
 	@echo '$(PLATFORM_CFG_TEXT)' | cmp -s - $@ || echo '$(PLATFORM_CFG_TEXT)' > $@
 
+# The discovery DT includes the existing vector/FP fixture definitions.
+ifneq ($(filter platform/riscv_cpu_rva23_candidate.dts,$(DTS)),)
+$(DTB): $(DTS) platform/riscv_cpu_rv64gcv.dts platform/riscv_cpu_rv64gc.dts
+endif
 $(DTB): $(DTS) $(PLATFORM_CFG) | check-platform-profile
 	mkdir -p $(dir $@)
 	$(DTC) -I dts -O dtb -o $@ $<
