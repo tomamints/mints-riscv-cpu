@@ -169,6 +169,7 @@ module core (
 		logic writes_minstret;
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 		PrivMode retire_mode;
+		logic retire_guest;
 		logic is_fence;
 `endif
 
@@ -595,6 +596,9 @@ module core (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_H_VS_SV39
 		logic guest_data_translation_flush;
+`endif
+`ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
+		logic hpm_current_guest;
 `endif
 `ifdef SVCPU_EXPERIMENTAL_SVPBMT
 		logic data_pbmte;
@@ -1585,6 +1589,8 @@ module core (
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 			.hpm_retire(architectural_retire),
 			.hpm_retire_mode(wbq_rdata.retire_mode),
+			.hpm_retire_guest(wbq_rdata.retire_guest),
+			.hpm_current_guest(hpm_current_guest),
 			.hpm_fence(wbq_rdata.is_fence),
 			.hpm_load(wbs_ctrl.is_load),
 			.hpm_store(inst_is_store(wbs_ctrl)),
@@ -1643,6 +1649,7 @@ module core (
 		wbq_wdata.writes_minstret = minstret_wen;
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 		wbq_wdata.retire_mode = csru_priv_mode;
+		wbq_wdata.retire_guest = hpm_current_guest;
 		wbq_wdata.is_fence = mems_fence;
 `endif
 

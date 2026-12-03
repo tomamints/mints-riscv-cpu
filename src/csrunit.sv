@@ -91,6 +91,8 @@ module csrunit (
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 	input  logic hpm_retire,
 	input  PrivMode hpm_retire_mode,
+	input  logic hpm_retire_guest,
+	output logic hpm_current_guest,
 	input  logic hpm_fence,
 	input  logic hpm_load,
 	input  logic hpm_store,
@@ -1300,9 +1302,13 @@ module csrunit (
 	UIntX set_s_interrupt_pending;
 `ifdef SVCPU_EXPERIMENTAL_SSCOFPMF
 	localparam logic [11:0] SCOUNTOVF_ADDR = 12'hda0;
-	// OF, MINH, SINH, UINH, and the event selector. Bits 59:58
-	// read zero without H, and the remaining reserved bits read zero.
-	localparam UIntX HPM_EVENT_MASK = UIntX'(64'hf000_0000_0000_0007);
+	// OF, MINH, SINH, UINH, and the event selector. With H there are
+	// independent VSINH and VUINH bits, not aliases of SINH and UINH.
+	localparam UIntX HPM_EVENT_MASK = UIntX'(64'hf000_0000_0000_0007)
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+		| (UIntX'(3) << 58)
+`endif
+		;
 	localparam logic [2:0] HPM_FENCE = 3'd1, HPM_CYCLE = 3'd2, HPM_RETIRE = 3'd3,
 		HPM_LOAD = 3'd4, HPM_STORE = 3'd5;
 	UIntX hpm_counter [4], hpm_counter_view [4];
@@ -1312,20 +1318,23 @@ module csrunit (
 	wire hpm_addr_supported = csr_addr[4:0] >= 5'd3 && csr_addr[4:0] <= 5'd6;
 	wire [1:0] hpm_index = 2'(csr_addr[4:0] - 5'd3);
 	wire hpm_write = valid && csr_write_en && !raise_trap;
+	assign hpm_current_guest = guest_active;
 
 	assign set_s_interrupt_pending = setssip | setstip | ((|hpm_wrap) ? LCOFI_MASK : '0);
 
 	for (genvar n = 0; n < 4; n++) begin : gen_hpm
 		PrivMode event_mode;
-		logic event_fire, tick;
+		logic event_guest, event_fire, tick;
 		UIntX counter_next;
 
 		always_comb begin
 			event_mode = hpm_retire_mode;
+			event_guest = hpm_retire_guest;
 			case (hpm_event[n][2:0])
 				HPM_FENCE: event_fire = hpm_retire && hpm_fence;
 				HPM_CYCLE: begin
 					event_mode = mode;
+					event_guest = guest_active;
 					event_fire = 1'b1;
 				end
 				HPM_RETIRE: event_fire = hpm_retire;
@@ -1335,8 +1344,8 @@ module csrunit (
 			endcase
 			tick = event_fire && !hpm_inhibit[n+3] &&
 				!((event_mode == M && hpm_event[n][62]) ||
-				  (event_mode == S && hpm_event[n][61]) ||
-				  (event_mode == U && hpm_event[n][60]));
+				  (event_mode == S && hpm_event[n][event_guest ? 59 : 61]) ||
+				  (event_mode == U && hpm_event[n][event_guest ? 58 : 60]));
 		end
 
 		assign counter_next = hpm_counter[n] + UIntX'(tick);
@@ -1368,7 +1377,11 @@ module csrunit (
 	always_comb begin
 		scountovf = '0;
 		for (int n = 0; n < 4; n++) begin
-			scountovf[n+3] = hpm_event_view[n][63] && (mode == M || mcounteren[n+3]);
+			scountovf[n+3] = hpm_event_view[n][63] && (mode == M || (mcounteren[n+3]
+`ifdef SVCPU_EXPERIMENTAL_H_BARE
+				&& (!guest_active || hcounteren[n+3])
+`endif
+				));
 		end
 	end
 

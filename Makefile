@@ -780,6 +780,23 @@ test-zkt-timing: $(SIM) bootrom-build
 	$(PYTHON) tools/test-zkt-timing.py $(SIM) $(BOOTROM) $(TEST_OUT)/zkt-timing \
 		--prefix $(RISCV_PREFIX) $(if $(filter 1,$(EXPERIMENTAL_BITMANIP)),--bitmanip) $(TEST_ARGS)
 
+.PHONY: build-rv64-h-hpm-tests
+build-rv64-h-hpm-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-hpm
+	set -e; for name in filters cycles visibility irq_priority; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-hpm/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_hpm.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+.PHONY: test-rv64-h-hpm
+test-rv64-h-hpm: $(SIM) bootrom-build build-rv64-h-hpm-tests
+	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_SSCOFPMF)" = 1:1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-hpm --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-hpm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: test-rv64-hpm
 test-rv64-hpm: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_SSCOFPMF)" = 1
