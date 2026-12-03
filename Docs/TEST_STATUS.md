@@ -1067,8 +1067,13 @@ The default simulator matched all **7,119** retirement timestamps over
 **53 encodings × 64 iterations**. With the implemented Zbb overlap included,
 all **8,527** retirement timestamps match over **64 encodings × 64 iterations**,
 including the two Zicond conditional-zero encodings.
-This is a regression for sampled operands and one execution schedule, not
-a proof for all inputs or a claim about physical side channels. No Zkt
+The same 64 scalar encodings also match with seeded RAM response
+latency (5–28 cycles), request backpressure (0–7 cycles), and periodic
+12-cycle wait windows in the combined simulator. The corresponding
+vector probe matches retirement timestamps across 16 operand pairs
+at SEW 8, 16, 32 and 64, covering 223, 227, 231 and 159 encodings
+respectively. These are regressions over sampled operands and schedules,
+not proofs for all inputs or physical timing claims. No Zkt or Zvkt
 capability is advertised.
 
 ```sh
@@ -2071,7 +2076,8 @@ same cycles in the before/after comparison on the H simulator.
 Replay saved upstream fixtures on the same simulator with
 `ACT4_SIM=build/rv64-integration/obj/sim bash tools/run-act4.sh --replay RUN_DIR`.
 The ELF hashes, actual executable hash, simulator flags and boot ROM
-are recorded. For a simulator with state-enable CSRs the ACT4 ROM sets
+are recorded. Replays use the recorded test timeout unless
+`TEST_TIMEOUT` is specified. For a simulator with state-enable CSRs the ACT4 ROM sets
 the initial ENVCFG permission expected by the existing references.
 That setup does not change the upstream ELFs. The separate state-enable
 tests start from reset and explicitly test refusal as well as permission.

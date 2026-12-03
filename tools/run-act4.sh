@@ -20,6 +20,9 @@ fi
 replay=
 if [[ $# -eq 2 && $1 == --replay ]]; then
     replay=$(cd "$2" && pwd)
+    if [[ -z ${TEST_TIMEOUT:-} && -s "$replay/test-timeout" ]]; then
+        timeout=$(<"$replay/test-timeout")
+    fi
 elif [[ $# -gt 1 || ${1:-} == --replay ]]; then
     echo "Usage: $0 [path-to-act4-checkout] | --replay ACT4_RUN_DIR" >&2
     exit 2

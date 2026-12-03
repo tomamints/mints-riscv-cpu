@@ -60,6 +60,6 @@ if [[ -f $out/simulator.cfg ]] && grep -Fq ' -DSVCPU_EXPERIMENTAL_SHA_STATEEN=1 
     boot_flags+=('RISCV_CFLAGS=-march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles -DACT4_BOOT_SHA_STATEEN')
 fi
 make bootrom-build TEST_BUILD_DIR="$out/boot" "${boot_flags[@]}"
-python3 tools/run_riscv_tests.py "$sim" "$elfs" -r \
+python3 -u tools/run_riscv_tests.py "$sim" "$elfs" -r \
     --rom "$out/boot/bootrom.hex" -o "$out/results" -t "${TEST_TIMEOUT:-10}" \
     --jobs "${ACT4_JOBS:-4}" --require-pass-marker
