@@ -104,6 +104,7 @@ module cpu_probe_top #(
         .dma_write_fire(1'b0),
         .dma_write_addr('0),
         .master_is_sc(),
+        .hold_dma_zaamo_write(),
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
         .reservation_valid(),
 `endif

@@ -204,6 +204,44 @@ does not demonstrate general multicore or platform-wide progress. The
 distinguishes constrained-loop progress from interference with the
 reservation. No new FPGA fit or board test was run.
 
+### Aligned fetch and AMO with an independent DMA agent
+
+The PMA fixtures exercise aligned 16-bit and 32-bit instruction
+fetches from the simulation RAM path during an actual DMA copy.
+The checker matches all 64 writes against the replacement image and
+checks the affected RAM read responses and retired instructions
+independently. Each encoding changes in both halves. Some instructions
+actually retire during the copy; the final synchronized sweep sees
+the replacement everywhere. The test does not require two separate
+instructions to change together or establish instruction-cache coherence.
+
+The same harness checks all nine Zaamo operations at each of 32 and
+64 bits, including signed/unsigned comparisons and preservation of the
+other 32-bit lane. An additional case issues 64 AMOADD.D operations
+against a competing 64-word DMA copy. Each word must have exactly two
+completed RAM writes in a legal serial order, and the AMO must return
+the old value for that order. Both orders occur across the schedules.
+
+Before the fix, two seeded runs showed a DMA write completing between
+the AMO's read and its update, losing the DMA value. The shared RAM
+arbiter now defers a new DMA **write to the same beat** until the AMO
+completes; an already accepted DMA access finishes before the AMO
+read. Disjoint DMA traffic and DMA reads do not gain this interlock.
+The old failing trace is rejected by the independent checker.
+
+```sh
+bash tools/test-uvm-membus.sh pma
+UVM_MEMBUS_BLOCK_BYTES=64 bash tools/test-uvm-membus.sh all
+```
+
+With 32-byte blocks, all **12/12** PMA runs pass along with the
+**12/12** LR/SC runs, four fence runs and three negative controls.
+An altered fetch trace with portions from different encodings is
+rejected. This adds contended, single-hart evidence beyond the
+[ACT4 PMA subset](#main-memory-and-trap-value-audit).
+It does not prove all Ziccif, Ziccrse, Ziccamoa or Za64rs requirements,
+coherence between harts, or the FPGA SDRAM path.
+
 ## Experimental scalar FP
 
 Build and test the development-only state and data-transfer slice in Verilator:
@@ -714,9 +752,12 @@ instructions that straddle two PMP regions (NA4, NAPOT, or TOR). MiNTs checks
 the full instruction and faults if the first matching entry covers only
 part of it. Sail checks the two 16-bit parcels separately. The privileged
 ISA permits decomposing such an instruction into multiple accesses but does
-not require it. The three cases remain failures in the unmodified fixture;
-they are not excluded or counted as passes.
+not require it. The 1.13 text preserves that allowance and requires each
+individual access to match fully. The three cases remain failures in the
+unmodified fixture; they are not excluded or counted as passes. They are
+distinct from naturally aligned fetch atomicity.
 [RISC-V Privileged ISA 1.12](https://docs.riscv.org/reference/isa/v20211203/_attachments/riscv-privileged.pdf)
+· [RISC-V Privileged ISA 1.13, PMP matching](https://docs.riscv.org/reference/isa/v20250508/priv/machine.html#_priority_and_matching_logic)
 · [Sail instruction fetch](https://github.com/riscv/sail-riscv/blob/0.16/doc/ReadingGuide.md)
 
 Set `ACT4_SUITES=Exceptions` to select just the exception suite. The generated
@@ -2066,6 +2107,21 @@ enabled is a configuration-mismatched check. It returned **839/851**,
 including all **35** interrupt cases. For example, the scalar reference
 expects the vector state in `sstatus` to be read-only zero.
 
+### Combined memory-ordering regression
+
+With the AMO/DMA interlock, the combined build passes **46/46** directed
+cases with normal RAM and **46/46** with seeded RAM delays. The selected
+suites cover 30 vector load/store cases, ten guest PBMT cases, four
+guest-counter cases, one virtual timer case and one Sha state-enable
+case. Vector cases include address misalignment, page faults and restart,
+PMP denial, unmapped space, and PBMT I/O. They do not cover all platform
+memory types or all vector and interrupt combinations. The independent
+vector memory/timer probe also passes all eight schedules again.
+
+The pinned Supervisor 1.13/Sha fixture replays **93/93 → 93/93** on the
+interrupt-enabled build with equal firmware and ELF hashes. This does
+not change the advertised supervisor version of the default target.
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
@@ -2191,9 +2247,10 @@ upstream dependency of Za64rs, with no separate executable selected.
 ACT4_PROFILE=rv64pma bash tools/run-act4.sh
 ```
 
-This single-hart run does not establish fetch atomicity against other
-agents, LR/SC progress under all allowed contention, a general PMA
-contract, or Privileged Architecture 1.13 compliance.
+The [independent-DMA UVM tests](#aligned-fetch-and-amo-with-an-independent-dma-agent)
+exercise selected concurrent cases outside that upstream fixture. Neither
+fixture proves LR/SC progress under all allowed contention, a general
+platform PMA contract, or Privileged Architecture 1.13 compliance.
 
 ## Historical architectural reference checks
 

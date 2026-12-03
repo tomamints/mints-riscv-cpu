@@ -163,23 +163,32 @@ def run_test(args, dbg_addr, rom_hex, ram_hex):
     env["DBG_ADDR"] = str(dbg_addr)
     cmd = [args.sim_path, rom_hex, ram_hex, "0"] + list(args.sim_arg)
 
-    success = False
+    failure = None
     with open(result_file_path, "w") as f:
         try:
-            p = subprocess.Popen(cmd, stdout=f, stderr=f, env=env)
-            p.wait(None if args.time_limit == 0 else args.time_limit)
-            success = p.returncode == 0
-        except subprocess.TimeoutExpired:
-            success = False
-        finally:
-            if p.poll() is None:
-                p.kill()
-                p.wait()
+            with subprocess.Popen(cmd, stdout=f, stderr=f, env=env) as proc:
+                try:
+                    rc = proc.wait(None if args.time_limit == 0 else args.time_limit)
+                    if rc < 0:
+                        failure = f"simulator terminated by signal {-rc}"
+                    elif rc != 0:
+                        failure = f"simulator exited with status {rc}"
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    failure = f"simulator timed out after {args.time_limit}s"
+        except OSError as error:
+            failure = f"simulator could not start ({error})"
 
-    if success and args.require_pass_marker:
+    if failure is None and args.require_pass_marker:
         with open(result_file_path, encoding="utf-8", errors="replace") as f:
-            success = any(line.strip() == "test success!" for line in f)
+            if not any(line.strip() == "test success!" for line in f):
+                failure = "missing test success marker"
+    if failure is not None:
+        with open(result_file_path, "a", encoding="utf-8") as f:
+            f.write(f"\n[TEST-RUNNER] {failure}\n")
 
+    success = failure is None
     print(("PASS" if success else "FAIL") + " : " + ram_hex)
     return ram_hex, success
 

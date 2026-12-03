@@ -1,7 +1,7 @@
 module ram_arbiter_cpu_prio (
     input logic clk,
     input logic rst,
-    input logic hold_dma,   // CPU is queuing an SC before its RAM request appears.
+    input logic hold_dma,   // During an SC handoff or a conflicting Zaamo operation.
     Membus.slave  cpu,
     Membus.slave  dma,
     Membus.master out

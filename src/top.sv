@@ -337,6 +337,7 @@ module core_top #(
     UIntX amo_commit_wdata;
     logic amo_reservation_clear;
     logic amou_master_is_sc;
+    logic amou_hold_dma_zaamo_write;
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
     logic amo_reservation_valid;
 `endif
@@ -740,6 +741,7 @@ module core_top #(
         // Both RAM masters carry byte offsets. Reservations are physical.
         .dma_write_addr(MMAP_RAM_BEGIN + dma_ram_membus.addr),
         .master_is_sc(amou_master_is_sc),
+        .hold_dma_zaamo_write(amou_hold_dma_zaamo_write),
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
         .reservation_valid(amo_reservation_valid),
 `endif
@@ -808,7 +810,8 @@ module core_top #(
         .rst (rst),
         // MMIO latches an SC one cycle before presenting it at the RAM
         // arbiter. Do not let DMA slip into that otherwise unowned slot.
-        .hold_dma(amou_master_is_sc && d_membus.ready),
+        .hold_dma((amou_master_is_sc && d_membus.ready) ||
+                  (amou_hold_dma_zaamo_write && dma_ram_membus.wen)),
         .cpu (mmio_ram_membus),   // CPU側（MMIO経由RAM）
         .dma (dma_ram_membus),    // DMA側（DMAのRAM master）
         .out (arb_ram_membus)     // 統合後

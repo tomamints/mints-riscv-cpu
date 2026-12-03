@@ -7,6 +7,7 @@ module amounit (
     input  logic           dma_write_fire,
     input  Addr            dma_write_addr,
     output logic           master_is_sc,
+    output logic           hold_dma_zaamo_write,
 `ifdef SVCPU_EXPERIMENTAL_ZAWRS
     output logic           reservation_valid,
 `endif
@@ -77,6 +78,14 @@ endfunction
 // ======================================================
 UIntX zaamo_fetched_data;
 UIntX zaamo_written_data;
+
+// A Zaamo operation spans a bus read and a bus write. Do not grant a
+// new DMA write to this word in the middle. An already accepted DMA
+// transaction remains older and will finish before the RAM read.
+assign hold_dma_zaamo_write =
+    (state == AMOLoadReady || state == AMOLoadValid ||
+     state == AMOStoreReady || state == AMOStoreValid) &&
+    (dma_write_addr[XLEN-1:3] == slave_saved.addr[XLEN-1:3]);
 
 assign amo_commit_valid = (state == AMOStoreValid) && master.rvalid;
 assign amo_commit_wdata = zaamo_written_data;
