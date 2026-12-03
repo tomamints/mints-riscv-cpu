@@ -130,6 +130,48 @@ bash tools/test-sdram-native16.sh
 bash tools/test-sdram-bridge64.sh
 ```
 
+## UVM Membus regression
+
+The opt-in UVM harness runs the existing posted-store `fence.i` ELF on
+`core_top`. It attaches passive probes to the CPU and RAM sides of the
+RAM latency shim. The test does not change the CPU or drive either bus.
+
+The monitor samples request acceptance (`valid && ready`) separately
+from completion (`rvalid`). The scoreboard checks request address,
+write data and byte enables across the shim, exactly-once response
+accounting, and the return data of reads. The ELF must pass after its
+completion word reaches RAM, and the existing independent trace checker
+must confirm that all 16 slots refetch the updated instruction after
+the corresponding write. A timeout is scoped to the sampled delay
+profiles, not a general memory response bound.
+
+```sh
+bash tools/test-uvm-membus.sh
+UVM_MEMBUS_SEED=42 bash tools/test-uvm-membus.sh seeded-hit
+```
+
+The default run passes both cache-hit and cache-miss fixtures under
+fixed and seeded delays (seed 17). The additional seeded-miss (7)
+and seeded-hit (42) runs also pass. Across the six runs, all 96 fence
+slots pass and the scoreboard checks 2,208 completed transfers.
+None of these runs hit a same-cycle CPU response and new acceptance;
+the [shim unit test](../tools/test-membus-latency-shim.sh) separately
+exercises that case.
+
+Two negative controls omit one response or flip a read bit **in the
+monitor only**. A third delays the response beyond the test watchdog.
+All three produce their expected scoreboard error. Because UVM can
+report a fatal with process exit zero, the runner checks the UVM
+severity counts and the specific negative-control outcome.
+
+The runner pins the UVM library revision and verifies the source
+archive hash. It uses the existing Verilator 5.046 image and leaves
+the default simulator, ACT4 and FPGA builds unchanged. Per-run logs,
+versions, transaction counts, ELF/ROM hashes, and fence traces are kept
+under `build/uvm-membus/run.*/`. This is a check of a single-hart
+simulation RAM path, not validation of the FPGA SDRAM interface,
+coherence, or all main-memory guarantees.
+
 ## Experimental scalar FP
 
 Build and test the development-only state and data-transfer slice in Verilator:
