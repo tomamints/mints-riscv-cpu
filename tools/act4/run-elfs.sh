@@ -55,7 +55,7 @@ if [[ -f ${sim%/*}/sim.cfg ]]; then
         exit 2
     fi
 fi
-if [[ ${ACT4_PROFILE:-} == rv64discoverycore ]]; then
+if [[ ${ACT4_PROFILE:-} == rv64discovery* ]]; then
     cfg=$out/simulator.cfg
     for define in SVCPU_EXPERIMENTAL_RVA23_DISCOVERY=1 SVCPU_CACHE_BLOCK_BYTES=64; do
         if [[ ! -s $cfg ]] || ! grep -Fq " -D$define " "$cfg"; then

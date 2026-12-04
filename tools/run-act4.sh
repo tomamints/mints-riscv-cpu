@@ -74,7 +74,7 @@ svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
 sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
 zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
 if [[ $profile == rv64hprobe ]]; then zicclsm=1; fi
-if [[ $profile == rv64sha113* || $profile == rv64discoverycore ]]; then
+if [[ $profile == rv64sha113* || $profile == rv64discovery* ]]; then
     zicclsm=1
     sscofpmf=1
     svpbmt=1
@@ -90,7 +90,7 @@ fi
 
 default_cache_block_bytes=32
 case "$profile" in
-    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113*|rv64vfullaudit|rv64discoverycore) default_cache_block_bytes=64 ;;
+    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113*|rv64vfullaudit|rv64discovery*) default_cache_block_bytes=64 ;;
 esac
 cache_block_bytes=${CACHE_BLOCK_BYTES:-$default_cache_block_bytes}
 if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
@@ -105,6 +105,7 @@ case "$profile" in
     rv64imac) default_suites=all ;;
     rv64hprobe) fixed_suites=Sv,Svinval ;;
     rv64discoverycore) fixed_suites=I,M,Zicsr,Zicntr,Zifencei ;;
+    rv64discoveryfpatomic) fixed_suites=F,D,Zcd,Zaamo,Zalrsc ;;
     rv64sha113probe) fixed_suites=S,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64sha113audit) fixed_suites=S,H,Sstc,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
@@ -156,11 +157,11 @@ if [[ -n $fixed_suites ]]; then
     default_suites=$fixed_suites
     if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
-if [[ $profile == rv64discoverycore && $cache_block_bytes != 64 ]]; then
+if [[ $profile == rv64discovery* && $cache_block_bytes != 64 ]]; then
     echo "$profile requires a 64-byte cache block." >&2
     exit 2
 fi
-if [[ $profile != rv64discoverycore ]]; then
+if [[ $profile != rv64discovery* ]]; then
     if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Svpbmt; fi
     if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Zihpm,Sscofpmf; fi
     if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113* ]]; then default_suites+=,Zicclsm; fi
@@ -260,9 +261,12 @@ if [[ -z $replay ]]; then
                 cp /act4/tests/priv/Svinval/Svinval_H_sv39x4_inval-00.S \
                    /act4/tests/priv/Svinval/Svinval_H_Svinval_hstatus_vtvm-00.S "$selected/priv/Svinval/"
                 act_args+=(--test-dir "$selected")
-            elif [[ $3 == rv64sha113* || $3 == rv64discoverycore ]]; then
-                source=/work/sha113-source
-                if [[ $3 == rv64discoverycore ]]; then source=/work/discovery-core-source; fi
+            elif [[ $3 == rv64sha113* || $3 == rv64discovery* ]]; then
+                case "$3" in
+                    rv64discoverycore) source=/work/discovery-core-source ;;
+                    rv64discoveryfpatomic) source=/work/discovery-fpatomic-source ;;
+                    *) source=/work/sha113-source ;;
+                esac
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
                 ln -s /act4/tests/env "$source/env"
                 act_args+=(--enable-experimental-extensions --test-dir "$source")
@@ -383,6 +387,7 @@ if [[ -z $replay && $generation_status == 0 ]]; then
         rv64vfullaudit) audit_source=vector-source; audit_tree=rv64i ;;
         rv64sha113audit) audit_source=sha113-source; audit_tree=priv ;;
         rv64discoverycore) audit_source=discovery-core-source; audit_tree=rv64i ;;
+        rv64discoveryfpatomic) audit_source=discovery-fpatomic-source; audit_tree=rv64i ;;
         *) audit_source= ;;
     esac
     if [[ -n $audit_source ]]; then

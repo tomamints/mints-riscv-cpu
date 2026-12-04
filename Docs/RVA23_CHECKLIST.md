@@ -56,9 +56,9 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | --- | --- | --- |
 | RV64I | Candidate Linux and matched ACT4 core (51/51 I) | Close cases outside the selected base corpus, including the complete execution-environment ECALL contract. |
 | M | Candidate matched ACT4 core (13/13 M), plus directed W-result checks | Confirm that the selected operands cover signedness, divide-by-zero, overflow and W-result extension. |
-| A | Candidate PMA corpus and earlier independent DMA checks | Replay the A corpus and check LR/SC and AMO behavior in each claimed main-memory region. |
-| F | Related RV64GC ACT4, Spike comparison and Linux context switch | Replay scalar FP32 with the candidate reference. Cover rounding, exception flags, and FP state through context switches. |
-| D | Related RV64GC ACT4, Spike comparison and LP64D userspace | Replay scalar FP64 on the candidate. Include mixed-width operands and context save/restore. |
+| A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus and earlier DMA checks | Establish LR/SC progress and AMO behavior in each claimed main-memory region. |
+| F | Candidate matched ACT4 ([84/84][fp-atomic]) and Spike result/flag comparison; related Linux FP context switch | Retain outcome/flag checks and test scalar FP state through context switches on the candidate. |
+| D | Candidate matched ACT4 ([116/116][fp-atomic]) and Spike result/flag comparison; related LP64D userspace | Check scalar FP64 and mixed-width state across candidate Linux context switches. |
 | C | Baseline ISA and candidate Linux | Replay compressed encodings and cover normal and page-spanning instruction boundaries. |
 | B | Related Zba/Zbb/Zbs ACT4, representative Linux operations on candidate | Replay the complete implemented B subset and confirm that software discovery matches it. |
 | Zicsr | Candidate matched ACT4 core (6/6 Zicsr) and directed trap/HPM probes | Audit each implemented CSR bank for side effects, access permissions and write masks. |
@@ -75,11 +75,11 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Related ACT4 hint checks | Verify that all three prefetch encodings are accepted on the candidate even when the hints are ignored. |
 | Zicboz | Candidate Linux check verifies exactly one zeroed 64-byte block | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Related 14-case scalar ACT4 subset | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | Candidate sampled scalar retirement timing under two RAM schedules | Compare the implemented covered encodings to the specification and review operand-dependent control paths. Sampled retirement equality is not a proof. |
+| Zkt | Candidate sampled scalar retirement timing with two verified RAM delay schedules | Compare the implemented covered encodings to the specification and review operand-dependent control paths. Sampled retirement equality is not a proof. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
-| Zvkt | Candidate sampled vector retirement timing at SEW 8, 16, 32 and 64 under two RAM schedules | Inventory the required operation forms and operand-independent control paths across legal vector configurations. Do not infer the guarantee from sample timing. |
+| Zvkt | Candidate sampled timing at SEW 8, 16, 32 and 64 with two verified RAM delay schedules | Inventory the required operation forms and operand-independent control paths across legal vector configurations. Do not infer the guarantee from sample timing. |
 | Zihintntl | Related architectural hint suite | Check each supported hint encoding on the candidate, without requiring a particular cache policy. |
 | Zicond | Related ACT4 plus candidate timing test covers both conditional-zero encodings | Replay architectural results on the candidate, including dependencies and full-width operands. |
 | Zimop | Related 40-encoding scalar suite | Replay legal encodings and verify the specified result on the candidate. |
@@ -107,7 +107,7 @@ guarantee.
 
 | Requirement | Existing evidence | Acceptance check |
 | --- | --- | --- |
-| Zifencei | Candidate matched ACT4 core (1/1 Zifencei) and base directed checks with RAM stalls | Replay the stronger posted-store ordering scenarios on the candidate, covering hit and miss paths. |
+| Zifencei | Candidate matched ACT4 core (1/1 Zifencei) and base directed checks with verified RAM delay | Replay the stronger posted-store ordering scenarios on the candidate, covering hit and miss paths. |
 | Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha ACT4 cases | Audit the complete 1.13 supervisor behavior against a feature-matched reference before updating the advertised version. |
 | Svbare | Candidate host and guest functional probes | Check legal Bare selection, address handling and transition from and to translated modes. |
 | Sv39 | Candidate nested translation probes and Linux | Check all implemented page sizes, walks, canonical address checks, permissions and maintenance operations. |
@@ -129,7 +129,7 @@ guarantee.
 
 | Component | Existing evidence | Acceptance check |
 | --- | --- | --- |
-| H | Candidate guest translation, memory access and trap tests | Finish candidate guest boot and verify the remaining architectural cases independently of Linux. |
+| H | Candidate guest translation, memory access and trap tests; [full KVM guest boot and BusyBox pass][kvm-boot] | Verify the remaining H architectural cases independently of Linux. |
 | Ssstateen | Candidate state-enable tests and IRQ-build ACT4 subset | Confirm implemented S/HS CSR banks, legal access and dependency between gate levels from reset. |
 | Shcounterenw | Candidate writes and read checks for the implemented HPM counter bits | Cross-check every exposed nonconstant HPM slot against its writable hcounteren bit. |
 | Shvstvala | Candidate VS/VU tests check exact illegal encodings and preservation of HS registers | Check the remaining required trap classes and guest fault values. |
@@ -140,10 +140,12 @@ guarantee.
 
 ### Next acceptance gates
 
-1. Bind the Linux, RVV, KVM and directed results to the candidate executable and
-   use a separately labeled IRQ-enabled build for the interrupt fixtures.
-2. Extend the [H/V-enabled ACT4 core probe][core-act4] to the remaining
-   scalar/privileged subsets before treating them as candidate evidence. The
+1. The discovery candidate has passed the standalone Linux/RVV, full KVM
+   guest and directed runs on the same executable. Keep the IRQ-enabled
+   build identified separately for interrupt fixtures.
+2. Extend the [H/V-enabled ACT4 core][core-act4] and
+   [floating-point/atomic probes][fp-atomic] to the remaining scalar and
+   privileged subsets before treating them as candidate evidence. The
    older scalar fixture assumes H and V are absent. Keep the three recorded
    PMP instruction-fetch differences visible until their specification and
    reference-model assumptions are resolved.
@@ -154,6 +156,8 @@ guarantee.
 [rva23-spec]: https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html
 [discovery]: TEST_STATUS.md#opt-in-linux-isa-discovery-candidate
 [core-act4]: TEST_STATUS.md#core-act4-with-the-discovery-reference
+[fp-atomic]: TEST_STATUS.md#floating-point-and-atomic-act4-with-the-discovery-reference
+[kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 
 ## Physical implementation
 

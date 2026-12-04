@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 
+from ram_shim_evidence import check_schedule
+
 try:
     from elftools.elf.elffile import ELFFile
 except ModuleNotFoundError:
@@ -180,10 +182,13 @@ def run_test(args, dbg_addr, rom_hex, ram_hex):
         except OSError as error:
             failure = f"simulator could not start ({error})"
 
-    if failure is None and args.require_pass_marker:
+    if failure is None:
         with open(result_file_path, encoding="utf-8", errors="replace") as f:
-            if not any(line.strip() == "test success!" for line in f):
-                failure = "missing test success marker"
+            failure = check_schedule(args.sim_arg, f)
+            if failure is None and args.require_pass_marker:
+                f.seek(0)
+                if not any(line.strip() == "test success!" for line in f):
+                    failure = "missing test success marker"
     if failure is not None:
         with open(result_file_path, "a", encoding="utf-8") as f:
             f.write(f"\n[TEST-RUNNER] {failure}\n")

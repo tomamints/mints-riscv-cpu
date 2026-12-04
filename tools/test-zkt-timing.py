@@ -9,6 +9,8 @@ import subprocess
 from collections import Counter
 from itertools import zip_longest
 
+from ram_shim_evidence import check_schedule
+
 # RV64 I/M/C and the implemented Zbb overlap in scalar crypto v1.0.1 §31.6.5.
 BASE = (
     ["lui t0,17", "auipc t0,17"]
@@ -158,8 +160,12 @@ def run(args, ops, name, varied, *, adjust_wide=True):
     log_text = log.read_text()
     if code.returncode or "test success!" not in log_text:
         raise SystemExit(f"No passing test marker in {log}")
+    lines = log_text.splitlines()
+    reason = check_schedule(args.sim_arg, lines)
+    if reason:
+        raise SystemExit(f"{log}: {reason}")
     trace = []
-    for line in log_text.splitlines():
+    for line in lines:
         if line.startswith("[RETIRE] "):
             event = dict(field.split("=") for field in line.split()[1:])
             trace.append((int(event["pc"], 16), int(event["inst"], 16),

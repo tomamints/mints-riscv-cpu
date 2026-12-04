@@ -38,4 +38,5 @@ tohost=$(awk '$3 == "tohost" { print $1 }' "$out/symbols")
 DBG_ADDR=0x$tohost timeout 120 "$sim" "$out/directed/bootrom.hex" "$out/ops.hex" \
     4000000 +TRACE_RETIRE "${@:2}" > "$out/mints.trace" 2>&1
 grep -q "test success!" "$out/mints.trace"
+python3 tools/ram_shim_evidence.py "$out/mints.trace" "${@:2}"
 python3 tools/act4/fp_arith_workload.py compare "$out/spike.trace" "$out/mints.trace" "$cvt_start" "$end"

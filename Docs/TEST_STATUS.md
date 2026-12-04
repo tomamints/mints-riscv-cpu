@@ -2169,20 +2169,38 @@ replays **2,301/2,301** with exit code zero on the candidate with V
 advertised. The [PMA ACT4 subset](#main-memory-and-trap-value-audit)
 also replays **8/8** against the candidate using the same eight
 verified test ELFs and boot ROM. The directed trap-value and
-counter-access checks below pass both without injected delays and
-with seeded RAM stalls. The candidate also passes the **140/140**
+counter-access checks below pass on the normal candidate, which also
+passes the **140/140**
 combined directed cases. This reuses 139 unchanged ELFs and selects the
 candidate-specific vector-configuration ELF that expects `misa.V` to be
 set. The firmware and executable hashes are checked before and after.
-All **28/28** base directed cases also pass with RAM stalls, including
-the instruction-fetch fence, counter readback and fault-value fixtures.
 
 The [scalar and vector timing probes](#scalar-zkt-timing-regression) pass
-on the candidate with RAM seeds 23 and 89. Each schedule covers 64 scalar
-encodings with 64 operand pairs, and 223/227/231/159 vector encodings at
-SEW 8/16/32/64 with 16 operand pairs per encoding. The widening add/sub
-control also passes. These are comparisons of sampled retirement timing
-and not a full Zkt or Zvkt guarantee.
+on the normal candidate without injected RAM delay. The scalar probe
+covers 64 encodings with 64 operand pairs. The vector probe covers
+223/227/231/159 encodings at SEW 8/16/32/64 with 16 operand pairs per
+encoding. The widening add/sub control also passes. These are
+comparisons of sampled retirement timing and not a full Zkt or Zvkt
+guarantee.
+
+The normal candidate does not instantiate the RAM delay shim.
+Delay-specific runs use a separate build with `RAM_LATENCY_SHIM=1` and
+require the simulator's startup log to report the requested schedule.
+Merely passing the `+RAM_SHIM_*` options to the normal candidate does
+not establish a result under delayed memory. A negative control runs an
+otherwise passing LR.D case with delay options and the normal simulator;
+the harness rejects it for the missing schedule marker.
+
+With the separate shim build, the scalar and SEW 8/16/32/64 timing
+probes match between operand streams under both tested latency schedules
+(seeds 23 and 89, 5–28 cycles of extra response delay, up to seven cycles
+of request backpressure and periodic wait windows). The widening
+add/sub control also matches. Compared with the normal build, identical
+fixed-stream scalar and SEW=8 binaries retire the same sequences at
+later cycles, independently confirming that the delays reached the
+tested memory path. All **43/43** directed base, trap-value, HPM,
+virtual-timer and state-enable cases also pass on the shim build with
+seed 89.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -2216,8 +2234,21 @@ usual RVV pass marker and verifies the input artifacts in each run.
 Both Linux probes passed on the same kernel build. The candidate
 reported the expected capabilities, zeroed exactly the measured block,
 and completed the RVV workload including task context and signal
-return. The baseline reported C but no V/B/Zicboz. These are
-standalone Linux boots, not a new full KVM guest replay.
+return. The baseline reported C but no V/B/Zicboz. Those checks boot
+Linux directly, independently of the KVM check below.
+
+#### Full KVM guest boot on the discovery candidate
+
+The same candidate simulator executable also passes the full KVM smoke
+run with the unchanged firmware and RAM image from the prior integrated
+run. The runner checks the host API and MMIO path, switches between the
+host and two guest vector contexts, and then boots a Linux 6.12 guest.
+The guest completed the BusyBox file and command tests
+(`BUSYBOX-TEST-PASS`), the host emitted `KVM-GUEST-SMOKE-PASS`, and the
+run exited successfully. The simulator, ROM and RAM image hashes matched
+before and after the run. This qualifies that saved single-hart fixture,
+not the full hypervisor architecture or FPGA operation. See the
+[replay command](LINUX_SETUP.md#replay-kvm-on-the-discovery-candidate).
 
 #### Core ACT4 with the discovery reference
 
@@ -2238,6 +2269,37 @@ ACT4_PROFILE=rv64discoverycore \
   ACT4_SIM=build/isa-discovery/candidate/obj/sim \
   TEST_TIMEOUT=45 bash tools/run-act4.sh
 ```
+
+#### Floating-point and atomic ACT4 with the discovery reference
+
+`rv64discoveryfpatomic` uses the same Sail model as the core probe with
+H and full V enabled. It generates the F, D, Zcd, Zaamo and Zalrsc suites
+from the pinned upstream test plans and checks that every generated RV64
+case was selected. The same discovery executable used for KVM passes
+**226/226** on that corpus.
+
+| Suite | Passed / selected |
+| --- | ---: |
+| F | 84 / 84 |
+| D | 116 / 116 |
+| Zcd | 4 / 4 |
+| Zaamo | 18 / 18 |
+| Zalrsc | 4 / 4 |
+
+```sh
+ACT4_PROFILE=rv64discoveryfpatomic \
+  ACT4_SIM=build/isa-discovery/candidate/obj/sim \
+  TEST_TIMEOUT=45 bash tools/run-act4.sh
+```
+
+The normal candidate also matches Spike on 28,521 FP result/flag pairs
+per seed for two seeds, including 13,020 conversions per seed. The
+second seed also passes when rerun on the separate shim build with the
+verified seed-89 memory schedule. The complete **226/226** ACT4 corpus
+also replays unchanged under that schedule on the shim build, including
+all 18 Zaamo and four Zalrsc cases. These checks do not replace FP
+context-switch coverage or prove LR/SC forward progress across the full
+platform.
 
 ### Upstream hypervisor interrupt tests
 

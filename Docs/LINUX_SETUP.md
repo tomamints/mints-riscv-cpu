@@ -154,6 +154,28 @@ OpenSBI v1.3.1. The regular and FPGA boot ROMs keep their existing behavior.
 the checkout, with its SHA-256 recorded in the run directory. See
 [combined RV64 verification](TEST_STATUS.md#combined-rv64-verification).
 
+#### Replay KVM on the discovery candidate
+
+Build the separate candidate, then point the runner at the saved full
+integrated KVM fixture. The example uses the output directory from the
+preceding integrated build. Keep its ROM and RAM images unchanged to
+compare runs.
+
+```sh
+bash tools/setup-hardfloat.sh
+docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
+  make -j4 EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 \
+    DCACHE_STORE_BUFFER_DEPTH=8 OPT_FAST="-O3 -march=native" \
+    OBJ_DIR=build/isa-discovery/candidate/obj build
+
+H_KVM_DIR=build/h-kvm-rvv H_KVM_INTEGRATED=1 H_KVM_SKIP_BUILD=1 \
+  H_KVM_SIM=build/isa-discovery/candidate/obj/sim bash tools/run-h-kvm.sh
+```
+
+The [discovery candidate test](TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate)
+passed the host, vector context and Linux guest checks. The full
+cycle-accurate run can take several hours.
+
 For a diagnostic Verilator invocation, `+TRACE_RECENT_TRAP_PC=<hex>`
 dumps up to 256 recent writeback records on the first trap at the
 specified PC. `+TRACE_MEM_WATCH_ADDR=<hex>` records retired memory
