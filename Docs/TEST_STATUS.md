@@ -2166,7 +2166,11 @@ vector memory or scalar regressions respectively. The fixed Supervisor
 1.13/Sha ACT4 subset replays **93/93 → 93/93** on the candidate's
 separate interrupt-enabled simulator. The same pinned full-V ELF corpus
 replays **2,301/2,301** with exit code zero on the candidate with V
-advertised.
+advertised. The [PMA ACT4 subset](#main-memory-and-trap-value-audit)
+also replays **8/8** against the candidate using the same eight
+verified test ELFs and boot ROM. The directed trap-value and
+counter-access checks below pass both without injected delays and
+with seeded RAM stalls.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -2297,14 +2301,17 @@ test device and is not present in the Linux or default configuration.
 
 ### Instruction encodings in supervisor trap values
 
-`test-rv64-priv-tval` checks delegated illegal-instruction traps from S
-and U on the baseline (**2/2**) and the candidate (**3/3**, including H).
-The S/U cases compare `scause`, `sepc` and `stval` to the actual 32-bit
-instruction or the original 16-bit compressed encoding. The H case
-checks the original instruction in HS `stval` and zero `htval` for the
-selected guest virtual-instruction and illegal-instruction traps.
-This complements the ACT4 page/access-fault fixtures and does not close
-all `Sstvala` or `Shvstvala` requirements.
+`test-rv64-priv-tval` passes **2/2** on the baseline and **5/5** on the
+opt-in Linux ISA discovery candidate. The S/U cases compare `scause`,
+`sepc` and `stval` to the actual 32-bit instruction or the original
+16-bit compressed encoding. One H case checks HS `stval` and zero
+`htval` for selected guest virtual-instruction and illegal-instruction
+traps. Two additional cases delegate illegal-instruction traps from
+VS/VU to VS. They check the exact instruction encoding in the guest
+`stval` alias, verify the saved privilege and confirm that the HS
+`stval` and `htval` were not changed. This complements the ACT4
+page/access-fault fixtures and does not close all `Sstvala` or
+`Shvstvala` requirements.
 
 ### Guest performance counters
 
@@ -2319,10 +2326,21 @@ The three portable fixtures pass in Sail 0.16. The cycle case uses a
 MiNTs event selector and was evaluated in Verilator. The non-H HPM
 suite also passes **3/3**.
 
+`test-rv64-h-counter-access` passes **4/4** on the discovery candidate.
+It checks writes to the four implemented HPM enable bits of
+`scounteren` and `hcounteren` from HS. Across HS, U, VS and VU, it
+checks all eight combinations of the corresponding `mcounteren`,
+`hcounteren` and `scounteren` bits for counters 3–6, for 128 reads.
+Each case checks the returned counter value or the expected exception
+and confirms that a denied read leaves the destination register alone.
+This covers the sampled `Sscounterenw`/`Shcounterenw` behavior, not
+full PMU virtualization.
+
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 EXPERIMENTAL_RVA23_INTEGRATION=1 \
-    OBJ_DIR=build/rv64-integration/obj test-rv64-h-hpm
+    OBJ_DIR=build/rv64-integration/obj \
+    test-rv64-priv-tval test-rv64-h-counter-access test-rv64-h-hpm
 ```
 
 ## Main-memory and trap-value audit

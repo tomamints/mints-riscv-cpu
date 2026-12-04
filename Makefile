@@ -687,6 +687,11 @@ test-rv64-priv-tval: $(SIM) bootrom-build
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$mode tb/sw/directed/rv64_stval_instr.S -o "$$elf"; \
 	done
 ifeq ($(EXPERIMENTAL_H_G_SV39X4),1)
+	set -e; for mode in vs vu; do \
+		elf=$(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)/vstval-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$mode tb/sw/directed/rv64_stval_instr.S -o "$$elf"; \
+	done
 	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
 		-T tb/sw/directed/rv64_arch.ld -DTEST_guards -DVS_IRQ_CODE=1 -DEXPECT_GUARD_TVAL=1 \
 		tb/sw/directed/rv64_h_bare_edges.S -o $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST)/hs-guest-instr.elf
@@ -870,6 +875,20 @@ test-rv64-hpm: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-hpm --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-hpm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-h-counter-access
+test-rv64-h-counter-access: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1 && test "$(EXPERIMENTAL_SSCOFPMF)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-h-counter-access
+	set -e; for mode in s u vs vu; do \
+		elf=$(TEST_BUILD_DIR)/rv64-h-counter-access/$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$mode tb/sw/directed/rv64_h_counter_access.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-counter-access --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-h-counter-access -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-zicclsm
 test-rv64-zicclsm: $(SIM) bootrom-build
