@@ -1091,12 +1091,19 @@ module memunit (
 							if (translation_fault) begin
 								fault_detail <= translation_fault_detail;
 `ifdef SVCPU_EXPERIMENTAL_ZICBOM
-									// CBO management needs read or write permission, but reports
-									// store traps. Valid Sv39 writable leaves are also readable.
-									fault_cause <= cbo_maint ?
-										(translation_fault_cause == LOAD_PAGE_FAULT ?
-											STORE_AMO_PAGE_FAULT : STORE_AMO_ACCESS_FAULT) :
-										translation_fault_cause;
+									// CBO management may translate as a read, but reports the
+									// corresponding store exception without losing the fault class.
+									if (cbo_maint) begin
+										unique case (translation_fault_cause)
+											LOAD_PAGE_FAULT, STORE_AMO_PAGE_FAULT:
+												fault_cause <= STORE_AMO_PAGE_FAULT;
+											LOAD_GUEST_PAGE_FAULT, STORE_AMO_GUEST_PAGE_FAULT:
+												fault_cause <= STORE_AMO_GUEST_PAGE_FAULT;
+											default: fault_cause <= STORE_AMO_ACCESS_FAULT;
+										endcase
+									end else begin
+										fault_cause <= translation_fault_cause;
+									end
 `else
 									fault_cause <= translation_fault_cause;
 `endif

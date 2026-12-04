@@ -563,6 +563,11 @@ module csrunit (
 		(!hcounteren[csr_addr[4:0]] || (mode == U && zicntr_denied_U));
 	wire expt_virtual_instruction = guest_active && !expt_stateen_illegal && !expt_stimecmp_priv &&
 		(h_csr_denied || h_counter_denied || is_hfence || stateen_vs_denied || guest_timer_denied ||
+`ifdef SVCPU_EXPERIMENTAL_ZAWRS
+		// For WRS.NTO, the bounded guest wait applies in both VS and VU.
+		// Machine TW takes precedence over the guest's VTW constraint.
+		(wrs_tw_timeout && hstatus[21] && !mstatus[21]) ||
+`endif
 		(!expt_cbo_priv && (expt_cbo_zero_vs || expt_cbo_maint_vs)) ||
 `ifdef SVCPU_EXPERIMENTAL_H_VMEM
 		ctrl.hyper_mem != HMEM_NONE ||
