@@ -16,7 +16,7 @@ def main():
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
         "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64vfullaudit",
-        "rv64hprobe", "rv64sha113probe", "rv64sha113audit",
+        "rv64hprobe", "rv64sha113probe", "rv64sha113audit", "rv64discoverycore",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -25,7 +25,8 @@ def main():
     parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    sha_probe = args.profile in ("rv64sha113probe", "rv64sha113audit")
+    discovery_core = args.profile == "rv64discoverycore"
+    sha_probe = discovery_core or args.profile in ("rv64sha113probe", "rv64sha113audit")
     h_probe = args.profile == "rv64hprobe" or sha_probe
     sha_extensions = ("Sha", "Smstateen", "Ssstateen", "Shcounterenw", "Shgatpa", "Shtvala",
                       "Shvsatpa", "Shvstvala", "Shvstvecd", "Sstvala")
@@ -196,6 +197,12 @@ def main():
                                .replace("MiNTs RV64IMAC with Zicond simulator", "MiNTs experimental vector probe"))
         if vls_probe:
             shutil.copyfile(here / "vls32-probe-cases.txt", output / "vls32-probe-cases.txt")
+
+    if discovery_core:
+        config_path = output / "mints-rv64.yaml"
+        config_path.write_text(re.sub(
+            r"^description:.*$", "description: MiNTs discovery candidate core probe",
+            config_path.read_text(), flags=re.MULTILINE))
 
     if scalar_enabled and not sha_probe:
         config_path = output / "mints-rv64.yaml"

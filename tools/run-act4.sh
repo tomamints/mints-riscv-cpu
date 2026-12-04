@@ -73,12 +73,13 @@ external_irq=$(fixture_flag ACT4_EXT_IRQ external-irq)
 svpbmt=$(fixture_flag ACT4_SVPBMT svpbmt)
 sscofpmf=$(fixture_flag ACT4_SSCOFPMF sscofpmf)
 zicclsm=$(fixture_flag ACT4_ZICCLSM zicclsm)
-if [[ $profile == rv64hprobe || $profile == rv64sha113* ]]; then zicclsm=1; fi
-if [[ $profile == rv64sha113* ]]; then
+if [[ $profile == rv64hprobe ]]; then zicclsm=1; fi
+if [[ $profile == rv64sha113* || $profile == rv64discoverycore ]]; then
+    zicclsm=1
     sscofpmf=1
     svpbmt=1
     if [[ -z $sim_override ]]; then
-        echo "$profile requires ACT4_SIM from EXPERIMENTAL_RVA23_INTEGRATION=1." >&2
+        echo "$profile requires ACT4_SIM from the corresponding opt-in build." >&2
         exit 2
     fi
 fi
@@ -89,7 +90,7 @@ fi
 
 default_cache_block_bytes=32
 case "$profile" in
-    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113*|rv64vfullaudit) default_cache_block_bytes=64 ;;
+    rv64scalar|rv64rva23dev|rv64rva23scalar|rv64sha113*|rv64vfullaudit|rv64discoverycore) default_cache_block_bytes=64 ;;
 esac
 cache_block_bytes=${CACHE_BLOCK_BYTES:-$default_cache_block_bytes}
 if [[ -n $replay && -z ${CACHE_BLOCK_BYTES:-} && -f "$replay/cache-block-bytes" ]]; then
@@ -103,6 +104,7 @@ fixed_suites=
 case "$profile" in
     rv64imac) default_suites=all ;;
     rv64hprobe) fixed_suites=Sv,Svinval ;;
+    rv64discoverycore) fixed_suites=I,M,Zicsr,Zicntr,Zifencei ;;
     rv64sha113probe) fixed_suites=S,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64sha113audit) fixed_suites=S,H,Sstc,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
@@ -154,9 +156,15 @@ if [[ -n $fixed_suites ]]; then
     default_suites=$fixed_suites
     if [[ $profile == rv64vf* || $profile == rv64vx64fullvprobe ]]; then bash tools/setup-hardfloat.sh; fi
 fi
-if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Svpbmt; fi
-if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Zihpm,Sscofpmf; fi
-if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113* ]]; then default_suites+=,Zicclsm; fi
+if [[ $profile == rv64discoverycore && $cache_block_bytes != 64 ]]; then
+    echo "$profile requires a 64-byte cache block." >&2
+    exit 2
+fi
+if [[ $profile != rv64discoverycore ]]; then
+    if [[ $svpbmt == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Svpbmt; fi
+    if [[ $sscofpmf == 1 && $default_suites != all && $profile != rv64sha113* ]]; then default_suites+=,Zihpm,Sscofpmf; fi
+    if [[ $zicclsm == 1 && $default_suites != all && $profile != rv64hprobe && $profile != rv64sha113* ]]; then default_suites+=,Zicclsm; fi
+fi
 if [[ $profile == rv64zvbbprobe ]]; then
     if [[ ! ${ACT4_SUITES:-$default_suites} =~ ^Zvbb(8|16|32|64)(,Zvbb(8|16|32|64))*$ ]]; then
         echo "rv64zvbbprobe only selects Zvbb8, Zvbb16, Zvbb32 and Zvbb64" >&2
@@ -252,8 +260,9 @@ if [[ -z $replay ]]; then
                 cp /act4/tests/priv/Svinval/Svinval_H_sv39x4_inval-00.S \
                    /act4/tests/priv/Svinval/Svinval_H_Svinval_hstatus_vtvm-00.S "$selected/priv/Svinval/"
                 act_args+=(--test-dir "$selected")
-            elif [[ $3 == rv64sha113* ]]; then
+            elif [[ $3 == rv64sha113* || $3 == rv64discoverycore ]]; then
                 source=/work/sha113-source
+                if [[ $3 == rv64discoverycore ]]; then source=/work/discovery-core-source; fi
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
                 ln -s /act4/tests/env "$source/env"
                 act_args+=(--enable-experimental-extensions --test-dir "$source")
@@ -373,6 +382,7 @@ if [[ -z $replay && $generation_status == 0 ]]; then
     case "$profile" in
         rv64vfullaudit) audit_source=vector-source; audit_tree=rv64i ;;
         rv64sha113audit) audit_source=sha113-source; audit_tree=priv ;;
+        rv64discoverycore) audit_source=discovery-core-source; audit_tree=rv64i ;;
         *) audit_source= ;;
     esac
     if [[ -n $audit_source ]]; then

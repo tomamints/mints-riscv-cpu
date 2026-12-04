@@ -2170,7 +2170,19 @@ advertised. The [PMA ACT4 subset](#main-memory-and-trap-value-audit)
 also replays **8/8** against the candidate using the same eight
 verified test ELFs and boot ROM. The directed trap-value and
 counter-access checks below pass both without injected delays and
-with seeded RAM stalls.
+with seeded RAM stalls. The candidate also passes the **140/140**
+combined directed cases. This reuses 139 unchanged ELFs and selects the
+candidate-specific vector-configuration ELF that expects `misa.V` to be
+set. The firmware and executable hashes are checked before and after.
+All **28/28** base directed cases also pass with RAM stalls, including
+the instruction-fetch fence, counter readback and fault-value fixtures.
+
+The [scalar and vector timing probes](#scalar-zkt-timing-regression) pass
+on the candidate with RAM seeds 23 and 89. Each schedule covers 64 scalar
+encodings with 64 operand pairs, and 223/227/231/159 vector encodings at
+SEW 8/16/32/64 with 16 operand pairs per encoding. The widening add/sub
+control also passes. These are comparisons of sampled retirement timing
+and not a full Zkt or Zvkt guarantee.
 
 ```sh
 bash tools/setup-hardfloat.sh
@@ -2206,6 +2218,26 @@ reported the expected capabilities, zeroed exactly the measured block,
 and completed the RVV workload including task context and signal
 return. The baseline reported C but no V/B/Zicboz. These are
 standalone Linux boots, not a new full KVM guest replay.
+
+#### Core ACT4 with the discovery reference
+
+`rv64discoverycore` generates the I, M, Zicsr, Zicntr and Zifencei
+fixtures with H and full V enabled in the Sail reference. It does not
+reuse the older scalar-only fixtures, which assume H and V are absent
+and can therefore expect different CSR values. The harness verifies that
+every generated RV64I case is selected and rejects a simulator without
+the discovery flag or 64-byte cache blocks.
+
+Against the discovery simulator, the pinned corpus passes **73/73**
+(51 I, 13 M, six Zicsr, two Zicntr and one Zifencei). All 73 generated
+RV64I case names match the selected ELF list. This is a core subset, not
+a substitute for the remaining scalar and supervisor coverage.
+
+```sh
+ACT4_PROFILE=rv64discoverycore \
+  ACT4_SIM=build/isa-discovery/candidate/obj/sim \
+  TEST_TIMEOUT=45 bash tools/run-act4.sh
+```
 
 ### Upstream hypervisor interrupt tests
 

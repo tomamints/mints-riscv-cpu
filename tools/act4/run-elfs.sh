@@ -55,6 +55,19 @@ if [[ -f ${sim%/*}/sim.cfg ]]; then
         exit 2
     fi
 fi
+if [[ ${ACT4_PROFILE:-} == rv64discoverycore ]]; then
+    cfg=$out/simulator.cfg
+    for define in SVCPU_EXPERIMENTAL_RVA23_DISCOVERY=1 SVCPU_CACHE_BLOCK_BYTES=64; do
+        if [[ ! -s $cfg ]] || ! grep -Fq " -D$define " "$cfg"; then
+            printf '%s requires a discovery simulator with %s.\n' "$ACT4_PROFILE" "$define" >&2
+            exit 2
+        fi
+    done
+    if [[ ${ACT4_EXT_IRQ:-0} == 0 ]] && grep -Fq ' -DSVCPU_ACT4_EXT_IRQ=1 ' "$cfg"; then
+        echo "Use ACT4_EXT_IRQ=1 with the IRQ-enabled discovery simulator." >&2
+        exit 2
+    fi
+fi
 boot_flags=()
 if [[ -f $out/simulator.cfg ]] && grep -Fq ' -DSVCPU_EXPERIMENTAL_SHA_STATEEN=1 ' "$out/simulator.cfg"; then
     boot_flags+=('RISCV_CFLAGS=-march=rv64ima_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -nostartfiles -DACT4_BOOT_SHA_STATEEN')

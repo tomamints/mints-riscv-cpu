@@ -47,6 +47,8 @@ The target is the mandatory profile in the [ratified RVA23 v1.0 specification](h
 The current configuration is an RV64IMAC Linux platform with selected
 extensions, **not** an RVA23S64 implementation. This initial audit tracks
 the requirements inherited from RVA23U64 as well as the S-mode additions.
+The [candidate acceptance checklist](RVA23_CHECKLIST.md#rva23s64-candidate-acceptance-checklist)
+pairs each mandatory requirement with its existing evidence and remaining checks.
 “Present” means the feature has a functioning implementation with some
 evidence, not an assertion of full compliance. “Review” includes features
 for which a related facility exists but the profile guarantee is unproven.
