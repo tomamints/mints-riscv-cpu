@@ -9,6 +9,7 @@ import subprocess
 CPU = "/cpus/cpu@0"
 CBO = ("zicbom", "zicboz")
 EXPOSED = {"v", "f", "d", "zba", "zbb", "zbs", *CBO}
+UNQUALIFIED = {"zkt", "zvkt", "sha", "supm", "rva23u64", "rva23s64"}
 CANDIDATE = EXPOSED | {"i", "m", "a", "c", "zicntr", "zicsr", "zifencei"}
 NEEDED = (
     "RVA23_DISCOVERY", "RV64GC", "BITMANIP",
@@ -56,6 +57,7 @@ def check(cfg, properties, expect):
     require(len(set(isa)) == len(isa) and len(set(extensions)) == len(extensions),
             "duplicate extensions in the DT")
     advertised = set(isa) | set(extensions)
+    require(not advertised & UNQUALIFIED, "unqualified profile or extensions were advertised")
     require(enabled("RVA23_DISCOVERY") == expect, "discovery flag does not match the requested configuration")
     if expect:
         require("PLATFORM_PROFILE=legacy" in fields and "RAM_BACKEND=sim" in fields,

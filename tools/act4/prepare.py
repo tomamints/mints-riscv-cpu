@@ -17,7 +17,8 @@ def main():
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
         "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64vfullaudit",
         "rv64hprobe", "rv64sha113probe", "rv64sha113audit",
-        "rv64discoverycore", "rv64discoveryfpatomic", "rv64discoverypriv",
+        "rv64discoverycore", "rv64discoveryfpatomic", "rv64discoverypriv", "rv64discoveryscalar",
+        "rv64discoverysupervisor",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -30,6 +31,8 @@ def main():
         "rv64discoverycore": "core",
         "rv64discoveryfpatomic": "FP and atomic",
         "rv64discoverypriv": "privileged memory and counters",
+        "rv64discoveryscalar": "scalar extensions",
+        "rv64discoverysupervisor": "Supervisor 1.13 requirements",
     }.get(args.profile)
     sha_probe = discovery_scope is not None or args.profile in ("rv64sha113probe", "rv64sha113audit")
     h_probe = args.profile == "rv64hprobe" or sha_probe
@@ -86,6 +89,12 @@ def main():
         config_path.write_text(re.sub(
             r"^  (MEDELEG_DELEGATABLE|MIDELEG_DELEGATABLE): \[([^\]]+)\]$",
             h_delegation, cfg, flags=re.MULTILINE))
+    if args.profile == "rv64discoverysupervisor":
+        config_path = output / "mints-rv64.yaml"
+        names = ("Ssu64xl", "Sscounterenw")
+        declarations = "".join(f'  - {{ name: {name}, version: "= 1.0.0" }}\n' for name in names)
+        config_path.write_text(config_path.read_text().replace(
+            "implemented_extensions:\n", "implemented_extensions:\n" + declarations))
     if pma_audit:
         config_path = output / "mints-rv64.yaml"
         audit_extensions = "".join('  - { name: %s, version: "= 1.0.0" }\n' % name for name in pma_audit)
@@ -282,6 +291,10 @@ def main():
     extensions["Sscofpmf"]["supported"] = args.sscofpmf
     if args.sscofpmf:
         extensions["Zihpm"]["supported"] = True
+    if args.profile == "rv64discoverysupervisor":
+        for name in ("Ssu64xl", "Sscounterenw"):
+            if name in extensions:
+                extensions[name]["supported"] = True
     for name in pma_audit:
         if name in extensions:
             extensions[name]["supported"] = True

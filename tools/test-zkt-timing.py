@@ -89,7 +89,15 @@ def operands(varied: bool, iterations: int):
                     for _ in range(iterations - len(pairs))]
 
 
-def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True):
+def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=4, vl=None):
+    def vtype(width, multiplier, count=None):
+        config = f"e{width},m{multiplier},tu,mu"
+        if count is None:
+            return [f"vsetvli t0,zero,{config}"]
+        if count <= 31:
+            return [f"vsetivli t0,{count},{config}"]
+        return [f"li t0,{count}", f"vsetvli t0,t0,{config}"]
+
     lines = [
         ".option norvc", ".option norelax", '.section .text.init,"ax"',
         ".globl _start", "_start:", "la t0, failed", "csrw mtvec,t0",
@@ -99,25 +107,30 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True):
         lines += [
             "li t0,0x200", "csrs mstatus,t0",
             "vsetivli zero,2,e64,m1,tu,mu", "li t0,0x5555555555555555", "vmv.v.x v0,t0",
-            f"vsetvli t0,zero,e{sew},m4,tu,mu",
-        ]
+        ] + vtype(sew, lmul)
     lines += ["loop:", "ld a0,0(a2)", "ld s1,8(a2)"]
     if vector_int:
+        # Populate inactive/tail source elements with the same varying data,
+        # then hold the tested operation's VL and mask fixed across the pair.
+        if vl is not None:
+            lines += vtype(sew, lmul)
         lines += ["vmv.v.x v8,a0", "vmv.v.x v16,s1"]
+        if vl is not None:
+            lines += vtype(sew, lmul, vl)
     for i, op in enumerate(ops):
         # Keep the encoded registers and control flow identical in the two runs.
         if vector_int:
             widen = adjust_wide and op.startswith(("vwsll", "vwadd", "vwsub", "vwmul", "vwmacc"))
             lines += [f"check_{i}:", op]
             if widen:
-                lines += [f"vsetvli t0,zero,e{2 * sew},m8,tu,mu"]
+                lines += vtype(2 * sew, 2 * lmul)
             if op.startswith("vmerge.vim"):
                 # v0[0] selects the constant, v0[1] selects variable data.
                 lines += ["vslidedown.vi v4,v24,1", f"result_{i}:", "vmv.x.s t0,v4"]
             else:
                 lines += [f"result_{i}:", "vmv.x.s t0,v24"]
             if widen:
-                lines += [f"vsetvli t0,zero,e{sew},m4,tu,mu"]
+                lines += vtype(sew, lmul, vl)
         else:
             lines += ["addi s0,a0,0", ".option push",
                       ".option rvc" if op.startswith("c.") else ".option norvc",
@@ -138,7 +151,7 @@ def run(args, ops, name, varied, *, adjust_wide=True):
     asm, elf, binary, mem, log = (base.with_suffix(s)
                                   for s in (".S", ".elf", ".bin", ".hex", ".log"))
     asm.write_text(program(ops, varied, args.vector_int, args.vector_sew, args.iterations,
-                           adjust_wide=adjust_wide))
+                           adjust_wide=adjust_wide, lmul=args.vector_lmul, vl=args.vector_vl))
     march = "rv64imac_zicsr_zicond" + ("_zbb" if args.bitmanip else "")
     if args.vector_int:
         march += "_zve64x_zvbb"
@@ -209,10 +222,17 @@ def main():
     parser.add_argument("--bitmanip", action="store_true")
     parser.add_argument("--vector-int", action="store_true")
     parser.add_argument("--vector-sew", type=int, choices=(8, 16, 32, 64), default=8)
+    parser.add_argument("--vector-lmul", type=int, choices=(1, 2, 4), default=4)
+    parser.add_argument("--vector-vl", type=int, help="fixed VL for VLEN=128; default is VLMAX")
     parser.add_argument("--iterations", type=int, choices=range(16, ITERATIONS + 1), default=ITERATIONS,
                         metavar="16..64")
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
+    if args.vector_vl is not None and (not args.vector_int or
+            not 2 <= args.vector_vl <= 128 * args.vector_lmul // args.vector_sew):
+        parser.error("--vector-vl requires --vector-int and must be between 2 and VLMAX")
+    if not args.vector_int and args.vector_lmul != 4:
+        parser.error("--vector-lmul requires --vector-int")
     args.output.mkdir(parents=True, exist_ok=True)
     whole = [f"vmv{n}r.v v24,v8" for n in (1, 2, 4, 8)]
     if args.vector_int:
@@ -250,7 +270,7 @@ def main():
     label = "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS"
     print(f"{label}: {len(ops)} encodings × {args.iterations} pairs, "
           f"{len(fixed)} identical retirement timestamps")
-    if args.vector_int and args.vector_sew == 8:
+    if args.vector_int and args.vector_sew == 8 and args.vector_lmul == 4 and args.vector_vl is None:
         compare_widening_timing(args)
 
 

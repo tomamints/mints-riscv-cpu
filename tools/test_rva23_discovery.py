@@ -34,6 +34,14 @@ class DiscoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "experimental units"):
             CHECK(STANDARD + " -DSVCPU_EXPERIMENTAL_VECTOR_CFG=0", STD_DT, False)
 
+    def test_unqualified_extensions_cannot_be_advertised(self):
+        for token in ("zkt", "zvkt", "sha", "supm", "rva23s64"):
+            with self.subTest(token=token):
+                with self.assertRaisesRegex(ValueError, "unqualified"):
+                    CHECK(STANDARD, STD_DT | {"riscv,isa": [STD_DT["riscv,isa"][0] + "_" + token]}, False)
+                with self.assertRaisesRegex(ValueError, "unqualified"):
+                    CHECK(COMBINED, CAND_DT | {"riscv,isa-extensions": CANDIDATE + [token]}, True)
+
     def test_different_declaration(self):
         with self.assertRaisesRegex(ValueError, "does not match"):
             CHECK(COMBINED, CAND_DT | {"riscv,cboz-block-size": ["32"]}, True)

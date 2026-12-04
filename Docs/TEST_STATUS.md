@@ -2250,6 +2250,11 @@ Linux directly, independently of the KVM check below.
 
 #### Full KVM guest boot on the discovery candidate
 
+The full boot result below is for the pinned executable from before
+the guest cache-management exception and Zawrs timeout corrections.
+The updated executable is covered by the ACT4 replays recorded below.
+The previous KVM and Linux userspace passes do not qualify it.
+
 The same candidate simulator executable also passes the full KVM smoke
 run with the unchanged firmware and RAM image from the prior integrated
 run. The runner checks the host API and MMIO path, switches between the
@@ -2328,13 +2333,18 @@ records the inapplicable cases and reasons separately.
 | Svnapot | 7 / 7 |
 | Svpbmt | 6 / 6 |
 | Sscofpmf | 26 / 26 |
-| Ssnpm | 48 / 52 |
-| Total | 93 / 97 |
+| Ssnpm | 52 / 52 |
+| Total | 97 / 97 |
 
-The four Ssnpm failures are VS/VU cases with pointer masking disabled
-or PMLEN=7. The corresponding PMLEN=16 cases pass. These are applicable
-tests with failing results, not selection omissions. The root cause is
-not established. The runner exits nonzero for the four failures.
+The original result was 93/97. The four failures exercised VS/VU with
+pointer masking disabled or set to 7 bits. The reference trace showed a
+wrong exception class from cache management, not incorrect pointer
+masking. The load/store unit now preserves guest-page faults when
+converting the shared address-translation result to a cache-management
+exception. The permission check is unchanged. The same 97 ELFs pass
+with and without the verified seed-89 RAM delay. The five earlier
+development cases and ten directed host/guest PBMT cases complement
+the upstream corpus.
 
 ```sh
 ACT4_PROFILE=rv64discoverypriv \
@@ -2342,11 +2352,65 @@ ACT4_PROFILE=rv64discoverypriv \
   TEST_TIMEOUT=45 bash tools/run-act4.sh
 ```
 
-With the verified seed-89 RAM schedule on the shim build, the same
-97 upstream ELFs keep their outcomes (**93/97**, the same four failures).
-The five development cases and ten directed host/guest PBMT cases
-also pass under that schedule. Those directed cases do not replace
-the upstream Ssnpm cases.
+#### Additional scalar ACT4 suites on the combined reference
+
+`rv64discoveryscalar` runs the compressed instruction and hint suites,
+Zba/Zbb/Zbs, Zfhmin, Zfa, Zicond, Zimop/Zcmop and the cache-block
+operations with the same H/V-enabled reference. All **190/190**
+applicable ELFs pass. The independent manifest audit records 17 of
+207 generated cases as inapplicable because their headers require full
+Zfh or Zvfh, neither of which is implemented. The minimum half-precision
+extensions are not excluded.
+
+```sh
+ACT4_PROFILE=rv64discoveryscalar \
+  ACT4_SIM=build/isa-discovery/candidate/obj/sim \
+  TEST_TIMEOUT=45 bash tools/run-act4.sh
+```
+
+#### Additional Supervisor 1.13 and exception checks
+
+`rv64discoverysupervisor` extends the H/V-enabled fixture with the
+Supervisor tests, the upstream Exceptions group, Sstvala, Ssu64xl,
+Sscounterenw, Svade and Zawrs. The audit selects **54 of 60**
+generated cases. The other six explicitly require Sv32, Sv48 or Sv57.
+The interrupt-enabled candidate passes **54/54** after correcting
+guest `WRS.NTO` timeout handling. Before the correction, the same
+simulator configuration passed 53/54. The updated timeout keeps
+machine TW precedence, applies VTW in VS and VU and leaves the
+no-reservation completion and WRS.STO paths unchanged. The previous
+Supervisor/Sha fixture also replays **93/93** on the updated,
+separate IRQ build.
+
+```sh
+ACT4_PROFILE=rv64discoverysupervisor ACT4_EXT_IRQ=1 \
+  ACT4_SIM=build/isa-discovery/irq/obj/sim \
+  TEST_TIMEOUT=60 bash tools/run-act4.sh
+```
+
+Build the IRQ simulator with `EXPERIMENTAL_RVA23_DISCOVERY=1`, the
+same cache configuration, and `ACT4_EXT_IRQ=1`. The normal Linux candidate does not use this test-only
+interrupt injection path.
+
+#### Candidate memory and timing evidence
+
+A separate 64-byte-block UVM harness passes the **12/12** PMA scenarios
+and **16/16** LR/SC scenarios with fixed or seeded RAM stalls. The
+patched discovery simulator also replays the upstream PMA corpus
+(**8/8**), the base ACT4 slice (**73/73**) and the FP/atomic slice
+(**226/226**). The default simulator passes **28/28** directed cases.
+The PMA results are checks of specific instruction reads, atomic
+operations, reservations and interference schedules. They do not
+establish coherence or progress for every platform agent or address.
+
+The shim-enabled discovery build additionally matches sampled vector
+retirement timestamps for e8/m1/VL=3, e32/m2/VL=3 and e64/m1/VL=2
+(**223**, **231** and **159** encodings, 16 operand pairs each).
+The first two layouts exercise tail data. All three use the same
+verified seed-89 delay. The probes hold control inputs fixed across
+each comparison and vary operand data. They are not a full Zkt/Zvkt
+guarantee. The discovery DT is unchanged, and the checker rejects
+an unexpected profile, Sha, Supm or timing guarantee declaration.
 
 ### Upstream hypervisor interrupt tests
 
