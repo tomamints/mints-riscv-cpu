@@ -106,6 +106,7 @@ case "$profile" in
     rv64hprobe) fixed_suites=Sv,Svinval ;;
     rv64discoverycore) fixed_suites=I,M,Zicsr,Zicntr,Zifencei ;;
     rv64discoveryfpatomic) fixed_suites=F,D,Zcd,Zaamo,Zalrsc ;;
+    rv64discoverypriv) fixed_suites=Svinval,Svnapot,Svpbmt,Sscofpmf,Ssnpm ;;
     rv64sha113probe) fixed_suites=S,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64sha113audit) fixed_suites=S,H,Sstc,Ssstateen,Shcounterenw,Shgatpa,Shtvala,Shvsatpa,Shvstvala,Shvstvecd ;;
     rv64zvbbprobe) default_suites=Zvbb8,Zvbb16,Zvbb32,Zvbb64 ;;
@@ -265,6 +266,7 @@ if [[ -z $replay ]]; then
                 case "$3" in
                     rv64discoverycore) source=/work/discovery-core-source ;;
                     rv64discoveryfpatomic) source=/work/discovery-fpatomic-source ;;
+                    rv64discoverypriv) source=/work/discovery-priv-source ;;
                     *) source=/work/sha113-source ;;
                 esac
                 mise exec -- uv run testgen testplans -o "$source" --jobs "$1" --extensions "$suites"
@@ -388,6 +390,7 @@ if [[ -z $replay && $generation_status == 0 ]]; then
         rv64sha113audit) audit_source=sha113-source; audit_tree=priv ;;
         rv64discoverycore) audit_source=discovery-core-source; audit_tree=rv64i ;;
         rv64discoveryfpatomic) audit_source=discovery-fpatomic-source; audit_tree=rv64i ;;
+        rv64discoverypriv) audit_source=discovery-priv-source; audit_tree=priv ;;
         *) audit_source= ;;
     esac
     if [[ -n $audit_source ]]; then
@@ -395,7 +398,12 @@ if [[ -z $replay && $generation_status == 0 ]]; then
             find "$audit_tree" -type f -name '*.S' | sed 's/\.S$//' | LC_ALL=C sort) > "$out/generated-cases"
         (cd "$out/generated/mints-rv64/elfs" &&
             find "$audit_tree" -type f -name '*.elf' | sed 's/\.elf$//' | LC_ALL=C sort) > "$out/selected-cases"
-        if [[ ! -s $out/generated-cases ]] || ! diff -u "$out/generated-cases" "$out/selected-cases"; then
+        if [[ $profile == rv64discoverypriv ]]; then
+            if ! python3 tools/act4/audit_priv_selection.py "$out" "$out/$audit_source"; then
+                echo "$profile did not select exactly the applicable generated cases." >&2
+                generation_status=1
+            fi
+        elif [[ ! -s $out/generated-cases ]] || ! diff -u "$out/generated-cases" "$out/selected-cases"; then
             echo "$profile did not select exactly the generated RV64 cases." >&2
             generation_status=1
         fi

@@ -754,18 +754,29 @@ see the older instruction retiring in WB on the same edge. The default
 write-through configuration already orders FENCE and atomics conservatively
 across both memory and I/O.
 
-The remaining three failures are bare-mode, halfword-aligned 32-bit
-instructions that straddle two PMP regions (NA4, NAPOT, or TOR). MiNTs checks
-the full instruction and faults if the first matching entry covers only
-part of it. Sail checks the two 16-bit parcels separately. The privileged
-ISA permits decomposing such an instruction into multiple accesses but does
-not require it. The 1.13 text preserves that allowance and requires each
-individual access to match fully. The three cases remain failures in the
-unmodified fixture; they are not excluded or counted as passes. They are
-distinct from naturally aligned fetch atomicity.
-[RISC-V Privileged ISA 1.12](https://docs.riscv.org/reference/isa/v20211203/_attachments/riscv-privileged.pdf)
-· [RISC-V Privileged ISA 1.13, PMP matching](https://docs.riscv.org/reference/isa/v20250508/priv/machine.html#_priority_and_matching_logic)
-· [Sail instruction fetch](https://github.com/riscv/sail-riscv/blob/0.16/doc/ReadingGuide.md)
+### PMP boundary results and disposition
+
+The three existing ACT4 failures are bare-mode, halfword-aligned
+32-bit instructions that straddle PMP regions configured as NA4, NAPOT
+or TOR. They are the same three failures in the 77/80 PMP baseline
+and the later expanded 92/95 scalar fixture. The
+[current fetch RTL](../src/inst_fetcher.sv)
+checks the complete instruction in the Bare path. The
+[PMP comparator](../src/pmp_checker.sv) rejects a first matching entry
+that covers only part of that access. Sail 0.16 checks the two 16-bit
+instruction parcels separately.
+
+The privileged ISA requires each individual access to be fully covered by
+its first matching entry and allows, but does not mandate, decomposition
+of misaligned instruction fetches. The result here is a permitted
+difference in access grouping. No RTL change is required to match these
+three fixtures. They remain failures in the unmodified Sail-based ACT4
+results. This finding does not waive any PMP permission or address
+checks, establish full PMP conformance, or cover the separate Ziccif
+guarantee for naturally aligned fetches.
+[RISC-V Privileged ISA 1.13, PMP matching](https://docs.riscv.org/reference/isa/v20250508/priv/machine.html#_priority_and_matching_logic)
+· [Sail 0.16 instruction fetch](https://github.com/riscv/sail-riscv/blob/0.16/doc/ReadingGuide.md)
+· [RVA23 v1.0, Ziccif](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html#_rva23u64_mandatory_extensions)
 
 Set `ACT4_SUITES=Exceptions` to select just the exception suite. The generated
 configuration, ELF hashes, and individual results are kept under
@@ -2300,6 +2311,42 @@ also replays unchanged under that schedule on the shim build, including
 all 18 Zaamo and four Zalrsc cases. These checks do not replace FP
 context-switch coverage or prove LR/SC forward progress across the full
 platform.
+
+#### Privileged memory and counter ACT4 with the discovery reference
+
+`rv64discoverypriv` uses the same H/V-enabled Sail reference as the core
+and FP/atomic probes. It generates Svinval, Svnapot, Svpbmt, Sscofpmf
+and Ssnpm tests. Of 123 generated sources, 26 explicitly require
+Sv32, Sv48, Sv57 or a corresponding unsupported guest translation mode.
+The selection audit reads those requirements from the source headers,
+independently verifies that all 97 applicable cases have ELFs, and
+records the inapplicable cases and reasons separately.
+
+| Suite | Passed / applicable |
+| --- | ---: |
+| Svinval | 6 / 6 |
+| Svnapot | 7 / 7 |
+| Svpbmt | 6 / 6 |
+| Sscofpmf | 26 / 26 |
+| Ssnpm | 48 / 52 |
+| Total | 93 / 97 |
+
+The four Ssnpm failures are VS/VU cases with pointer masking disabled
+or PMLEN=7. The corresponding PMLEN=16 cases pass. These are applicable
+tests with failing results, not selection omissions. The root cause is
+not established. The runner exits nonzero for the four failures.
+
+```sh
+ACT4_PROFILE=rv64discoverypriv \
+  ACT4_SIM=build/isa-discovery/candidate/obj/sim \
+  TEST_TIMEOUT=45 bash tools/run-act4.sh
+```
+
+With the verified seed-89 RAM schedule on the shim build, the same
+97 upstream ELFs keep their outcomes (**93/97**, the same four failures).
+The five development cases and ten directed host/guest PBMT cases
+also pass under that schedule. Those directed cases do not replace
+the upstream Ssnpm cases.
 
 ### Upstream hypervisor interrupt tests
 

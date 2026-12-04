@@ -116,12 +116,12 @@ guarantee.
 | Sstvecd | Directed trap entry and Linux | Verify Direct mode and preservation of legal four-byte-aligned base addresses. |
 | Sstvala | Candidate ACT4 address checks and directed original instruction values | Cover the remaining required address and instruction reporting cases, including faulting instruction width and supported breakpoint cases. |
 | Sscounterenw | Candidate HS writes and mode-specific reads for all four implemented HPM counters | Cross-check the writable bits against every HPM counter the final configuration exposes. |
-| Svpbmt | Candidate nested translation and related two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
-| Svinval | Related ACT4 and guest invalidation regressions | Verify ordering and invalidation effects across all supported stages and modes. |
-| Svnapot | Related ACT4 contiguity and reserved-PTE checks | Check valid 64 KiB translations, all subpages, malformed encodings, and required invalidation. |
+| Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and directed two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
+| Svinval | Candidate matched ACT4 ([6/6][priv-act4]) and guest invalidation regressions | Verify ordering and invalidation effects across all supported stages and modes. |
+| Svnapot | Candidate matched ACT4 ([7/7][priv-act4]), including contiguity and reserved-PTE checks | Check valid 64 KiB translations, all subpages, malformed encodings, and required invalidation. |
 | Sstc | Candidate directed timer checks, plus selected ACT4 on the IRQ build | Check compare, enable, delegation, injection and pending clear in HS and VS. |
-| Sscofpmf | Candidate counters, mode filtering and overflow-priority checks | Replay overflow handling, mode filtering, visibility and delivery with the full exposed counter bank. |
-| Ssnpm | Candidate guest pointer-masking cases and related host coverage | Check the required PMLEN settings in both `senvcfg` and `henvcfg` and their effects in the relevant modes. |
+| Sscofpmf | Candidate matched ACT4 ([26/26][priv-act4]) and directed mode/overflow-priority checks | Replay overflow handling, mode filtering, visibility and delivery with the full exposed counter bank. |
+| Ssnpm | Candidate matched ACT4 ([48/52][priv-act4]); four VS/VU cases fail at PMLEN 0 or 7 | Resolve those four mismatches and check the required PMLEN settings in both `senvcfg` and `henvcfg`. |
 | Ssu64xl | Directed privilege width check and 64-bit Linux userspace | Verify UXL=64 and legal WARL readback with the candidate configuration. |
 | Sha | Candidate Supervisor/H ACT4 and directed privilege checks | Close all eight component checks below before claiming Sha. |
 
@@ -143,12 +143,13 @@ guarantee.
 1. The discovery candidate has passed the standalone Linux/RVV, full KVM
    guest and directed runs on the same executable. Keep the IRQ-enabled
    build identified separately for interrupt fixtures.
-2. Extend the [H/V-enabled ACT4 core][core-act4] and
-   [floating-point/atomic probes][fp-atomic] to the remaining scalar and
-   privileged subsets before treating them as candidate evidence. The
-   older scalar fixture assumes H and V are absent. Keep the three recorded
-   PMP instruction-fetch differences visible until their specification and
-   reference-model assumptions are resolved.
+2. Extend the [H/V-enabled ACT4 core][core-act4],
+   [floating-point/atomic][fp-atomic] and [privileged probes][priv-act4]
+   to the remaining subsets. Resolve the four guest Ssnpm mismatches.
+   The older scalar fixture assumes H and V are absent. The
+   [three Bare-mode PMP differences][pmp-boundary] are permitted fetch
+   grouping differences and remain failures in the unmodified reference
+   results.
 3. Finish the profile-level PMA, privileged-behavior and timing checks above.
    Keep unsupported features out of software discovery until their acceptance
    checks justify advertising them.
@@ -157,7 +158,9 @@ guarantee.
 [discovery]: TEST_STATUS.md#opt-in-linux-isa-discovery-candidate
 [core-act4]: TEST_STATUS.md#core-act4-with-the-discovery-reference
 [fp-atomic]: TEST_STATUS.md#floating-point-and-atomic-act4-with-the-discovery-reference
+[priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
+[pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 
 ## Physical implementation
 

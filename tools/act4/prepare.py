@@ -16,7 +16,8 @@ def main():
         "rv64rva23dev", "rv64rva23scalar", "rv64zvbbprobe", "rv64vls32probe", "rv64vls32audit", "rv64vlsaudit", "rv64zvfhminprobe",
         "rv64vopsprobe", "rv64vfixedprobe", "rv64vwideprobe", "rv64vregmoveprobe", "rv64vfwideprobe",
         "rv64vfaudit", "rv64vx32audit", "rv64vxaudit", "rv64vx64fullvprobe", "rv64vfullaudit",
-        "rv64hprobe", "rv64sha113probe", "rv64sha113audit", "rv64discoverycore", "rv64discoveryfpatomic",
+        "rv64hprobe", "rv64sha113probe", "rv64sha113audit",
+        "rv64discoverycore", "rv64discoveryfpatomic", "rv64discoverypriv",
     ), default="rv64imac")
     parser.add_argument("--cache-block-bytes", choices=(32, 64), type=int, default=32)
     parser.add_argument("--external-irq", action="store_true")
@@ -25,8 +26,12 @@ def main():
     parser.add_argument("--zicclsm", action="store_true")
     args = parser.parse_args()
     source, output = args.source, args.output
-    discovery_probe = args.profile in ("rv64discoverycore", "rv64discoveryfpatomic")
-    sha_probe = discovery_probe or args.profile in ("rv64sha113probe", "rv64sha113audit")
+    discovery_scope = {
+        "rv64discoverycore": "core",
+        "rv64discoveryfpatomic": "FP and atomic",
+        "rv64discoverypriv": "privileged memory and counters",
+    }.get(args.profile)
+    sha_probe = discovery_scope is not None or args.profile in ("rv64sha113probe", "rv64sha113audit")
     h_probe = args.profile == "rv64hprobe" or sha_probe
     sha_extensions = ("Sha", "Smstateen", "Ssstateen", "Shcounterenw", "Shgatpa", "Shtvala",
                       "Shvsatpa", "Shvstvala", "Shvstvecd", "Sstvala")
@@ -198,11 +203,10 @@ def main():
         if vls_probe:
             shutil.copyfile(here / "vls32-probe-cases.txt", output / "vls32-probe-cases.txt")
 
-    if discovery_probe:
+    if discovery_scope is not None:
         config_path = output / "mints-rv64.yaml"
-        scope = "core" if args.profile == "rv64discoverycore" else "FP and atomic"
         config_path.write_text(re.sub(
-            r"^description:.*$", f"description: MiNTs discovery candidate {scope} probe",
+            r"^description:.*$", f"description: MiNTs discovery candidate {discovery_scope} probe",
             config_path.read_text(), flags=re.MULTILINE))
 
     if scalar_enabled and not sha_probe:
