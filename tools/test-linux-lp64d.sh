@@ -16,4 +16,5 @@ git rev-parse HEAD > "$out/mints-revision"
 docker image inspect --format '{{.Id}}' "$image" > "$out/container-image"
 docker run --rm --init -v "$PWD:/repo" -v "$sources:/sources" \
     -e OUT="$out" -e JOBS="${JOBS:-4}" -e LP64D_TIMEOUT="${LP64D_TIMEOUT:-1200}" \
+    -e LP64D_SIM="${LP64D_SIM:-}" \
     -w /repo "$image" bash tools/test-linux-lp64d-container.sh

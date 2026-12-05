@@ -366,8 +366,9 @@ FPGA operation, or RVA23 compliance.
 bash tools/test-linux-lp64d.sh
 ```
 
-This builds an isolated RV64GC simulator, OpenSBI v1.3.1, Linux 6.12 with
-`CONFIG_FPU=y`, a simulator-only F/D device tree, and a static LP64D
+This builds an isolated RV64GC simulator by default, along with
+OpenSBI v1.3.1, Linux 6.12 with `CONFIG_FPU=y`, a simulator-only F/D
+device tree, and a static LP64D
 `/init` without a libc dependency. The init checks that Linux exposes F/D
 in `AT_HWCAP` and exercises the LP64D calling convention with an actual
 double-precision call across C and assembly.
@@ -378,14 +379,35 @@ its own context again. The assembly does not reload the test registers
 between the pipe handoff and the snapshot. Both processes check all 32
 registers and `fcsr` after each of 64 handoffs. The runner checks for
 both `LP64D-ABI-PASS` and `LP64D-CONTEXT-PASS` before accepting
-`LP64D-TEST-PASS`.
+`LP64D-TEST-PASS`. The current fixture seeds the even registers with
+`FLD` and the odd registers with `FLW`. The full-width snapshot
+checks that each binary32 value retains its NaN box while the
+binary64 registers and `fcsr` retain their independent values. The
+runner for rebuilt images also requires `LP64D-MIXED-PASS`.
+
+To use an existing discovery executable without recompiling it, set
+`LP64D_SIM` to its path relative to the checkout and allow a longer
+simulation budget. The runner verifies the executable and boot/RAM
+image SHA-256 before and after the run.
+
+```sh
+LP64D_SIM=build/discovery/obj/sim LP64D_TIMEOUT=2700 bash tools/test-linux-lp64d.sh
+```
+
 The UART log, kernel config and ELF metadata are saved under
 `build/linux-lp64d/run.*`. The default RV64IMAC and DE0-CV artifacts are not modified.
 
-Passed on an Apple M1 Pro in Verilator 5.046 with Linux's
+The original all-64-bit register fixture passed on an Apple M1 Pro in
+Verilator 5.046 with Linux's
 `riscv_clocksource` and the simulator's periodic 250 Hz kernel tick. The run
 checked 4,096 register values and 128 `fcsr` snapshots after handoffs. A
-full simulated kernel boot can take more than ten minutes. This is a
+full simulated kernel boot can take more than ten minutes. A fresh
+replay of the original RV64GC Linux image on the frozen discovery
+candidate also reached all three required LP64D markers. The rebuilt
+mixed-width fixture on that same executable reached all four markers,
+checking **2,048** full-width snapshots of NaN-boxed FP32 registers,
+**2,048** FP64 snapshots and **128** `fcsr` values. The boot ROM and RAM
+image hashes were verified independently after the UART test. This is a
 single-hart Linux and ABI test, not an FPGA or full F/D conformance claim.
 
 ### Experimental Zfhmin
@@ -2656,7 +2678,7 @@ bash tools/replay-discovery-stage-timing.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX BUIL
 
 The following Yosys proofs use live RTL extracted during lowering. They
 add verification-only observation ports and do not change the simulator,
-FPGA or software discovery. Each contract passes temporal induction and
+FPGA or software discovery. Each sequential contract passes temporal induction and
 has a reachable cover witness. Operand values or bus backpressure are
 symbolic where noted below.
 
@@ -2664,17 +2686,27 @@ symbolic where noted below.
 | --- | --- | --- |
 | `multiply` | Actual scalar multiply wrapper and iterative multiplier match an independent completion countdown for arbitrary operands and request timing, including requests while busy. | Multiplication including W operations, not division or retirement. |
 | `scalar-issue` | With the same public decode, dependency, trap and downstream inputs, changing operands cannot change EX issue/handoff, hazard or MDU control timing. | The extracted EX control does not cover fetch, redirects, result-dependent behavior outside EX or the full path to retirement. |
+| `scalar-retire` | The live MEM/WB FIFO instantiations, MEM handoff controls and integer retirement gate match a two-slot scoreboard. Independent integer payloads do not change acceptance or retirement timing. The witness observes stall, flush, suppressed trap retirement and later retirement. | The two runs share arbitrary upstream offers, MEM stalls and trap/flush controls. Their production generation, FP writeback, memory responses and frontend are outside this proof. |
 | `vector` | Within the modeled arithmetic classes, independent operand snapshots cannot change the vector scheduler's lane/element progress, illegal/done timing or iterative lane-multiply timing. The two executions share vector geometry and the selected lane-enable mask bit. | The actual scheduler and multiplier are used, with data snapshots at register reads and the ALU result. Division, compression, iterative FP, load/store, register-file updates and writeback are outside this proof. |
 | `arbiter` | CPU-priority RAM arbitration preserves accepted address, data and byte mask, allows one transaction in flight and returns each response only to its recorded owner, even as offers and hold change. | A local request/response contract, not cache coherence or RAM response progress. |
 | `zaamo` | Between an accepted CPU Zaamo read and its corresponding write, the directly composed CPU atomic unit and RAM arbiter never accept a DMA write to the same eight-byte beat. The CPU write is to that beat. | Aligned RAM AMOs only. The proof does not verify their arithmetic, all SoC ordering, or eventual completion. |
 | `lrsc` | The reservation clears after explicit invalidation or a DMA write event on its beat. With no new CPU request or invalidation, an idle reservation persists, including across a neighboring-beat write. | Local reservation behavior, with binary-state induction and a separate 12-step reset check with explicit undefined tracking. This is not an eventual SC-success proof. |
+
+The separate `aligned-fetch` check uses SAT on the live 16-bit parcel,
+32-bit word and compressed-length selectors. For an arbitrary 64-bit
+FIFO beat, every naturally aligned parcel and word comes from the
+corresponding bits of that one beat. Cover checks reach the last
+compressed parcel and the upper naturally aligned word. A negative
+control changing only the upper word selector in the generated RTL
+fails. This begins at the fetch FIFO, so it does not prove how RAM or
+cache refill formed the beat, or cover unaligned 32-bit instructions.
 
 Use sv2v v0.0.13 and Yosys 0.33. Lowering and proof can run separately,
 for example if Yosys runs in a container. The output directory contains
 the generated verification RTL and separate induction and cover logs.
 
 ```sh
-for design in multiply scalar-issue vector arbiter zaamo lrsc; do
+for design in multiply scalar-issue scalar-retire aligned-fetch vector arbiter zaamo lrsc; do
     python3 tools/prove-discovery-controls.py lower "$design" "build/control-proof/$design"
     python3 tools/prove-discovery-controls.py prove "$design" "build/control-proof/$design"
 done
@@ -2742,6 +2774,115 @@ These checks cover the modeled RAM path and tested workloads in
 different ways. They do not alone establish Ziccrse for the complete
 execution environment or change the features advertised to software.
 
+#### Candidate vector timing and memory-path acceptance
+
+The vector timing replay samples all 22 supported SEW/LMUL combinations
+for VLEN=128 and ELEN=64, with four tail/mask policies and distinct values
+from `VL = 0, 1, floor(VLMAX/2), VLMAX`. Selected add, AND and multiply
+cases also start at `vstart=1`. It checks legal effective LMUL for
+widening, narrowing, extension and EI16 gather. Each paired test holds
+the instruction stream, configuration, execution mask and gather indices
+fixed while varying source data, including unused source lane data and
+the explicit carry/borrow/merge mask data. It requires changing source
+witnesses and one retirement per target instruction, then compares
+accepted ID, EX, vector completion and MEM events, as well as the full
+retirement schedule. It checks `vlenb=16` and the readback of each
+requested vector length.
+
+All **88,704/88,704** pairs match on normal RAM and again on the seed-89
+delay build with a verified active wait schedule. The two RAM modes are
+compared against their own unchanged baselines. This samples data and
+controls for applicable arithmetic forms, including FP slide forms. It
+does not prove the scheduler or complete CPU is independent of data in
+all states, and does not measure physical timing.
+
+The related full-core memory tests use the normal discovery simulator
+and the separate active delay build.
+
+| Test | Normal RAM | Seed-89 delayed RAM | Scope |
+| --- | ---: | ---: | --- |
+| Host PMA | 5/5 | 5/5 | Four RAM positions under Sv39, plus a distinct-address control |
+| Guest PMA | 4/4 | 4/4 | Active VS and G stages, two GPAs aliasing the same PA. All nine AMOs at both widths, plus the three constrained LR/SC types |
+| CBO/DMA | 3/3 | 3/3 | M, HS and VS in Bare translation. Software CBO handoff in both directions, then DMA reads an entire zeroed block without disturbing the neighbors |
+
+The same nine host and guest PMA ELFs pass on pinned Spike. The CBO/DMA
+test uses the simulator DMA MMIO device and verifies the software-managed
+handoff. It does not demonstrate that DMA snoops CPU caches or prove
+general coherence or progress for additional masters. Qualifying PMAs
+remain scoped to the execution environment, not the RAM-size constant.
+
+Replay using artifacts inside the mounted checkout and a matching
+Verilator/toolchain container. Use timing-instrumented builds for the
+first two commands. For Make targets use the normal or shim discovery
+build and its separate output directories.
+
+```sh
+python3 tools/replay-zvkt-matrix.py ./NORMAL_TIMING_SIM BOOTROM_HEX build/zvkt/normal
+python3 tools/replay-zvkt-matrix.py ./SHIM_TIMING_SIM BOOTROM_HEX build/zvkt/delayed \
+  --sim-arg +RAM_SHIM_SEED=89 --sim-arg +RAM_SHIM_READY_MAX=7 \
+  --sim-arg +RAM_SHIM_RSP_MIN=5 --sim-arg +RAM_SHIM_RSP_MAX=28 \
+  --sim-arg +RAM_SHIM_REFRESH_PERIOD=211 --sim-arg +RAM_SHIM_REFRESH_LEN=12
+make test-rv64-pma-windows test-rv64-guest-pma test-rv64-cbo-dma \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+The directed acceptance sweep separately passed **29/29 Make targets**
+on each of the normal and delayed discovery builds. A fresh
+`FENCE.I` replay passed all six hit/miss and RAM-schedule combinations.
+Each comparison checked all 16 aligned word offsets in a 64-byte block
+and retired the patched instruction exactly once. A separate 64-byte
+block UVM harness with 1 MiB RAM passed **32/32** functional cases,
+including concurrent DMA and aligned 16/32-bit instruction fetch,
+and detected all **3/3** deliberate scoreboard negative controls.
+Its geometry and bus observers provide complementary evidence, not a
+full-core proof on the discovery binary.
+
+#### Sv39 leaf sizes and translation maintenance
+
+The same fixture passes on the normal and seed-89 delay simulators
+and pinned Spike. It accesses both code and data in HS through 4 KiB,
+2 MiB and 1 GiB Sv39 leaves. With those initial translations warmed,
+it remaps the 4 KiB leaf using `SFENCE.VMA` and the 2 MiB leaf using
+the ordered Svinval sequence. Subsequent accesses observe the new
+backing data and code only for the changed map. No selective TLB
+retention is required. This covers those three page sizes and two
+maintenance paths in HS, not all permissions, guest page sizes, or
+concurrent updates.
+
+```sh
+make test-rv64-sv39-leaf EXPERIMENTAL_RVA23_DISCOVERY=1 \
+  DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+#### Candidate acceptance replay
+
+Existing ACT4 fixtures were replayed without regenerating the ELFs.
+The normal discovery build passes **73/73** core, **226/226**
+floating-point/atomic, **190/190** scalar extensions and **97/97**
+privileged memory/counter tests, **8/8** PMA tests and **2,301/2,301**
+full-V tests.
+The separate interrupt-enabled
+discovery simulator passes **93/93** selected Supervisor 1.13/Sha
+tests and **54/54** additional Supervisor/exception tests. These
+are scoped corpora, not a claim of full 1.13 or H support.
+
+A separate `make test-rv64-div-rem` fixture runs 96 signed and
+unsigned DIV/REM operations at XLEN and W width. It checks positive
+and negative operands, zero divisors, signed overflow, upper input
+bits ignored by W operations and sign extension of the W results.
+The identical ELF passes on the normal simulator, delayed RAM and
+pinned Spike.
+
+The standalone Linux/RVV, Supm and KVM/Linux guest reports were
+carried forward after verifying required markers and that each saved
+simulator and boot/RAM image matches its recorded SHA-256. This is a
+compatibility check against the frozen executable, not a new run.
+
+```sh
+python3 tools/check-rva23-linux-evidence.py DISCOVERY_SIM \
+  --standalone STANDALONE_RUN_DIR --supm SUPM_RUN_DIR --kvm KVM_RUN_DIR
+```
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
@@ -2754,6 +2895,12 @@ This result does not establish full H or RVA23 conformance.
 The separate trap-return group (`TRET` only, not the complete Damo
 exceptions suite) also passed **19/19** cases and **68/68** assertions
 on the repaired combined simulator.
+
+The frozen discovery candidate independently replayed both sets with
+the same counts: **37 passed, 0 failed, 4 skipped** and **145/145**
+interrupt assertions, plus **19/19** traps and **68/68** assertions
+from the retained TRET fixture. The four GEILEN-dependent cases
+remain out of scope for this configuration.
 
 ```sh
 DAMO_H_IRQ_SIM=build/rv64-integration/obj/sim bash tools/test-damo-h-interrupts.sh

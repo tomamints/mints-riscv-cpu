@@ -182,6 +182,80 @@ def scalar_issue():
     return multiplier() + "\n" + ISSUE_SLICE + "\n".join(assigns + blocks + [wrapper, "endmodule"])
 
 
+RETIRE_PATH = """
+module scalar_retire_path (
+    input logic clk, rst, memq_wvalid, mem_control_hazard,
+    input logic memu_stall, mems_translation_flush_wait, mems_fence_wait,
+    input logic mems_fp_iter_wait, mems_wrs_wait, mems_vector_wait,
+    input logic csru_raise_trap, csru_trap_return,
+    input logic [7:0] tag,
+    input logic [63:0] payload,
+    output logic memq_wready, memq_rvalid, memq_rready, wbq_rvalid, architectural_retire, wb_trap,
+    output logic [7:0] wb_tag,
+    output logic [63:0] wb_payload
+);
+    typedef struct packed {
+        logic [7:0] tag;
+        logic [63:0] alu_result;
+        logic raise_trap;
+    } packet_t;
+    packet_t memq_wdata, memq_rdata, wbq_wdata, wbq_rdata;
+    logic wbq_wready, wbq_wvalid, wbq_rready;
+    assign memq_wdata = {tag, payload, 1'b0};
+    assign wbq_wdata.tag = memq_rdata.tag;
+    assign wb_tag = wbq_rdata.tag;
+    assign wb_trap = wbq_rdata.raise_trap;
+    assign wb_payload = wbq_rdata.alu_result;
+"""
+
+
+def scalar_retire():
+    src = (ROOT / "src/core.sv").read_text()
+
+    def exact(pattern, point, flags=0):
+        found = re.findall(pattern, src, flags)
+        if len(found) != 1:
+            raise ValueError(f"Expected one live retirement point for {point}")
+        return found[0]
+
+    data = ("wbq_wdata.raise_trap", "wbq_wdata.alu_result")
+    names = ("memq_rready", "wbq_wvalid", "wbq_rready")
+    assigns = [exact(rf"(?m)^\s*({re.escape(name)}\s*=[^;]+;)", name) for name in names]
+    assigns += [exact(rf"(?m)^\s*({re.escape(name)}\s*=[^;]+;)", name) for name in data[:1]]
+    # This is the integer data copy only, not the optional FP result path.
+    assigns.append(exact(r"(?m)^\s*(wbq_wdata\.alu_result\s*=\s*memq_rdata\.alu_result;)", data[1]))
+    assigns.append(exact(r"\bassign architectural_retire\s*=[^;]+;", "architectural retirement").removeprefix("assign "))
+    fifo = []
+    for width, name in (("memq_type", "ex_mem_fifo"), ("wbq_type", "mem_wbq_fifo")):
+        found = exact(rf"\bfifo#\(\s*\.DATA_WIDTH\(\$bits\({width}\)\)[^(]+"
+                      rf"\(1\)\s*\){name}\s*\([^;]+;", name)
+        fifo.append(once(found, f"$bits({width})", "$bits(packet_t)"))
+    return RETIRE_PATH + "\n".join([f"assign {line}" for line in assigns] + fifo + ["endmodule"])
+
+
+def aligned_fetch():
+    src = (ROOT / "src/inst_fetcher.sv").read_text()
+    rvc = (ROOT / "src/rvc_converter.sv").read_text()
+
+    def case(source, pattern, tag):
+        groups = re.findall(pattern, source, re.S)
+        if len(groups) != 1:
+            raise ValueError(f"Expected one live aligned-fetch point for {tag}")
+        return groups[0]
+
+    parcel = case(src, r"(unique case \(issue_pc_offset\)\s+3'd0: rvcc_inst16.+?endcase)", "16-bit parcel")
+    parcel = once(parcel.replace("fetch_fifo_rdata.bits", "rdata"), "unique case (issue_pc_offset)",
+                  "case (offset)")
+    word = case(src, r"(case \(offset\)\s+3'd0: issue_fifo_wdata_raw\.bits.+?endcase)", "32-bit word")
+    kind = case(rvc, r"\bis_rvc = (.*?);", "compressed length")
+    return (
+        "module aligned_fetch_path(input logic [63:0] rdata, input logic [2:0] offset,\n"
+        "    output logic [15:0] rvcc_inst16, output logic [31:0] instr_word, output logic is_rvc);\n"
+        "always_comb begin\n" + parcel + "\n" + word.replace("issue_fifo_wdata_raw.bits", "instr_word") +
+        "\nend\nassign is_rvc = " + kind.replace("inst16[", "rvcc_inst16[") + ";\nendmodule\n"
+    )
+
+
 def amo_source():
     src = (ROOT / "src/amounit.sv").read_text()
     data_if = (ROOT / "src/core_data_if.sv").read_text()
@@ -370,6 +444,15 @@ def prove(args, top, witness, bound):
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
         return
+    if top == "aligned_fetch_contract":
+        run_sat(args, top, "alignment", "sat -verify -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS")
+        for condition in ("saw_last_parcel", "saw_high_word"):
+            run_sat(args, top, f"cover-{condition}",
+                    f"sat -falsify -set-def-inputs -prove {condition} 0 -show-inputs",
+                    "model found: FAIL")
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; symbolic word and parcel selection, both covers")
+        return
     # LR/SC induction ranges over arbitrary binary flop states. Also check
     # the reset base separately with Yosys's explicit undefined-value model,
     # so unknown initial state does not mask a post-reset violation.
@@ -402,7 +485,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "zaamo", "lrsc", "lrsc-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "scalar-retire", "aligned-fetch", "zaamo", "lrsc", "lrsc-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -417,6 +500,10 @@ def main():
         config = ("vector_timing_contract", vector, ("src/eei.sv", "src/corectrl.sv"), "saw_mul_completion", 74)
     elif args.design == "scalar-issue":
         config = ("scalar_issue_contract", scalar_issue, ("src/eei.sv", "src/corectrl.sv"), "saw_execution", 76)
+    elif args.design == "scalar-retire":
+        config = ("scalar_retire_contract", scalar_retire, ("src/fifo.sv",), "saw_control_and_retire", 14)
+    elif args.design == "aligned-fetch":
+        config = ("aligned_fetch_contract", aligned_fetch, (), None, 0)
     elif args.design == "zaamo":
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
     elif args.design == "lrsc":

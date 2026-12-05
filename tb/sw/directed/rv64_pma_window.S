@@ -28,6 +28,27 @@
     .endif
 .endm
 
+.macro all_amos
+    amo_case add,  w, 0x8000003b
+    amo_case swap, w, 0x26
+    amo_case xor,  w, 0x80000033
+    amo_case and,  w, 0x04
+    amo_case or,   w, 0x80000037
+    amo_case min,  w, 0x80000015
+    amo_case max,  w, 0x26
+    amo_case minu, w, 0x26
+    amo_case maxu, w, 0x80000015
+    amo_case add,  d, 0x800000000000003b
+    amo_case swap, d, 0x26
+    amo_case xor,  d, 0x8000000000000033
+    amo_case and,  d, 0x04
+    amo_case or,   d, 0x8000000000000037
+    amo_case min,  d, 0x8000000000000015
+    amo_case max,  d, 0x26
+    amo_case minu, d, 0x26
+    amo_case maxu, d, 0x8000000000000015
+.endm
+
 .macro lrsc_inc width
     li a2, 32
 .Lretry\@:
@@ -64,7 +85,11 @@
 .section .text.init,"ax"
 .globl _start
 _start:
+#ifdef PMA_GUEST
+    la t0, guest_report
+#else
     la t0, fail
+#endif
     csrw mtvec, t0
     li s0, PMA_TEST_BASE
 
@@ -91,24 +116,7 @@ _start:
 
     /* All nine word and doubleword AMOs, both LR/SC widths. */
     addi a1, s0, 0xa0
-    amo_case add,  w, 0x8000003b
-    amo_case swap, w, 0x26
-    amo_case xor,  w, 0x80000033
-    amo_case and,  w, 0x04
-    amo_case or,   w, 0x80000037
-    amo_case min,  w, 0x80000015
-    amo_case max,  w, 0x26
-    amo_case minu, w, 0x26
-    amo_case maxu, w, 0x80000015
-    amo_case add,  d, 0x800000000000003b
-    amo_case swap, d, 0x26
-    amo_case xor,  d, 0x8000000000000033
-    amo_case and,  d, 0x04
-    amo_case or,   d, 0x8000000000000037
-    amo_case min,  d, 0x8000000000000015
-    amo_case max,  d, 0x26
-    amo_case minu, d, 0x26
-    amo_case maxu, d, 0x8000000000000015
+    all_amos
     li t0, 0xdeadc0de00000013
     sd t0, 0(a1)
     lrsc_inc w
@@ -138,24 +146,60 @@ _start:
     csrw pmpcfg0, t0
     srli t0, s0, 12
     slli t1, t0, 12
+#ifdef PMA_GUEST
+    mv s1, t1
+#endif
     li t2, 0x200000cf
     sd t2, 16(t1)
     fence rw, rw
     li t1, (8 << 60)
     or t0, t0, t1
+#ifdef PMA_GUEST
+    /* The guest uses both the identity range and a virtual alias. The
+     * alias selects a distinct GPA that the G stage maps to the same RAM. */
+    li t1, 0x400000cf           /* VS root[1]: 1 GiB VA -> 4 GiB GPA. */
+    sd t1, 8(s1)
+    csrw vsatp, t0
+    la t0, g_root
+    li t2, 0x200000df
+    sd t2, 16(t0)              /* G root[2]: identity for code and tables. */
+    sd t2, 32(t0)              /* G root[4]: alternate GPA to the same RAM. */
+    srli t0, t0, 12
+    li t1, 8 << 60
+    or t0, t0, t1
+    fence rw, rw
+    csrw hgatp, t0
+    hfence.gvma zero, zero
+    hfence.vvma zero, zero
+#else
     csrw satp, t0
     sfence.vma
+#endif
     la t0, supervisor
     csrw mepc, t0
     li t0, 0x1800
     csrc mstatus, t0
+#ifdef PMA_GUEST
+    li t0, (1 << 39) | (1 << 11)
+#else
     li t0, 0x800
+#endif
     csrs mstatus, t0
     mret
 
 supervisor:
     ld t1, 0(a1)
     check t1, 0xdeadc0de00000015
+#ifdef PMA_GUEST
+    /* Change the guest virtual address, not the physical word. */
+    li t0, 0x40000000
+    sub a1, a1, t0
+    ld t1, 0(a1)
+    check t1, 0xdeadc0de00000015
+    all_amos
+    li t0, 0xdeadc0de00000015
+    sd t0, 0(a1)
+#endif
 
     /* The same main-memory window through Sv39, exercising both lanes
      * of word SC and a doubleword SC with an instruction-block crossing. */
@@ -170,14 +214,32 @@ supervisor:
     lrsc_line_cross d
     ld t1, 0(a1)
     check t1, 0xdeadc0df00000017
+#ifdef PMA_GUEST
+    li t0, 0x40000000
+    add a1, a1, t0
+    ld t1, 0(a1)
+    check t1, 0xdeadc0df00000017
+#endif
     li t1, 1
+#ifdef PMA_GUEST
+guest_done:
+    ecall
+    j fail
+.balign 4
+guest_report:
+    csrr t0, mcause
+    check t0, 10
+    csrr t0, mepc
+    la t2, guest_done
+    bne t0, t2, fail
+#endif
     j done
 fail:
     li t1, 3
 done:
     la t0, tohost
     sw t1, 0(t0)
-    j done
+1:  j 1b
 
 .section .tohost,"aw"
 .balign 8
@@ -185,3 +247,9 @@ done:
 tohost: .dword 0
 .globl fromhost
 fromhost: .dword 0
+
+#ifdef PMA_GUEST
+.section .data,"aw"
+.balign 16384
+g_root: .zero 16384
+#endif

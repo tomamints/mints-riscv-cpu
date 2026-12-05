@@ -4,6 +4,10 @@ set -euo pipefail
 cd /repo
 : "${OUT:?Set OUT to an isolated run directory}"
 out=$(realpath "$OUT")
+if [[ -n ${LP64D_SIM:-} && ! -x $LP64D_SIM ]]; then
+    echo "LP64D_SIM is not executable inside the container: $LP64D_SIM" >&2
+    exit 2
+fi
 jobs=${JOBS:-4}
 work=$(mktemp -d /tmp/mints-lp64d.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -48,7 +52,11 @@ echo "Building Linux 6.12 with FPU and the LP64D initramfs"
     cp "$kernel/arch/riscv/boot/Image" "$out/Image"
 ) > "$out/kernel-build.log" 2>&1 &
 kernel_job=$!
-echo "Building OpenSBI and the RV64GC simulator"
+if [[ -n ${LP64D_SIM:-} ]]; then
+    echo "Building OpenSBI and using simulator $LP64D_SIM"
+else
+    echo "Building OpenSBI and the RV64GC simulator"
+fi
 (
     opensbi_rev=057eb10b6d523540012e6947d5c9f63e95244e94 # v1.3.1
     git init -q "$work/opensbi"
@@ -59,8 +67,10 @@ echo "Building OpenSBI and the RV64GC simulator"
     cp "$work/opensbi/build/platform/generic/firmware/fw_jump.elf" "$out/"
     # Relative OBJ_DIR so the generated Verilator Makefile can find its C++ harness.
     # Optimize host C++ for a full kernel boot. This does not change RTL timing.
-    make -j"$jobs" build EXPERIMENTAL_RV64GC=1 OBJ_DIR="$OUT/obj" \
-        DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8 OPT_FAST=-O3 OPT_SLOW=-O2
+    if [[ -z ${LP64D_SIM:-} ]]; then
+        make -j"$jobs" build EXPERIMENTAL_RV64GC=1 OBJ_DIR="$OUT/obj" \
+            DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8 OPT_FAST=-O3 OPT_SLOW=-O2
+    fi
 ) > "$out/simulator-build.log" 2>&1 &
 sim_job=$!
 
@@ -77,35 +87,8 @@ make opensbi-ram-image linux-bootrom-build PLATFORM_PROFILE=legacy \
     OPENSBI_BIN="$out/fw_jump.bin" LINUX_IMAGE_BIN="$out/Image" > "$out/image-build.log" 2>&1
 
 echo "Booting the LP64D context-switch test"
-timeout --kill-after=5 "${LP64D_TIMEOUT:-1200}" python3 -u - "$out" <<'PY'
-from pathlib import Path
-import subprocess
-import sys
-
-out = Path(sys.argv[1])
-cmd = [out / "obj/sim", out / "platform/bootrom_linux.hex", out / "platform/opensbi_ram.hex", "0"]
-abi_ok = context_ok = False
-with (out / "uart.log").open("wb") as log, subprocess.Popen(
-    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-) as proc:
-    try:
-        for line in proc.stdout:
-            log.write(line)
-            log.flush()
-            sys.stdout.buffer.write(line)
-            marker = line.strip()
-            abi_ok |= marker == b"LP64D-ABI-PASS"
-            context_ok |= marker == b"LP64D-CONTEXT-PASS tasks=2 rounds_per_task=64 fprs_per_task=32 fcsr=checked"
-            if marker == b"LP64D-TEST-PASS" and abi_ok and context_ok:
-                sys.exit(0)
-            if marker.startswith(b"LP64D-TEST-FAIL") or b"Kernel panic - not syncing" in marker:
-                sys.exit(1)
-        sys.exit("Simulation ended without a verified LP64D pass marker")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-PY
+sim=${LP64D_SIM:-"$out/obj/sim"}
+sha256sum "$sim" "$out/platform/bootrom_linux.hex" "$out/platform/opensbi_ram.hex" > "$out/replay-inputs.sha256"
+timeout --kill-after=5 "${LP64D_TIMEOUT:-1200}" python3 -u tools/run-linux-lp64d.py --require-mixed \
+    "$sim" "$out/platform/bootrom_linux.hex" "$out/platform/opensbi_ram.hex" "$out/uart.log"
+sha256sum -c "$out/replay-inputs.sha256"

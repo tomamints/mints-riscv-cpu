@@ -97,7 +97,14 @@ static void exercise(unsigned task, long send, long recv)
     for (unsigned round = 0; round < ROUNDS; ++round) {
         for (unsigned reg = 0; reg < NCR; ++reg) {
             const uint64_t low = (uint32_t)(0x9e3779b9U * (reg + 1));
-            want.regs[reg] = ((uint64_t)(task + 1) << 60) | ((uint64_t)(round + 1) << 32) | low;
+            if (reg & 1) {
+                /* FLW boxes a distinct finite binary32 payload in each odd FPR. */
+                const uint32_t single = 0x3f000000U | ((task + 1) << 20) |
+                                        ((round + 1) << 8) | reg;
+                want.regs[reg] = UINT64_C(0xffffffff00000000) | single;
+            } else {
+                want.regs[reg] = ((uint64_t)(task + 1) << 60) | ((uint64_t)(round + 1) << 32) | low;
+            }
         }
         /* A uses round-down, B round-up. Both accrue distinct flag patterns. */
         want.fcsr = ((task ? 3U : 2U) << 5) | ((task ? 16U : 0U) | (round & 15U));
@@ -144,6 +151,7 @@ int test_main(const unsigned long *initial_stack)
         fail("child did not complete");
 
     print("LP64D-CONTEXT-PASS tasks=2 rounds_per_task=64 fprs_per_task=32 fcsr=checked\n");
+    print("LP64D-MIXED-PASS f32_nanboxed=16 f64=16 per_task\n");
     print("LP64D-TEST-PASS\n");
     /* The host stops simulation on the marker. Avoid exiting PID 1 meanwhile. */
     for (;;)

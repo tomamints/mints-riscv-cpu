@@ -499,6 +499,19 @@ test-rv32mi: test-suite
 test-rv32si: SUITE=rv32si-p
 test-rv32si: test-suite
 
+.PHONY: build-rv64-div-rem-tests test-rv64-div-rem
+build-rv64-div-rem-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-div-rem
+	$(RISCV_GCC) -march=rv64imac_zicsr -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_div_rem_edges.S \
+		-o $(TEST_BUILD_DIR)/rv64-div-rem/edges.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-div-rem/edges.elf $(TEST_BUILD_DIR)/rv64-div-rem/edges.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-div-rem/edges.bin > $(TEST_BUILD_DIR)/rv64-div-rem/edges.elf.bin.hex
+
+test-rv64-div-rem: $(SIM) bootrom-build build-rv64-div-rem-tests
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-div-rem --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-div-rem -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: test-rv64-directed
 test-rv64-directed: $(SIM) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rv64-directed
@@ -557,6 +570,20 @@ test-rv64-h-bare: $(SIM) bootrom-build build-rv64-h-bare-tests
 	test "$(EXPERIMENTAL_H_BARE)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-bare --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-bare -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-sv39-leaf-tests test-rv64-sv39-leaf
+build-rv64-sv39-leaf-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-sv39-leaf
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_sv39_leaf_sizes.S \
+		-o $(TEST_BUILD_DIR)/rv64-sv39-leaf/remap.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-sv39-leaf/remap.elf $(TEST_BUILD_DIR)/rv64-sv39-leaf/remap.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-sv39-leaf/remap.bin > $(TEST_BUILD_DIR)/rv64-sv39-leaf/remap.elf.bin.hex
+
+test-rv64-sv39-leaf: $(SIM) bootrom-build build-rv64-sv39-leaf-tests
+	test "$(EXPERIMENTAL_SVINVAL):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sv39-leaf --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-sv39-leaf -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 # VS-stage paging fixtures with G-stage Bare.
 .PHONY: build-rv64-h-vs-sv39-tests
@@ -644,6 +671,22 @@ test-rv64-h-cbo: $(SIM) bootrom-build
 	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-cbo/guest.bin > $(TEST_BUILD_DIR)/rv64-h-cbo/guest.elf.bin.hex
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-cbo --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-cbo -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-cbo-dma-tests test-rv64-cbo-dma
+build-rv64-cbo-dma-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-cbo-dma
+	set -e; for mode in 0 1 2; do \
+		elf=$(TEST_BUILD_DIR)/rv64-cbo-dma/mode-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zicbom_zicboz -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_MODE=$$mode -T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_cbo_dma_contract.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-cbo-dma: $(SIM) bootrom-build build-rv64-cbo-dma-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-cbo-dma --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-cbo-dma -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-h-sstc
 test-rv64-h-sstc: $(SIM) bootrom-build
@@ -989,6 +1032,23 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-pma-windows --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-pma-windows -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-guest-pma-tests test-rv64-guest-pma
+build-rv64-guest-pma-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-guest-pma
+	set -e; for addr in 80040000 83ffff00 84000000 87ffff00; do \
+		elf=$(TEST_BUILD_DIR)/rv64-guest-pma/ram-$$addr.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DPMA_GUEST=1 -DPMA_TEST_BASE=0x$$addr -T tb/sw/directed/rv64_arch.ld \
+			tb/sw/directed/rv64_pma_window.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-guest-pma: $(SIM) bootrom-build build-rv64-guest-pma-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-guest-pma --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-guest-pma -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: build-rv64-h-svpbmt-tests
 build-rv64-h-svpbmt-tests:

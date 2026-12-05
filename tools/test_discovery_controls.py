@@ -36,6 +36,33 @@ class FormalLoweringTests(unittest.TestCase):
         for excluded in ("memory_op", "divrem", "compress", "fp_iter"):
             self.assertIn(f"wire {excluded} = 1'b0;", lowered)
 
+    def test_retirement_uses_live_two_stage_path(self):
+        lowered = PROOFS["scalar_retire"]()
+        for marker in (
+            "ex_mem_fifo(",
+            "mem_wbq_fifo(",
+            "assign architectural_retire = wbq_rvalid && wbq_rready && !wbq_rdata.raise_trap;",
+            "assign wbq_wdata.alu_result = memq_rdata.alu_result;",
+        ):
+            self.assertIn(marker, lowered)
+
+    def test_retirement_rejects_a_stale_control_observation(self):
+        original = Path.read_text
+
+        def changed(path, *args, **kwargs):
+            source = original(path, *args, **kwargs)
+            return source.replace("assign architectural_retire =", "assign renamed_retire =") if path.name == "core.sv" else source
+
+        with patch.object(Path, "read_text", changed):
+            with self.assertRaisesRegex(ValueError, "architectural retirement"):
+                PROOFS["scalar_retire"]()
+
+    def test_aligned_fetch_uses_word_parcel_and_length_from_rtl(self):
+        lowered = PROOFS["aligned_fetch"]()
+        self.assertIn("3'd6: rvcc_inst16 = rdata[63:48];", lowered)
+        self.assertIn("3'd4: instr_word = rdata[63:32];", lowered)
+        self.assertIn("assign is_rvc = (rvcc_inst16[1:0] != 2'b11);", lowered)
+
     def test_lrsc_progress_uses_the_live_ram_path(self):
         lowered = PROOFS["lrsc_progress"]()
         for connection in (
