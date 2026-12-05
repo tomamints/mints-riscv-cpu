@@ -1986,7 +1986,10 @@ registers. M can grant H/S access to each bank. H controls guest access
 to the S bank and `senvcfg`. Unsupported state bits read as zero. The
 gating fixture checks reserved bits, independent banks, and that an M
 denial gives an illegal instruction while an H denial gives a virtual
-instruction. It passes in Verilator, Spike and Sail 0.16.
+instruction. It passes in Verilator, Spike and Sail 0.16. A second
+fixture exercises all four open banks on the discovery configuration.
+See [the Supervisor and Sha contracts](#supervisor-and-sha-architectural-contracts)
+for the separate reference and latency-variation results.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -2401,6 +2404,47 @@ ACT4_PROFILE=rv64discoverysupervisor ACT4_EXT_IRQ=1 \
 Build the IRQ simulator with `EXPERIMENTAL_RVA23_DISCOVERY=1`, the
 same cache configuration, and `ACT4_EXT_IRQ=1`. The normal Linux candidate does not use this test-only
 interrupt injection path.
+
+#### Supervisor and Sha architectural contracts
+
+The Svade contract checks the page-table entry in memory before any
+software repair, the exception class and the reported virtual
+address and instruction PC, then requires a successful retry after
+software sets A/D. For stores it also checks that the destination has
+not changed before repair. These are tests on the opt-in discovery
+simulator, not a new software-visible capability declaration.
+
+| Case group | Checks |
+| --- | --- |
+| HS Sv39 | 4 fixtures: A-clear instruction fetch, A-clear load, D-clear store after a successful read, and A-clear store with D set. Ordinary page faults report the original address through the HS bank. |
+| VS stage, delegated into VS | The same 4 access types through two-stage translation. The guest handler receives the VS page-fault class and exact guest virtual address, reads the unchanged leaf through its own mapping, repairs it, and retries. |
+| Explicit G stage | The same 4 access types with the fault at the G-stage leaf. The HS handler checks the guest-page-fault class, the original guest virtual address and the shifted guest physical address. |
+| Implicit G stage | 1 A-clear G-stage mapping for a VS page-table read. The HS handler checks the instruction guest-page fault, the guest physical address of the table entry and the implicit-read instruction indication. In the other guest cases the G mapping of the root table has D clear, stays unchanged, and permits table reads. |
+| Direct traps | HS and VS trap-vector bases are at address offset 4 modulo 8. The fixtures check CSR readback and exercise actual trap delivery at those addresses. |
+| State Enable | 2 fixtures retain the M/H denial cases and exercise independent writable H gates in all four banks, followed by legal HS and VS access to the S banks. The comparison limits the M/H writes to the supported shared controls. |
+
+The discovery simulator passes **13/13 Svade** and **2/2 State
+Enable** fixtures both with normal RAM and with the seed-89 delay.
+The same ELFs pass **13/13** on the pinned Spike with `Svade` and
+**2/2** with `Smstateen`. The existing guest translation suites
+replay **15/15** nested G-stage and **4/4** VS-stage cases on each
+simulator. As a checker control, changing only the expected HS fault
+address caused the directed fixture to fail with its explicit failure
+marker. The fixtures do not cover every supervisor exception class,
+page size, or optional state controlled by State Enable.
+
+```sh
+make test-rv64-svade-contract test-rv64-sha-stateen \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+For an independent replay, the build-only targets are
+`build-rv64-svade-contract-tests` and `build-rv64-sha-stateen-tests`.
+Use the matching Spike configurations `rv64imach_zicsr_zifencei_svade`
+or `rv64imach_zicsr_zifencei_smstateen`, `--priv=msu` and
+`-m0x80000000:0x08000000`. The result is the `tohost` success value,
+not merely a zero exit code from a simulator with an instruction
+limit.
 
 #### Candidate memory and timing evidence
 

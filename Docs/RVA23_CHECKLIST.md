@@ -113,10 +113,10 @@ guarantee.
 | Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha cases and [54/54 additional Supervisor/exception cases][supervisor-act4] | Audit the complete 1.13 supervisor behavior against a feature-matched reference before updating the advertised version. |
 | Svbare | Candidate host and guest functional probes | Check legal Bare selection, address handling and transition from and to translated modes. |
 | Sv39 | Candidate nested translation probes and Linux | Check all implemented page sizes, walks, canonical address checks, permissions and maintenance operations. |
-| Svade | Candidate matched both Sv39 cases in the Supervisor ACT4 fixture | Verify accessed/dirty faults and the absence of an unintended PTE update at each applicable stage. |
+| Svade | Supervisor ACT4, plus [13 matched HS/VS/G cases including implicit page-table reads][supervisor-contracts] | Retain the no-hardware-update and software-retry checks when adding other page modes or backends. |
 | Ssccptr | ACT4 hardware walk case and sampled root page tables at four main-memory locations | Document the qualifying region contract and retain the multi-location checks. |
-| Sstvecd | Directed trap entry, Linux and direct-base readback checks | Retain exact readback checks on the advertised address range. |
-| Sstvala | Candidate ACT4 address checks and directed original instruction values | Cover the remaining required address and instruction reporting cases, including faulting instruction width and supported breakpoint cases. |
+| Sstvecd | Linux, direct-base readback, and [actual HS traps at a four-byte-aligned Direct vector that is not eight-byte-aligned][supervisor-contracts] | Retain the runtime trap and readback checks for the advertised address range. |
+| Sstvala | Candidate ACT4 address checks, directed original instruction values and [matched HS fetch/load/store page-fault addresses][supervisor-contracts] | Cover the remaining required access-fault, misaligned, illegal-instruction and supported breakpoint cases. |
 | Sscounterenw | Matched ACT4, existing mode-specific reads and [independent write/set/clear of all four nonconstant HPM enable bits][pipeline-acceptance] | Keep coverage synchronized with the candidate's exposed HPM slots. |
 | Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and directed two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
 | Svinval | Candidate matched ACT4 ([6/6][priv-act4]) and guest invalidation regressions | Verify ordering and invalidation effects across all supported stages and modes. |
@@ -132,11 +132,11 @@ guarantee.
 | Component | Existing evidence | Acceptance check |
 | --- | --- | --- |
 | H | Candidate guest translation, memory access and trap tests; [full KVM guest boot and BusyBox pass][kvm-boot] | Verify the remaining H architectural cases independently of Linux. |
-| Ssstateen | Candidate state-enable tests and IRQ-build ACT4 subset | Confirm implemented S/HS CSR banks, legal access and dependency between gate levels from reset. |
+| Ssstateen | [Matched all four banks, open HS/VS access and separate M/H gate denials][supervisor-contracts], plus the IRQ-build ACT4 subset | Retain the implemented-state mask and bank tests when adding optional state. |
 | Shcounterenw | [Independent write/set/clear on each of the candidate's four nonconstant HPM enable bits][pipeline-acceptance] | Keep the writable-bit checks synchronized with the exposed counter set and retain the guest permission tests. |
-| Shvstvala | Candidate VS/VU tests check exact illegal encodings and preservation of HS registers | Check the remaining required trap classes and guest fault values. |
-| Shtvala | Candidate guest translation faults and selected HS trap checks | Verify guest physical fault-address reporting wherever required, including implicit page-table accesses. |
-| Shvstvecd | Selected Sha ACT4, guest traps and direct guest-vector-base readback | Retain both guest CSR readback and actual guest trap entry. |
+| Shvstvala | Candidate VS/VU illegal encodings and [exact delegated VS fetch/load/store page-fault addresses][supervisor-contracts] | Check the other required guest trap classes and address/instruction values. |
+| Shtvala | [Matched explicit fetch/load/store and implicit guest page-table read addresses][supervisor-contracts], plus earlier nested-translation regressions | Retain the explicit and implicit fault-address tests across the supported translation configurations. |
+| Shvstvecd | Selected Sha ACT4, guest base readback and [actual VS traps at a four-byte-aligned Direct vector that is not eight-byte-aligned][supervisor-contracts] | Retain both guest CSR readback and actual guest trap entry. |
 | Shvsatpa | Candidate Bare/Sv39 VS-stage tests and legal CSR readback | Keep the VS-stage capabilities in sync with every supervisor page scheme added in the future. |
 | Shgatpa | Candidate Bare/Sv39x4 G-stage tests and legal CSR readback | Keep the G-stage capabilities in sync with every supervisor page scheme added in the future. |
 
@@ -163,6 +163,7 @@ guarantee.
 [fp-atomic]: TEST_STATUS.md#floating-point-and-atomic-act4-with-the-discovery-reference
 [scalar-act4]: TEST_STATUS.md#additional-scalar-act4-suites-on-the-combined-reference
 [supervisor-act4]: TEST_STATUS.md#additional-supervisor-113-and-exception-checks
+[supervisor-contracts]: TEST_STATUS.md#supervisor-and-sha-architectural-contracts
 [priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
 [qualification]: TEST_STATUS.md#discovery-qualification-follow-up
 [pipeline-acceptance]: TEST_STATUS.md#pipeline-and-platform-acceptance-evidence

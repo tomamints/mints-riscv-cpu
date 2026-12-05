@@ -595,6 +595,26 @@ test-rv64-h-g-sv39x4: $(SIM) bootrom-build build-rv64-h-g-sv39x4-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-g-sv39x4 --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-g-sv39x4 -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-svade-contract-tests test-rv64-svade-contract
+build-rv64-svade-contract-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-svade-contract
+	set -e; for stage in 0 1 2 3; do \
+		for op in 0 1 2 3; do \
+			if test $$stage = 3 && test $$op != 1; then continue; fi; \
+			elf=$(TEST_BUILD_DIR)/rv64-svade-contract/stage-$$stage-op-$$op.elf; \
+			$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+				-DTEST_STAGE=$$stage -DTEST_OP=$$op -T tb/sw/directed/rv64_arch.ld \
+				tb/sw/directed/rv64_svade_contract.S -o "$$elf"; \
+			$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+			$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+		done; \
+	done
+
+test-rv64-svade-contract: $(SIM) bootrom-build build-rv64-svade-contract-tests
+	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-svade-contract --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-svade-contract -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: build-rv64-h-vmem-tests
 build-rv64-h-vmem-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-vmem
@@ -638,15 +658,20 @@ test-rv64-h-sstc: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-sstc --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-sstc -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-.PHONY: test-rv64-sha-stateen
-test-rv64-sha-stateen: $(SIM) bootrom-build
-	test "$(EXPERIMENTAL_SHA_STATEEN)" = 1
+.PHONY: build-rv64-sha-stateen-tests test-rv64-sha-stateen
+build-rv64-sha-stateen-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-sha-stateen
-	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_sha_stateen.S \
-		-o $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf
-	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.bin
-	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.bin > $(TEST_BUILD_DIR)/rv64-sha-stateen/gating.elf.bin.hex
+	set -e; for name in gating banks; do \
+		defs=; if test "$$name" = banks; then defs=-DTEST_OPEN_BANKS; fi; \
+		elf=$(TEST_BUILD_DIR)/rv64-sha-stateen/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld $$defs tb/sw/directed/rv64_sha_stateen.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-sha-stateen: $(SIM) bootrom-build build-rv64-sha-stateen-tests
+	test "$(EXPERIMENTAL_SHA_STATEEN)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sha-stateen --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-sha-stateen -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
