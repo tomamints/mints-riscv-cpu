@@ -203,6 +203,7 @@ if [[ ( $profile == rv64vfixedprobe || $profile == rv64vwideprobe ) && ${ACT4_SU
     echo "$profile only selects a fixed subset from Vx8,Vx16,Vx32,Vx64" >&2
     exit 2
 fi
+suites=${ACT4_SUITES:-$default_suites}
 mkdir -p build/act4
 out=$(mktemp -d "$repo/build/act4/run.XXXXXX")
 relative=${out#"$repo"/}
@@ -381,7 +382,7 @@ if [[ -z $replay ]]; then
             fi
             mise exec -- uv run act /cfg/test_config.yaml --workdir /work/generated \
                 --jobs "$1" --extensions "$suites" --keep-going "${act_args[@]}"
-        ' act4 "$jobs" "${ACT4_SUITES:-$default_suites}" "$profile" 2>&1 | tee "$out/generate.log" || generation_status=$?
+        ' act4 "$jobs" "$suites" "$profile" 2>&1 | tee "$out/generate.log" || generation_status=$?
 else
     echo "Reusing verified ACT4 ELFs from $replay"
 fi
