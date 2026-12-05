@@ -2512,8 +2512,17 @@ memory/counter ACT4 fixtures also replayed **73/73** and **97/97**.
   on both. It covers direct vector-base readback in both banks, Bare
   and Sv39/x4 mode readback, the four implemented HPM-enable bits, UXLEN
   and both supervisor execution-environment ECALL transitions. The five
-  PMA ELFs and the CSR contract ELF also pass unchanged on the separately
-  pinned Spike 1.1.1-dev reference with the matching memory/ISA setup.
+  PMA ELFs and the original CSR contract ELF also passed unchanged on
+  the separately pinned Spike 1.1.1-dev reference with the matching
+  memory/ISA setup. The expanded CSR contract passes on discovery RAM
+  with and without the seed-89 delay. It checks distinct host/guest
+  vector bases and VS/G-stage root readback, initializes each of the
+  candidate's four nonconstant HPM counters, checks their values from
+  HS, and walks complementary bit patterns through both enable banks
+  using CSR write, set and clear. The pinned Spike configuration does
+  not reproduce the nonconstant counter requirement: its first
+  `mhpmcounter3` write/read comparison differs. The expanded fixture is
+  therefore not counted as a matching Spike result.
 
 To reproduce with the matching simulator pair and bare-metal ROM:
 
@@ -2533,6 +2542,42 @@ vector states. The memory results do not prove platform-wide coherence
 or progress for other masters. The broader supervisor/guest
 architectural scope also remains separate from the tested cases. No
 new software-visible ISA claims are enabled.
+
+#### Inductive control and RAM contracts
+
+The following Yosys proofs use live RTL extracted during lowering. They
+add verification-only observation ports and do not change the simulator,
+FPGA or software discovery. Each contract passes temporal induction and
+has a reachable cover witness. Operand values or bus backpressure are
+symbolic where noted below.
+
+| Contract | Property checked | Boundary of the result |
+| --- | --- | --- |
+| `multiply` | Actual scalar multiply wrapper and iterative multiplier match an independent completion countdown for arbitrary operands and request timing, including requests while busy. | Multiplication including W operations, not division or retirement. |
+| `scalar-issue` | With the same public decode, dependency, trap and downstream inputs, changing operands cannot change EX issue/handoff, hazard or MDU control timing. | The extracted EX control does not cover fetch, redirects, result-dependent behavior outside EX or the full path to retirement. |
+| `vector` | Within the modeled arithmetic classes, independent operand snapshots cannot change the vector scheduler's lane/element progress, illegal/done timing or iterative lane-multiply timing. The two executions share vector geometry and the selected lane-enable mask bit. | The actual scheduler and multiplier are used, with data snapshots at register reads and the ALU result. Division, compression, iterative FP, load/store, register-file updates and writeback are outside this proof. |
+| `arbiter` | CPU-priority RAM arbitration preserves accepted address, data and byte mask, allows one transaction in flight and returns each response only to its recorded owner, even as offers and hold change. | A local request/response contract, not cache coherence or RAM response progress. |
+| `zaamo` | Between an accepted CPU Zaamo read and its corresponding write, the directly composed CPU atomic unit and RAM arbiter never accept a DMA write to the same eight-byte beat. The CPU write is to that beat. | Aligned RAM AMOs only. The proof does not verify their arithmetic, all SoC ordering, or eventual completion. |
+| `lrsc` | The reservation clears after explicit invalidation or a DMA write event on its beat. With no new CPU request or invalidation, an idle reservation persists, including across a neighboring-beat write. | Local reservation behavior, with binary-state induction and a separate 12-step reset check with explicit undefined tracking. This is not an eventual SC-success proof. |
+
+Use sv2v v0.0.13 and Yosys 0.33. Lowering and proof can run separately,
+for example if Yosys runs in a container. The output directory contains
+the generated verification RTL and separate induction and cover logs.
+
+```sh
+for design in multiply scalar-issue vector arbiter zaamo lrsc; do
+    python3 tools/prove-discovery-controls.py lower "$design" "build/control-proof/$design"
+    python3 tools/prove-discovery-controls.py prove "$design" "build/control-proof/$design"
+done
+```
+
+Yosys cover checks look for a witness that falsifies “this event never
+occurs,” so the cover log's `model found: FAIL` is the expected witness.
+A passing induction result is required separately. A negative control
+also produced a counterexample after changing only the expected CPU
+response owner in the generated arbiter checker. The combination
+strengthens the evidence without establishing complete Zkt, Zvkt,
+platform PMAs or RVA23S64 conformance.
 
 ### Upstream hypervisor interrupt tests
 

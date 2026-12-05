@@ -56,7 +56,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | --- | --- | --- |
 | RV64I | Candidate Linux, matched ACT4 core (51/51 I), and contained U ECALL/requested S ECALL [contract test][pipeline-acceptance] | Retain the independent ISA and execution-environment regressions. |
 | M | Candidate matched ACT4 core (13/13 M), plus directed W-result checks | Confirm that the selected operands cover signedness, divide-by-zero, overflow and W-result extension. |
-| A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus and earlier DMA checks | Establish LR/SC progress and AMO behavior in each claimed main-memory region. |
+| A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus and [local atomic/reservation proofs][control-proof] | Establish constrained LR/SC progress and cover AMO behavior in each claimed main-memory region. |
 | F | Candidate matched ACT4 ([84/84][fp-atomic]) and Spike result/flag comparison; related Linux FP context switch | Retain outcome/flag checks and test scalar FP state through context switches on the candidate. |
 | D | Candidate matched ACT4 ([116/116][fp-atomic]) and Spike result/flag comparison; related LP64D userspace | Check scalar FP64 and mixed-width state across candidate Linux context switches. |
 | C | Candidate Linux and selected Zca/Zcb/Zcmop ACT4 | Replay compressed encodings and cover normal and page-spanning instruction boundaries. |
@@ -66,20 +66,20 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zihpm | Candidate HPM counter permission and guest filtering tests | Check the advertised counter bank, event selectors and firmware/OS discovery against the actual implementation. |
 | Ziccif | Candidate PMA ACT4 and earlier DMA fetch cases | State which regions qualify as coherent, cacheable main memory. Verify that supported naturally aligned instruction reads cannot tear. |
 | Ziccrse | Candidate PMA ACT4 and earlier constrained-loop/DMA checks | Establish eventual SC success under the specified progress assumptions for each qualifying region. Document the interference excluded by those assumptions. |
-| Ziccamoa | Candidate PMA ACT4 and earlier ordering checks for all Zaamo operations | Check each required AMO width and operation against the serialized reference for all qualifying regions and masters. |
+| Ziccamoa | Candidate PMA ACT4 and [RAM arbiter/Zaamo serialization proof with DMA][control-proof] | Check each required AMO width and operation across the complete memory path and every qualifying region and master. |
 | Zicclsm | Related ACT4 and directed cross-page tests | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
-| Za64rs | Candidate PMA ACT4 and earlier same-beat/neighboring-beat LR/SC checks | Verify the contiguous, aligned reservation footprint and its upper size bound, and test invalidation at both sides of its boundary. |
+| Za64rs | Candidate PMA ACT4 and [inductive check of local same-beat invalidation and non-overlapping writes][control-proof] | Verify reservation setup and the complete aligned footprint through the full memory path. Keep constrained LR/SC eventual success separate. |
 | Zihintpause | Candidate matched scalar ACT4 including the pause hint | Retain legal, no-result execution. No throttling effect is required for this implementation. |
 | Zic64b | Candidate 64-byte build configuration and Linux CBO check | Check all applicable cache geometries, alignment and matching CBO size declarations. |
 | Zicbom | Candidate permission probe, related cache-management tests | Check clean, flush and invalidate visibility and permission in the claimed coherence domain. |
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux check verifies exactly one zeroed 64-byte block | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | [Applicable mnemonic inventory, accepted pipeline-phase comparisons and a multiplier-unit induction proof][pipeline-acceptance] | The proof is for the multiplier leaf. Check the remaining pipeline/control states beyond the tested timings before advertising Zkt. |
+| Zkt | [Applicable mnemonic inventory and accepted pipeline-phase comparisons][pipeline-acceptance], plus [inductive checks of scalar EX issue and the multiply wrapper][control-proof] | Check the covered instructions end-to-end, including front-end/redirect effects and the path from EX to retirement, before advertising Zkt. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
-| Zvkt | [Applicable form inventory, four element widths, 22 vector geometries, restart and isolated inactive inputs][pipeline-acceptance] | The full form and geometry matrices are separate samples. Close the remaining admissible combinations and vector scheduling/control review before advertising Zvkt. |
+| Zvkt | [Form, width, geometry and restart samples][pipeline-acceptance], plus an [inductive arithmetic scheduler check][control-proof] | The form and geometry matrices are separate samples. Qualify the remaining required forms/configurations and end-to-end control outside the arithmetic abstraction before advertising Zvkt. |
 | Zihintntl | Candidate matched eight ACT4 hint cases | Retain legal execution without requiring a particular cache policy. |
 | Zicond | Candidate ACT4 and timing tests cover both conditional-zero encodings | Retain checks for dependencies and full-width operands. |
 | Zimop | All 40 applicable cases pass on the candidate | Retain zero-result and legal decode checks. |
@@ -117,7 +117,7 @@ guarantee.
 | Ssccptr | ACT4 hardware walk case and sampled root page tables at four main-memory locations | Document the qualifying region contract and retain the multi-location checks. |
 | Sstvecd | Directed trap entry, Linux and direct-base readback checks | Retain exact readback checks on the advertised address range. |
 | Sstvala | Candidate ACT4 address checks and directed original instruction values | Cover the remaining required address and instruction reporting cases, including faulting instruction width and supported breakpoint cases. |
-| Sscounterenw | Matched ACT4 and candidate HS writes and mode-specific reads for the implemented HPM counters | Cross-check the writable bits against every HPM counter the final configuration exposes. |
+| Sscounterenw | Matched ACT4, existing mode-specific reads and [independent write/set/clear of all four nonconstant HPM enable bits][pipeline-acceptance] | Keep coverage synchronized with the candidate's exposed HPM slots. |
 | Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and directed two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
 | Svinval | Candidate matched ACT4 ([6/6][priv-act4]) and guest invalidation regressions | Verify ordering and invalidation effects across all supported stages and modes. |
 | Svnapot | Candidate matched ACT4 ([7/7][priv-act4]), including contiguity and reserved-PTE checks | Check valid 64 KiB translations, all subpages, malformed encodings, and required invalidation. |
@@ -133,7 +133,7 @@ guarantee.
 | --- | --- | --- |
 | H | Candidate guest translation, memory access and trap tests; [full KVM guest boot and BusyBox pass][kvm-boot] | Verify the remaining H architectural cases independently of Linux. |
 | Ssstateen | Candidate state-enable tests and IRQ-build ACT4 subset | Confirm implemented S/HS CSR banks, legal access and dependency between gate levels from reset. |
-| Shcounterenw | Candidate writes and read checks for the implemented HPM counter bits | Cross-check every exposed nonconstant HPM slot against its writable hcounteren bit. |
+| Shcounterenw | [Independent write/set/clear on each of the candidate's four nonconstant HPM enable bits][pipeline-acceptance] | Keep the writable-bit checks synchronized with the exposed counter set and retain the guest permission tests. |
 | Shvstvala | Candidate VS/VU tests check exact illegal encodings and preservation of HS registers | Check the remaining required trap classes and guest fault values. |
 | Shtvala | Candidate guest translation faults and selected HS trap checks | Verify guest physical fault-address reporting wherever required, including implicit page-table accesses. |
 | Shvstvecd | Selected Sha ACT4, guest traps and direct guest-vector-base readback | Retain both guest CSR readback and actual guest trap entry. |
@@ -166,6 +166,7 @@ guarantee.
 [priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
 [qualification]: TEST_STATUS.md#discovery-qualification-follow-up
 [pipeline-acceptance]: TEST_STATUS.md#pipeline-and-platform-acceptance-evidence
+[control-proof]: TEST_STATUS.md#inductive-control-and-ram-contracts
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 [pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 
