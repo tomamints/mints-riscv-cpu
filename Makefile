@@ -902,6 +902,23 @@ test-rv64-zicclsm: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-zicclsm --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-zicclsm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: test-rv64-pma-windows
+test-rv64-pma-windows: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	grep -Eq '(^| )RAM_BACKEND=sim( |$$)' $(dir $(SIM))sim.cfg
+	grep -Eq '(^| )-DSVCPU_EXPERIMENTAL_RVA23_DISCOVERY=1( |$$)' $(dir $(SIM))sim.cfg
+	grep -Eq '(^| )-DSVCPU_CACHE_BLOCK_BYTES=64( |$$)' $(dir $(SIM))sim.cfg
+	mkdir -p $(TEST_BUILD_DIR)/rv64-pma-windows
+	set -e; for addr in 80040000 83ffff00 84000000 87ffff00; do \
+		elf=$(TEST_BUILD_DIR)/rv64-pma-windows/ram-$$addr.elf; \
+		$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DPMA_TEST_BASE=0x$$addr tb/sw/directed/rv64_pma_window.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-pma-windows --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-pma-windows -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: build-rv64-h-svpbmt-tests
 build-rv64-h-svpbmt-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-svpbmt

@@ -8,18 +8,22 @@
 #   - patch_k originally holds `addi a0,x0,0`; the test requires a0 == 1.
 # TESTNUM = k + 1, so a failure in slot k reports tohost = ((k+1) << 1) | 1.
 # Built with -mno-relax / .option norelax so `. - _start` is an assembly-time
-# constant. Each slot starts 32-byte aligned (nop fill); the k-nop padding moves patch_k through all
-# eight word offsets of an I-cache line (and both halves of a 64-bit word).
+# constant. Slots are block-aligned with nop fill. With a 64-byte block,
+# the 16 slots cover every 32-bit word offset and both halves of a 64-bit beat.
 #include "riscv_test.h"
 #include "test_macros.h"
+
+#ifndef FENCE_I_BLOCK_BYTES
+#define FENCE_I_BLOCK_BYTES 32
+#endif
 
 #define INSN_LI_A0_1 0x00100513
 #define INSN_LI_A0_0 0x00000513
 
 .macro SLOT k
-    # Align the slot start to 32 bytes with real nops. (.balign pads code with
+    # Align the slot start with real nops. (.balign pads code with
     # zero bytes when relaxation is off, and 0x0000 is an illegal instruction.)
-    .fill ((32 - ((. - _start) & 31)) & 31) / 4, 4, 0x00000013
+    .fill ((FENCE_I_BLOCK_BYTES - ((. - _start) & (FENCE_I_BLOCK_BYTES - 1))) & (FENCE_I_BLOCK_BYTES - 1)) / 4, 4, 0x00000013
     li TESTNUM, \k + 1
     la t0, patch_\k
     li t1, INSN_LI_A0_1

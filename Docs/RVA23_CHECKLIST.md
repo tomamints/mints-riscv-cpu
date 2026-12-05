@@ -75,11 +75,11 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux check verifies exactly one zeroed 64-byte block | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | Candidate sampled scalar retirement timing with two verified RAM delay schedules | Compare the implemented covered encodings to the specification and review operand-dependent control paths. Sampled retirement equality is not a proof. |
+| Zkt | [Applicable scalar mnemonic inventory, sampled retirement timing and bounded multiplier-unit proof][qualification] | Extend from mnemonic samples to legal operand forms and shared pipeline/control paths. The bounded proof applies only to the multiplier leaf. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
-| Zvkt | Candidate sampled timing at SEW 8, 16, 32 and 64 with two verified RAM delay schedules and additional fixed short-VL layouts | Inventory the required operation forms and operand-independent control paths across legal vector configurations. Do not infer the guarantee from sample timing. |
+| Zvkt | [Sampled timing across four element widths, added comparison/permutation forms and isolated inactive inputs][qualification] | Finish the applicable form/control-path review and extend the inactive-input checks beyond the sampled add. Do not infer the guarantee from sample timing. |
 | Zihintntl | Candidate matched eight ACT4 hint cases | Retain legal execution without requiring a particular cache policy. |
 | Zicond | Candidate ACT4 and timing tests cover both conditional-zero encodings | Retain checks for dependencies and full-width operands. |
 | Zimop | All 40 applicable cases pass on the candidate | Retain zero-result and legal decode checks. |
@@ -87,7 +87,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zcb | Candidate matched compressed ACT4 with the H/V dependency set | Audit uncovered decode and memory/ALU cases. |
 | Zfa | Candidate matched applicable F/D cases in the scalar ACT4 suite | Retain corner-case checks for signed zeros, NaNs, rounding and flags. |
 | Zawrs | Candidate matched ACT4 (3/3), including guest NTO timeouts | Retain coverage for interrupt wake, reservation loss, and the machine/guest timeout distinction. |
-| Supm | Earlier integrated upstream Linux userspace selftest | Rerun the userspace control and address behavior on the candidate, including required PMLEN settings and task transitions. |
+| Supm | Updated candidate passes 61/61 upstream Linux userspace cases | Retain the same Linux configuration and task-transition checks when updating the advertised userspace contract. |
 
 ### Candidate main-memory scope
 
@@ -97,6 +97,8 @@ the RTL, before any page-selected memory-type override. The
 [standalone discovery device tree](../platform/riscv_cpu_rva23_candidate.dts)
 inherits a 64 MiB RAM window from its RVV fixture. Linux enumeration of
 that smaller window does not qualify the remainder of the simulator RAM.
+Separate bare-metal probes pass in four scratch windows, including both
+sides of the 64 MiB boundary and near the upper end of simulator RAM.
 Boot ROM, MMIO and unmapped regions are outside this main-memory claim.
 See the [address-decode RTL](../src/eei.sv) and the
 [load/store classification](../src/memunit.sv). The decoder and the
@@ -107,7 +109,7 @@ guarantee.
 
 | Requirement | Existing evidence | Acceptance check |
 | --- | --- | --- |
-| Zifencei | Candidate matched ACT4 core (1/1 Zifencei) and base directed checks with verified RAM delay | Replay the stronger posted-store ordering scenarios on the candidate, covering hit and miss paths. |
+| Zifencei | Candidate ACT4 and [posted-store ordering at all 16 word offsets, with hit/miss and delayed RAM][qualification] | Retain the bus-trace ordering check across changes to the store buffer and memory path. |
 | Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha cases and [54/54 additional Supervisor/exception cases][supervisor-act4] | Audit the complete 1.13 supervisor behavior against a feature-matched reference before updating the advertised version. |
 | Svbare | Candidate host and guest functional probes | Check legal Bare selection, address handling and transition from and to translated modes. |
 | Sv39 | Candidate nested translation probes and Linux | Check all implemented page sizes, walks, canonical address checks, permissions and maintenance operations. |
@@ -140,10 +142,10 @@ guarantee.
 
 ### Next acceptance gates
 
-1. Preserve the pinned executable that passed standalone Linux/RVV,
-   the full KVM guest and the directed runs. Repeat the software gates
-   on the updated candidate before reusing those claims. Keep the
-   IRQ-enabled build separate for interrupt fixtures.
+1. Preserve the updated executable that passed standalone Linux/RVV,
+   standalone Supm, full-V ACT4 and the full KVM guest replay. Keep the
+   IRQ-enabled build separate for interrupt fixtures. Repeat the software
+   gates after future RTL changes that affect those results.
 2. The H/V-enabled ACT4 reference covers [core][core-act4],
    [floating-point/atomic][fp-atomic], [scalar extensions][scalar-act4]
    and [privileged memory and counters][priv-act4]. Keep checking
@@ -162,6 +164,7 @@ guarantee.
 [scalar-act4]: TEST_STATUS.md#additional-scalar-act4-suites-on-the-combined-reference
 [supervisor-act4]: TEST_STATUS.md#additional-supervisor-113-and-exception-checks
 [priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
+[qualification]: TEST_STATUS.md#discovery-qualification-follow-up
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 [pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 

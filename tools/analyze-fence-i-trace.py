@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Classify the directed fence.i / posted-store test from one simulator log.
 
-usage: analyze-fence-i-trace.py <sim log> <symbols file> <trace: 0|1>
+usage: analyze-fence-i-trace.py <sim log> <symbols file> <trace: 0|1> [block-bytes: 32|64]
 
 Inputs: the simulator log (+TRACE_RETIRE; with trace=1 also the RAM shim trace
 and RAM_SHIM_FENCE events) and `hexaddr name` symbol lines (17 expected).
@@ -36,13 +36,15 @@ def invalid(msg, lines):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[3] not in ("0", "1"):
-        print("usage: analyze-fence-i-trace.py <sim log> <symbols file> <trace: 0|1>\n"
+    if (len(sys.argv) not in (4, 5) or sys.argv[3] not in ("0", "1")
+            or (len(sys.argv) == 5 and sys.argv[4] not in ("32", "64"))):
+        print("usage: analyze-fence-i-trace.py <sim log> <symbols file> <trace: 0|1> [block-bytes: 32|64]\n"
               "  trace=1: the log has the RAM shim trace and RAM_SHIM_FENCE events\n"
               "  trace=0: shim-off simulator; classification from RETIRE/tohost only",
               file=sys.stderr)
         sys.exit(2)
     log_path, sym_path, trace_on = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+    block_bytes = int(sys.argv[4]) if len(sys.argv) == 5 else 32
     syms = {}
     for line in open(sym_path):
         parts = line.split()
@@ -105,7 +107,7 @@ def main():
         kind = kinds[0]
         if kind == "stale":
             stale_slots.append(k)
-        line = f"slot {k:2d} pc={pc:08x} lane={'hi' if pc & 4 else 'lo'} lineoff={pc & 31:2d} retired={kind}@{ret[0][0]}"
+        line = f"slot {k:2d} pc={pc:08x} lane={'hi' if pc & 4 else 'lo'} lineoff={pc % block_bytes:2d} retired={kind}@{ret[0][0]}"
         if trace_on:
             fe = [f[0] for f in fences if f[2] == pc - 4]
             if len(fe) != 1:

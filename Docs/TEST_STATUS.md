@@ -2250,10 +2250,20 @@ Linux directly, independently of the KVM check below.
 
 #### Full KVM guest boot on the discovery candidate
 
-The full boot result below is for the pinned executable from before
-the guest cache-management exception and Zawrs timeout corrections.
-The updated executable is covered by the ACT4 replays recorded below.
-The previous KVM and Linux userspace passes do not qualify it.
+After the guest cache-management exception and Zawrs timeout fixes,
+the same pinned normal discovery executable completed all four replays:
+
+| Replay | Result |
+| --- | --- |
+| Full-V ACT4 | **2,301/2,301** pinned ELFs |
+| Standalone Linux/RVV | ISA discovery, C workload, task context and signal round trips PASS |
+| Standalone Linux Supm | **61/61** upstream userspace cases |
+| KVM | Host smoke, guest vector context, Linux guest and BusyBox PASS |
+
+The three Linux replays used their previously saved ROM and RAM images.
+The executable hashes matched across them, and the input hashes matched
+before and after each replay. The full KVM run took 3 h 14 min in the
+recorded environment.
 
 The same candidate simulator executable also passes the full KVM smoke
 run with the unchanged firmware and RAM image from the prior integrated
@@ -2411,6 +2421,50 @@ verified seed-89 delay. The probes hold control inputs fixed across
 each comparison and vary operand data. They are not a full Zkt/Zvkt
 guarantee. The discovery DT is unchanged, and the checker rejects
 an unexpected profile, Sha, Supm or timing guarantee declaration.
+
+#### Discovery qualification follow-up
+
+The four software replays above are the baseline. The simulator
+executables were reused without rebuilding for the follow-up:
+
+| Check | Result and scope |
+| --- | --- |
+| Scalar Zkt inventory and trace | **62** applicable RV64 I/M/C/Zbb mnemonics for this configuration plus both Zicond forms as supplemental checks. Each of the 64 encodings passed 64 operand-pair comparisons without injected delay and with each of two verified RAM delay schedules. The Zbb `zext.h` case covers the zero-`rs2` `packw` encoding only. Division, optional scalar crypto and generic PACKW are not part of this result. |
+| Multiply completion | Yosys 0.33 checked the unmodified 64-bit iterative multiplier leaf over **70 steps** with a single request after reset. Two instances with independently arbitrary operands had the same validity schedule and asserted completion at the expected point. An intentionally wrong completion expectation was rejected. This is a bounded unit proof, not a pipeline or physical timing proof. |
+| Added Zvkt samples | Compare, gather (including EI16), slide and move forms pass a fixed-data vs varied-data comparison at SEW 8/16/32/64 (**56, 56, 60, 60** forms, 16 pairs each). The matrix includes four tail/mask policy combinations, fixed control operands and FP slide forms where exercised at SEW 32/64. |
+| Isolated Zvkt data | Separate `vadd.vv` runs change only a sampled tail element or masked element while holding active inputs fixed. The probe observes changes in both excluded inputs and checks the active result is 12 in both streams. Both 16-pair runs produce matching retirement schedules. |
+| PMA window samples | **4/4** scratch windows pass with and without seed-89 delay. The tests exercise three misaligned widths across a cache-block boundary, aligned instruction fetch, aligned word/doubleword AMOs and a short LR/SC loop. |
+| Directed privilege, memory and FP | **40/40** each on the normal and verified seed-89 builds. Includes cross-page scalar/FP accesses, trap-value reporting, HPM and guest-counter permissions, guest timers, cache maintenance, PBMT and FP state. The PBMT bus-trace check also passes on both builds. |
+| Posted stores and FENCE.I | **6/6** hit/miss runs pass with no injected delay, a fixed 40-cycle delay and seed 89. Every run covers all 16 word offsets in a 64-byte block. In the four shim traces the post-fence refetch does not overtake the RAM write. The default 32-byte hit/miss binaries remain byte-for-byte unchanged. |
+
+Checker controls reject altered cycles/opcodes, lost or unobserved
+trace events, unvaried input checks, and a shim executable supplied as
+the normal executable. The sampled timing comparisons do not establish
+latency independence across all pipeline states, legal vector
+configurations, physical timing, or the complete Zkt/Zvkt requirements.
+The RAM tests are single-hart samples, not a proof for other agents or
+for LR/SC progress under arbitrary interference.
+
+Use the existing [discovery build flags](#opt-in-linux-isa-discovery-candidate)
+with separate normal and `RAM_LATENCY_SHIM=1` build directories.
+Inside the Verilator toolchain container, point the replay scripts at
+those prebuilt executables and the bare-metal boot ROM. Use a ROM
+matched to the simulator: the SHA-stateen ACT4 setup ROM is not the
+default non-Sha ROM. The default scalar timing probe and the existing
+e8 vector timing/widening probe both still pass with their matching
+ROMs. The FENCE.I test also needs the pinned riscv-tests environment
+used by the older posted-store test.
+
+```sh
+bash tools/replay-discovery-timing.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX BUILD_OUT/timing
+bash tools/replay-discovery-fence-i.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX BUILD_OUT/fence
+python3 tools/prove-mulunit-latency.py BUILD_OUT/mul-formal
+```
+
+The optional proof command uses Yosys. To run the memory-window fixture
+alone, use `make test-rv64-pma-windows` with the normal discovery
+configuration. None of these checks changes software-visible ISA
+declarations or the DE0-CV configuration.
 
 ### Upstream hypervisor interrupt tests
 
