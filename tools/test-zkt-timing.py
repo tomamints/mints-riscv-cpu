@@ -11,7 +11,7 @@ from fractions import Fraction
 from itertools import zip_longest
 
 from ram_shim_evidence import check_schedule
-from timing_stage_evidence import parse_stages, check_stages
+from timing_stage_evidence import check_public_redirects, check_stages, parse_stages
 from zvkt_vector_scope import check_vector_forms
 from zkt_scalar_scope import SCALAR_ZKT, EXTRA_SCALAR, validate_scalar_scope
 
@@ -142,7 +142,8 @@ def operands(varied: bool, iterations: int, seed=23):
 
 
 def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=4, vl=None,
-            tail="tu", mask="mu", seed=23, mask_bits=0x5555555555555555, inactive_only=None, dependencies=False, restart=False, geometry=False, register_case="distinct"):
+            tail="tu", mask="mu", seed=23, mask_bits=0x5555555555555555, inactive_only=None,
+            dependencies=False, restart=False, geometry=False, register_case="distinct", redirects=False):
     fp_slide = any(op.startswith("vfslide") for op in ops)
     def vtype(width, multiplier, count=None, *, setup=False):
         policies = "tu,mu" if setup else f"{tail},{mask}"
@@ -236,8 +237,14 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
         else:
             if use_public_alias:
                 lines += ["addi s1,a5,0"]
-            lines += ["addi s0,a0,0", ".option push",
-                      ".option rvc" if op.startswith("c.") else ".option norvc",
+            lines += ["addi s0,a0,0"]
+            if redirects:
+                # The loop counter is public. Taken and fall-through paths
+                # meet at the first instruction of the next I-cache block.
+                lines += ["andi t3,a3,1", ".option push", ".option rvc", ".balign 64",
+                          ".option pop", ".rept 14", "nop", ".endr",
+                          f"public_branch_{i}:", f"beq t3,zero,check_{i}", "nop"]
+            lines += [".option push", ".option rvc" if op.startswith("c.") else ".option norvc",
                       f"check_{i}:", op, ".option pop"]
             if dependencies:
                 rd = op.split(maxsplit=1)[1].split(",")[0] if " " in op else "x0"
@@ -264,7 +271,7 @@ def run(args, ops, name, varied, *, adjust_wide=True):
                                       else 0x5555555555555555),
                            inactive_only=args.vector_inactive_only, dependencies=args.scalar_dependencies,
                            restart=args.vector_restart, geometry=args.vector_geometry,
-                           register_case=args.scalar_registers))
+                           register_case=args.scalar_registers, redirects=args.scalar_redirects))
     fp_slide = any(op.startswith("vfslide") for op in ops)
     march = "rv64imafdc" if fp_slide else "rv64imac"
     march += "_zicsr_zicond" + ("_zbb" if args.bitmanip else "")
@@ -276,12 +283,14 @@ def run(args, ops, name, varied, *, adjust_wide=True):
     subprocess.run([args.prefix + "objcopy", "-O", "binary", elf, binary], check=True)
     names = subprocess.check_output([args.prefix + "nm", elf], text=True)
     symbols = {sym: int(pc, 16) for pc, _, sym in map(str.split, names.splitlines())
-               if sym == "tohost" or sym.startswith(("check_", "result_", "inactive_"))}
+               if sym == "tohost" or sym.startswith(("check_", "result_", "inactive_", "public_branch_"))}
     with mem.open("w") as out:
         subprocess.run(["python3", "tools/bin2hex.py", "8", binary], stdout=out, check=True)
     sim_args = ["+TRACE_RETIRE"]
     if args.stages:
         sim_args.append("+TRACE_TIMING_STAGES")
+    if args.scalar_redirects:
+        sim_args.append("+TRACE_BRANCH_FRONTEND")
     with log.open("w") as out:
         max_cycles = 2_000_000 + 1024 * len(ops) * args.iterations if args.vector_int else 1_000_000
         code = subprocess.run(
@@ -396,6 +405,8 @@ def main():
     parser.add_argument("--scalar-registers", choices=("distinct", "source1", "source2", "discard"),
                         default="distinct", help="sample scalar rd aliases; compressed forms retain their legal operands")
     parser.add_argument("--scalar-max-shifts", action="store_true", help="select largest legal immediate shift amounts")
+    parser.add_argument("--scalar-redirects", action="store_true",
+                        help="exercise public alternating branches at I-cache block boundaries")
 
     parser.add_argument("--vector-int", action="store_true")
     parser.add_argument("--vector-supplement", action="store_true", help="sample additional compare, gather, slide and move forms")
@@ -426,6 +437,8 @@ def main():
     if not args.vector_int and (args.vector_lmul != 4 or args.vector_supplement or
                                 args.vector_tail != "tu" or args.vector_mask != "mu"):
         parser.error("vector options require --vector-int")
+    if args.scalar_redirects and (args.vector_int or not args.stages):
+        parser.error("--scalar-redirects requires a scalar --stages probe")
     vlmax = 128 * args.vector_lmul // args.vector_sew
     if args.vector_inactive_only and (
             not args.vector_int or args.vector_supplement or args.vector_vl is None
@@ -465,6 +478,15 @@ def main():
         except ValueError as exc:
             raise SystemExit(str(exc))
         print(f"TIMING_STAGES_PASS: {matched} accepted stage events in each operand stream")
+    if args.scalar_redirects:
+        try:
+            with (args.output / "fixed.log").open() as fixed_log, (args.output / "varied.log").open() as varied_log:
+                branches, redirects, frontend = check_public_redirects(
+                    symbols, len(ops), args.iterations, fixed_log, varied_log)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        print(f"PUBLIC_REDIRECT_TIMING_PASS: {branches} branch outcomes, {redirects} redirects, "
+              f"{frontend} matched frontend events")
     label = ("ZVKT_INACTIVE_TIMING_PASS" if args.vector_inactive_only else
              "ZVKT_RESTART_TIMING_PASS" if args.vector_restart else
              "ZVKT_GEOMETRY_TIMING_PASS" if args.vector_geometry else

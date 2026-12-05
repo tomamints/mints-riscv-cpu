@@ -3,11 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# != 4 && $# != 5 ]]; then
-    echo "usage: $0 NORMAL_SIM SHIM_SIM BOOTROM_HEX OUTPUT_DIR [stages|geometry|all]" >&2
+    echo "usage: $0 NORMAL_SIM SHIM_SIM BOOTROM_HEX OUTPUT_DIR [stages|geometry|redirects|all]" >&2
     exit 2
 fi
 normal=$1 shim=$2 rom=$3 out=$4 mode=${5:-all}
-case "$mode" in stages|geometry|all) ;; *) exit 2 ;; esac
+case "$mode" in stages|geometry|redirects|all) ;; *) exit 2 ;; esac
 source tools/discovery-sim-pair.sh
 require_discovery_sim_pair "$normal" "$shim"
 mkdir -p "$out"
@@ -22,7 +22,7 @@ probe() {
     grep -q '^TIMING_STAGES_PASS:' "$out/$name.log"
 }
 
-if [[ $mode != geometry ]]; then
+if [[ $mode == all || $mode == stages ]]; then
     for memory in normal shim; do
         sim=$normal; flags=()
         if [[ $memory == shim ]]; then sim=$shim; flags=("${delay[@]}"); fi
@@ -45,7 +45,17 @@ if [[ $mode != geometry ]]; then
     done
 fi
 
-if [[ $mode != stages ]]; then
+if [[ $mode == all || $mode == redirects ]]; then
+    for memory in normal shim; do
+        sim=$normal; flags=()
+        if [[ $memory == shim ]]; then sim=$shim; flags=("${delay[@]}"); fi
+        probe "$sim" "$memory-redirects" --bitmanip --scalar-dependencies --scalar-redirects \
+          --operand-seed 91 --iterations 32 "${flags[@]}"
+        grep -q '^PUBLIC_REDIRECT_TIMING_PASS:' "$out/$memory-redirects.log"
+    done
+fi
+
+if [[ $mode == all || $mode == geometry ]]; then
     for spec in '8:mf8 mf4 mf2 1 2 4 8' '16:mf4 mf2 1 2 4 8' '32:mf2 1 2 4 8' '64:1 2 4 8'; do
         IFS=: read -r sew groups <<< "$spec"
         # Four independent workers at most: one per element width.

@@ -3,7 +3,7 @@ from pathlib import Path
 import runpy
 import unittest
 
-from timing_stage_evidence import check_stages, parse_stages
+from timing_stage_evidence import check_public_redirects, check_stages, parse_stages
 from zvkt_vector_scope import check_vector_forms
 
 
@@ -38,6 +38,46 @@ class StageEvidence(unittest.TestCase):
         self.assertEqual(check_stages(["vadd.vv v24,v8,v16"], SYMBOLS, 1, True, good, good, RETIRE), 4)
         with self.assertRaisesRegex(ValueError, "phases differ"):
             check_stages(["vadd.vv v24,v8,v16"], SYMBOLS, 1, True, good[:-1], good[:-1], RETIRE)
+
+
+class FrontendEvidence(unittest.TestCase):
+    symbols = {"public_branch_0": 56, "check_0": 64}
+    events = [
+        "[BR-EX] cycle=19 pc=38 taken=1 actual_next=40 redirect=1",
+        "[BR-FE] cycle=19 event=fetch_redirect next=40",
+        "[BR-FE] cycle=20 event=icache_req addr=40",
+        "[BR-FE] cycle=22 event=fetch_block addr=40 data=1111",
+        "[BR-FE] cycle=23 event=issue pc=40",
+        "[BR-EX] cycle=44 pc=38 taken=0 actual_next=3c redirect=0",
+    ]
+
+    def check(self, fixed, varied):
+        return check_public_redirects(self.symbols, 1, 2, fixed, varied)
+
+    def test_compares_control_but_not_block_data(self):
+        varied = [line.replace("1111", "cccc") for line in self.events]
+        self.assertEqual(self.check(self.events, varied), (2, 1, 4))
+        varied[1] = varied[1].replace("cycle=19", "cycle=20")
+        with self.assertRaisesRegex(ValueError, "control or timing differs"):
+            self.check(self.events, varied)
+
+    def test_requires_public_outcome_boundaries_and_frontend_witnesses(self):
+        wrong_outcome = [*self.events[:-1], self.events[-1].replace("actual_next=3c", "actual_next=40")]
+        with self.assertRaisesRegex(ValueError, "Unexpected public branch outcome"):
+            self.check(wrong_outcome, wrong_outcome)
+        without_fetch = [line for line in self.events if "fetch_block" not in line]
+        with self.assertRaisesRegex(ValueError, "required frontend witnesses"):
+            self.check(without_fetch, without_fetch)
+        no_last_branch = self.events[:-1]
+        with self.assertRaisesRegex(ValueError, "Missing or extra resolved"):
+            self.check(no_last_branch, no_last_branch)
+        with self.assertRaisesRegex(ValueError, "block boundary"):
+            check_public_redirects({"public_branch_0": 58, "check_0": 64}, 1, 2, self.events, self.events)
+
+    def test_rejects_malformed_event(self):
+        missing_taken = [self.events[0].replace("taken=1 ", ""), *self.events[1:]]
+        with self.assertRaisesRegex(ValueError, "Malformed branch/frontend"):
+            self.check(missing_taken, missing_taken)
 
 
 class ScalarForms(unittest.TestCase):

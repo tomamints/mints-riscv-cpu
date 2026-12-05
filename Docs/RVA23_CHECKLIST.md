@@ -75,7 +75,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux check verifies exactly one zeroed 64-byte block | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | [Applicable mnemonic inventory and accepted pipeline-phase comparisons][pipeline-acceptance], plus [inductive checks of scalar EX issue and the multiply wrapper][control-proof] | Check the covered instructions end-to-end, including front-end/redirect effects and the path from EX to retirement, before advertising Zkt. |
+| Zkt | [Scalar form inventory and pipeline comparisons][pipeline-acceptance], [public frontend redirects through retirement][redirect-timing], and [inductive EX/multiply checks][control-proof] | Qualify still-uncovered execution and frontend states before advertising Zkt. Distinguish sampled end-to-end behavior from a CPU-wide guarantee. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
@@ -111,12 +111,12 @@ guarantee.
 | --- | --- | --- |
 | Zifencei | Candidate ACT4 and [posted-store ordering at all 16 word offsets, with hit/miss and delayed RAM][qualification] | Retain the bus-trace ordering check across changes to the store buffer and memory path. |
 | Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha cases and [54/54 additional Supervisor/exception cases][supervisor-act4] | Audit the complete 1.13 supervisor behavior against a feature-matched reference before updating the advertised version. |
-| Svbare | Candidate host and guest functional probes | Check legal Bare selection, address handling and transition from and to translated modes. |
+| Svbare | [Repeated Bare/Sv39 transitions select the expected data and instruction locations without changing tables][trap-modes] | Keep the functional transition tests with the supported translation modes. |
 | Sv39 | Candidate nested translation probes and Linux | Check all implemented page sizes, walks, canonical address checks, permissions and maintenance operations. |
 | Svade | Supervisor ACT4, plus [13 matched HS/VS/G cases including implicit page-table reads][supervisor-contracts] | Retain the no-hardware-update and software-retry checks when adding other page modes or backends. |
 | Ssccptr | ACT4 hardware walk case and sampled root page tables at four main-memory locations | Document the qualifying region contract and retain the multi-location checks. |
 | Sstvecd | Linux, direct-base readback, and [actual HS traps at a four-byte-aligned Direct vector that is not eight-byte-aligned][supervisor-contracts] | Retain the runtime trap and readback checks for the advertised address range. |
-| Sstvala | Candidate ACT4 address checks, directed original instruction values and [matched HS fetch/load/store page-fault addresses][supervisor-contracts] | Cover the remaining required access-fault, misaligned, illegal-instruction and supported breakpoint cases. |
+| Sstvala | Candidate ACT4 and original instruction-value checks, [matched HS page faults][supervisor-contracts], and [HS/U access-fault and misaligned-atomic addresses][trap-modes] | Retain exact PC and value checks, and review newly exposed fault classes when platform capabilities change. |
 | Sscounterenw | Matched ACT4, existing mode-specific reads and [independent write/set/clear of all four nonconstant HPM enable bits][pipeline-acceptance] | Keep coverage synchronized with the candidate's exposed HPM slots. |
 | Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and directed two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
 | Svinval | Candidate matched ACT4 ([6/6][priv-act4]) and guest invalidation regressions | Verify ordering and invalidation effects across all supported stages and modes. |
@@ -134,11 +134,11 @@ guarantee.
 | H | Candidate guest translation, memory access and trap tests; [full KVM guest boot and BusyBox pass][kvm-boot] | Verify the remaining H architectural cases independently of Linux. |
 | Ssstateen | [Matched all four banks, open HS/VS access and separate M/H gate denials][supervisor-contracts], plus the IRQ-build ACT4 subset | Retain the implemented-state mask and bank tests when adding optional state. |
 | Shcounterenw | [Independent write/set/clear on each of the candidate's four nonconstant HPM enable bits][pipeline-acceptance] | Keep the writable-bit checks synchronized with the exposed counter set and retain the guest permission tests. |
-| Shvstvala | Candidate VS/VU illegal encodings and [exact delegated VS fetch/load/store page-fault addresses][supervisor-contracts] | Check the other required guest trap classes and address/instruction values. |
+| Shvstvala | VS/VU illegal encodings, [exact delegated VS page-fault addresses][supervisor-contracts] and [VS/VU access-fault and misaligned-atomic addresses][trap-modes] | Retain guest trap-value and host-bank independence checks. Audit additional trap causes as the candidate exposes them. |
 | Shtvala | [Matched explicit fetch/load/store and implicit guest page-table read addresses][supervisor-contracts], plus earlier nested-translation regressions | Retain the explicit and implicit fault-address tests across the supported translation configurations. |
 | Shvstvecd | Selected Sha ACT4, guest base readback and [actual VS traps at a four-byte-aligned Direct vector that is not eight-byte-aligned][supervisor-contracts] | Retain both guest CSR readback and actual guest trap entry. |
-| Shvsatpa | Candidate Bare/Sv39 VS-stage tests and legal CSR readback | Keep the VS-stage capabilities in sync with every supervisor page scheme added in the future. |
-| Shgatpa | Candidate Bare/Sv39x4 G-stage tests and legal CSR readback | Keep the G-stage capabilities in sync with every supervisor page scheme added in the future. |
+| Shvsatpa | [Repeated VS Bare/Sv39 transitions with G-stage both Bare and active][trap-modes], and legal CSR readback | Keep the VS-stage capabilities in sync with every supervisor page scheme added in the future. |
+| Shgatpa | [Repeated functional G-stage Bare/Sv39x4 changes][trap-modes], and legal CSR readback | Keep the G-stage capabilities in sync with every supervisor page scheme added in the future. |
 
 ### Next acceptance gates
 
@@ -164,9 +164,11 @@ guarantee.
 [scalar-act4]: TEST_STATUS.md#additional-scalar-act4-suites-on-the-combined-reference
 [supervisor-act4]: TEST_STATUS.md#additional-supervisor-113-and-exception-checks
 [supervisor-contracts]: TEST_STATUS.md#supervisor-and-sha-architectural-contracts
+[trap-modes]: TEST_STATUS.md#memory-trap-values-and-live-translation-mode-changes
 [priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
 [qualification]: TEST_STATUS.md#discovery-qualification-follow-up
 [pipeline-acceptance]: TEST_STATUS.md#pipeline-and-platform-acceptance-evidence
+[redirect-timing]: TEST_STATUS.md#scalar-timing-with-public-frontend-redirects
 [control-proof]: TEST_STATUS.md#inductive-control-and-ram-contracts
 [lrsc-progress]: TEST_STATUS.md#constrained-lrsc-progress-across-the-simulation-ram-path
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate

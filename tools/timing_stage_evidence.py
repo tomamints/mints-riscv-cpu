@@ -1,6 +1,7 @@
 """Compare actual accepted stage events for a fixed architectural workload."""
 
 from collections import defaultdict
+from itertools import zip_longest
 import re
 
 
@@ -62,3 +63,62 @@ def check_stages(ops, symbols, iterations, vector, fixed, varied, retired):
                 raise ValueError(f"{mnemonic} vector completion is not ordered")
         matched += len(expected) * iterations
     return matched
+
+def frontend_events(lines):
+    for line in lines:
+        if not line.startswith(("[BR-FE] ", "[BR-EX] ")):
+            continue
+        tag, *fields = line.split()
+        try:
+            event = dict(f.split("=", 1) for f in fields)
+            if len(fields) != len(event) or not event.get("cycle", "").isdecimal():
+                raise ValueError
+            if tag == "[BR-EX]":
+                for key in ("pc", "actual_next"):
+                    int(event[key], 16)
+                if any(event[key] not in ("0", "1") for key in ("redirect", "taken")):
+                    raise ValueError
+            elif "event" not in event:
+                raise ValueError
+        except (ValueError, KeyError) as exc:
+            raise ValueError("Malformed branch/frontend event") from exc
+        # The observer is about control; never compare raw fetch contents.
+        event.pop("data", None)
+        event.pop("inst", None)
+        yield tag, event
+
+
+def check_public_redirects(symbols, count, iterations, fixed, varied):
+    check_to_branch = {}
+    for i in range(count):
+        branch = symbols[f"public_branch_{i}"]
+        target = symbols[f"check_{i}"]
+        if target % 64 != 0 or branch + 8 != target or branch in check_to_branch:
+            raise ValueError("Public branch and target do not straddle the expected block boundary")
+        check_to_branch[branch] = target
+    hit = defaultdict(int)
+    checked = redirects = frontend = 0
+    observed_frontend = set()
+    for a, b in zip_longest(frontend_events(fixed), frontend_events(varied)):
+        if a is None or b is None or a != b:
+            raise ValueError(f"Frontend control or timing differs: {a} versus {b}")
+        tag, event = a
+        if tag == "[BR-FE]":
+            frontend += 1
+            observed_frontend.add(event["event"])
+        elif int(event["pc"], 16) in check_to_branch:
+            pc = int(event["pc"], 16)
+            target = check_to_branch[pc]
+            # a3 counts down from iterations. The taken condition is a3 even.
+            taken = (iterations - hit[pc]) % 2 == 0
+            expected_next = target if taken else pc + 4
+            if event["taken"] != str(int(taken)) or int(event["actual_next"], 16) != expected_next:
+                raise ValueError("Unexpected public branch outcome")
+            checked += 1
+            hit[pc] += 1
+            redirects += event["redirect"] == "1"
+    if not check_to_branch or any(hit[pc] != iterations for pc in check_to_branch):
+        raise ValueError("Missing or extra resolved public branches")
+    if not redirects or not {"fetch_redirect", "icache_req", "fetch_block", "issue"} <= observed_frontend:
+        raise ValueError("Missing execution redirect or required frontend witnesses")
+    return checked, redirects, frontend

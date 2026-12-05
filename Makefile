@@ -739,6 +739,38 @@ endif
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/$(PRIV_TVAL_TEST) --rom $(BOOTROM) \
 		-o $(TEST_OUT)/$(PRIV_TVAL_TEST) -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-tval-memory-tests test-rv64-tval-memory
+build-rv64-tval-memory-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-tval-memory
+	set -e; for mode in 0 1 2 3 4 5; do \
+		elf=$(TEST_BUILD_DIR)/rv64-tval-memory/mode-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_MODE=$$mode -T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_tval_memory.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-tval-memory: $(SIM) bootrom-build build-rv64-tval-memory-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-tval-memory --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-tval-memory -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-translation-modes-tests test-rv64-translation-modes
+build-rv64-translation-modes-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-translation-modes
+	set -e; for mode in 0 1 2 3; do \
+		elf=$(TEST_BUILD_DIR)/rv64-translation-modes/mode-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_MODE=$$mode -T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_translation_modes.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-translation-modes: $(SIM) bootrom-build build-rv64-translation-modes-tests
+	test "$(EXPERIMENTAL_H_G_SV39X4)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-translation-modes --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-translation-modes -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: test-rva23-discovery
 test-rva23-discovery: $(SIM) $(DTB) bootrom-build
 	mkdir -p $(TEST_BUILD_DIR)/rva23-discovery

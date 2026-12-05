@@ -2446,6 +2446,44 @@ or `rv64imach_zicsr_zifencei_smstateen`, `--priv=msu` and
 not merely a zero exit code from a simulator with an instruction
 limit.
 
+#### Memory trap values and live translation-mode changes
+
+The `rv64-tval-memory` fixture runs six checks in each of six
+contexts. HS, U, VS and VU exercise native or delegated supervisor
+traps, with two additional cases routing VS and VU traps to HS.
+Each context checks instruction, load and store access faults and
+the original address from misaligned LR, SC and AMO instructions.
+The allowed atomic fault classification can be address misaligned
+or access fault, but the original address and saved PC must match.
+A faulting operation must not overwrite its destination register.
+The fixture also checks the nearby backing data, preservation of
+the HS trap bank for traps delegated to VS, and SPV/GVA and zero
+`htval` for these non-guest-page faults routed to HS.
+
+The `rv64-translation-modes` fixture runs four scenarios: HS
+`satp`, VS `satp` with G-stage Bare, HS-managed `hgatp`
+with VS-stage Bare, and VS `satp` with an active G stage. The
+same virtual address reaches different pre-initialized locations
+as the mode changes. Each location has different data and a
+different returning routine, so both a load and an instruction
+fetch must observe the change, including after switching back.
+There are no table changes or translation fences between the
+`satp.MODE` transitions. The `hgatp` transitions use
+`HFENCE.GVMA`.
+
+Both suites pass **6/6** and **4/4**, respectively, on the normal
+discovery simulator, its seed-89 delay build, and the pinned
+Spike using the same ELFs. With C enabled, instruction addresses
+have 16-bit alignment, so this fixture does not attempt an
+instruction-address-misaligned case. The CPU has no hardware
+debug-trigger module in this configuration. These results do
+not cover all exceptions or every possible page-table geometry.
+
+```sh
+make test-rv64-tval-memory test-rv64-translation-modes \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
 #### Candidate memory and timing evidence
 
 A separate 64-byte-block UVM harness passes the **12/12** PMA scenarios
@@ -2586,6 +2624,33 @@ vector states. The memory results do not prove platform-wide coherence
 or progress for other masters. The broader supervisor/guest
 architectural scope also remains separate from the tested cases. No
 new software-visible ISA claims are enabled.
+
+#### Scalar timing with public frontend redirects
+
+The redirect replay places an alternating conditional branch at the
+end of a 64-byte instruction block, with both paths leading to the
+operation in the next block. The loop counter, not operand data,
+chooses the public branch outcome. For each of the 64 scalar forms
+(62 applicable Zkt and two supplemental Zicond forms), it compares
+32 operand pairs with dependent consumers. The checker verifies the
+expected taken/fall-through address per occurrence and requires
+real redirects, fetch requests, fetch-block and issue events. It
+compares frontend control and cycles, the accepted pipeline stages
+and retirement. The frontend comparison does not use raw fetch data.
+
+| RAM configuration | Resolved public branches and EX redirects | Matching frontend events | Matching retirement timestamps |
+| --- | --- | --- | --- |
+| Normal | 2,048 branches, 709 redirects | 134,148 | 65,074 |
+| Seed-89 delay | 2,048 branches, 709 redirects | 134,122 | 65,078 |
+
+Each comparison also matched 6,464 accepted stage events. The
+normal and delayed builds are compared against their own unchanged
+memory schedule. These are end-to-end samples with fixed public
+control, not an all-input Zkt proof or a physical timing claim.
+
+```sh
+bash tools/replay-discovery-stage-timing.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX BUILD_OUT redirects
+```
 
 #### Inductive control and RAM contracts
 
