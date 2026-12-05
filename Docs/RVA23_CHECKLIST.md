@@ -56,7 +56,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | --- | --- | --- |
 | RV64I | Candidate Linux, matched ACT4 core (51/51 I), and contained U ECALL/requested S ECALL [contract test][pipeline-acceptance] | Retain the independent ISA and execution-environment regressions. |
 | M | Candidate matched ACT4 core (13/13 M), plus directed W-result checks | Confirm that the selected operands cover signedness, divide-by-zero, overflow and W-result extension. |
-| A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus and [local atomic/reservation proofs][control-proof] | Establish constrained LR/SC progress and cover AMO behavior in each claimed main-memory region. |
+| A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus, [local atomic/reservation proofs][control-proof] and [composed RAM-path proof][lrsc-progress] | Qualify full-core progress and AMO behavior across the complete paths of each claimed main-memory region. |
 | F | Candidate matched ACT4 ([84/84][fp-atomic]) and Spike result/flag comparison; related Linux FP context switch | Retain outcome/flag checks and test scalar FP state through context switches on the candidate. |
 | D | Candidate matched ACT4 ([116/116][fp-atomic]) and Spike result/flag comparison; related LP64D userspace | Check scalar FP64 and mixed-width state across candidate Linux context switches. |
 | C | Candidate Linux and selected Zca/Zcb/Zcmop ACT4 | Replay compressed encodings and cover normal and page-spanning instruction boundaries. |
@@ -65,10 +65,10 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicntr | Candidate matched ACT4 core (2/2 Zicntr) and directed instret checks | Check cycle, time and instret returns and access rules across the supported privilege levels. |
 | Zihpm | Candidate HPM counter permission and guest filtering tests | Check the advertised counter bank, event selectors and firmware/OS discovery against the actual implementation. |
 | Ziccif | Candidate PMA ACT4 and earlier DMA fetch cases | State which regions qualify as coherent, cacheable main memory. Verify that supported naturally aligned instruction reads cannot tear. |
-| Ziccrse | Candidate PMA ACT4 and earlier constrained-loop/DMA checks | Establish eventual SC success under the specified progress assumptions for each qualifying region. Document the interference excluded by those assumptions. |
+| Ziccrse | Candidate PMA ACT4, [proved bounded LR/SC progress through the composed RAM bus path and sampled Sv39 loops][lrsc-progress], plus DMA regression | Extend the progress argument through caches, translation and the execution environment for every qualifying region. Keep the RAM service and interference assumptions explicit. |
 | Ziccamoa | Candidate PMA ACT4 and [RAM arbiter/Zaamo serialization proof with DMA][control-proof] | Check each required AMO width and operation across the complete memory path and every qualifying region and master. |
 | Zicclsm | Related ACT4 and directed cross-page tests | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
-| Za64rs | Candidate PMA ACT4 and [inductive check of local same-beat invalidation and non-overlapping writes][control-proof] | Verify reservation setup and the complete aligned footprint through the full memory path. Keep constrained LR/SC eventual success separate. |
+| Za64rs | Candidate PMA ACT4, [local invalidation proof][control-proof], and [setup/consumption in the composed path with word-lane, adjacent-write and overlap tests][lrsc-progress] | Retain the tested eight-byte footprint through all qualifying paths. Keep constrained LR/SC eventual success separate. |
 | Zihintpause | Candidate matched scalar ACT4 including the pause hint | Retain legal, no-result execution. No throttling effect is required for this implementation. |
 | Zic64b | Candidate 64-byte build configuration and Linux CBO check | Check all applicable cache geometries, alignment and matching CBO size declarations. |
 | Zicbom | Candidate permission probe, related cache-management tests | Check clean, flush and invalidate visibility and permission in the claimed coherence domain. |
@@ -167,6 +167,7 @@ guarantee.
 [qualification]: TEST_STATUS.md#discovery-qualification-follow-up
 [pipeline-acceptance]: TEST_STATUS.md#pipeline-and-platform-acceptance-evidence
 [control-proof]: TEST_STATUS.md#inductive-control-and-ram-contracts
+[lrsc-progress]: TEST_STATUS.md#constrained-lrsc-progress-across-the-simulation-ram-path
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 [pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 

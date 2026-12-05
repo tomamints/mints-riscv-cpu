@@ -215,11 +215,79 @@ def zaamo():
     return circuit + "\n" + arbiter()
 
 
+
+LRSC_PATH_PREFIX = """
+import eei::*;
+module lrsc_progress_path (
+    input logic clk, rst,
+    core_data_if.slave upstream,
+    Membus.slave i_membus, dma_ram_membus,
+    Membus.master arb_ram_membus,
+    output logic reservation, cpu_ram_fire, data_mmio_fire, sc_handoff
+);
+    Membus d_membus(), mmio_membus(), mmio_ram_membus(), mmio_rom_membus(),
+           dbg_membus(), aclint_membus(), plic_membus(), mmio_dma_membus(), uart_membus();
+    logic memarb_last_i, memarb_issue_is_i, memarb_select_d, d_membus_low_priority;
+    wire fence_drain = 1'b0;
+    wire Addr MMAP_DBG_ADDR = Addr'(64'h40000000);
+    wire amou_master_is_sc, amou_hold_dma_zaamo_write;
+    assign cpu_ram_fire = mmio_ram_membus.valid && mmio_ram_membus.ready;
+    assign data_mmio_fire = d_membus.valid && d_membus.ready;
+    assign sc_handoff = amou_master_is_sc && d_membus.ready;
+    lrsc_unused_device rom(mmio_rom_membus), dbg(dbg_membus), timer(aclint_membus),
+                       plic(plic_membus), dma_regs(mmio_dma_membus), uart(uart_membus);
+    amounit atomic (
+        .clk(clk), .rst(rst), .reservation_clear(1'b0),
+        .reservation_valid(reservation), .slave(upstream),
+        .slave_low_priority(1'b0), .master_low_priority(d_membus_low_priority),
+        .master(d_membus), .master_is_sc(amou_master_is_sc),
+        .hold_dma_zaamo_write(amou_hold_dma_zaamo_write),
+        DMA_CONNECTIONS
+    );
+"""
+
+LRSC_PATH_SUFFIX = """
+endmodule
+
+module lrsc_unused_device (Membus.slave device);
+    assign device.ready = 1'b0;
+    assign device.rvalid = 1'b0;
+    assign device.rdata = 0;
+endmodule
+"""
+
+
+def lrsc_progress():
+    top = (ROOT / "src/top.sv").read_text()
+
+    def exact(pattern, label):
+        matches = re.findall(pattern, top, re.MULTILINE | re.DOTALL)
+        if len(matches) != 1:
+            raise ValueError(f"Expected one live LR/SC component for {label}, found {len(matches)}")
+        return matches[0]
+
+    # Preserve the actual CPU request mux and its separate response-owner FF.
+    owner = exact(r"(^    always_ff @\(posedge clk or negedge rst\) begin\n"
+                  r"        if \(!rst\) begin\n            memarb_last_i.*?^    end$)", "instruction/data response owner")
+    mux = exact(r"(^    always_comb begin\n(?:(?!^    end$).)*?"
+                r"^        memarb_select_d = .*?^    end$)", "instruction/data request mux")
+    mmio = exact(r"(^    mmio_controller mmioc\s*\([^;]+;)", "MMIO wiring")
+    arb = exact(r"(^    ram_arbiter_cpu_prio ram_arb\s*\([^;]+;)", "RAM arbitration wiring")
+    # Copy the actual address translation and DMA accepted-write event.
+    dma = exact(r"(^        \.dma_write_fire\([^\n]+\),\n(?: *//[^\n]*\n)*"
+                r"^        \.dma_write_addr\([^\n]+\)),", "DMA reservation wiring")
+    return "\n".join((
+        amo_source(), (ROOT / "src/mmio_controller.sv").read_text(),
+        (ROOT / "src/ram_arbiter.sv").read_text(),
+        once(LRSC_PATH_PREFIX, "DMA_CONNECTIONS", dma), owner, mux, mmio, arb, LRSC_PATH_SUFFIX,
+    ))
+
+
 def lower(args, top, observed, inputs):
     obs_path = args.out / "observed.sv"
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
-    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract"):
+    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract"):
         interfaces = ["membus_if.sv"]
         if top != "ram_arbiter_contract":
             interfaces.append("core_data_if.sv")
@@ -233,6 +301,8 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
+    if top == "lrsc_progress_contract":
+        flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
     if top in ("vector_timing_contract", "scalar_issue_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
@@ -252,19 +322,54 @@ def lower(args, top, observed, inputs):
     (args.out / "design.v").write_text(result.stdout)
 
 
+def run_check(args, name, command, markers=(), timeout=180):
+    log = args.out / (name + ".log")
+    try:
+        with log.open("w") as handle:
+            result = subprocess.run(command, cwd=args.out, stdout=handle,
+                                    stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{name} timed out; see {log}") from None
+    pending = set(markers)
+    with log.open() as handle:
+        for line in handle:
+            pending = {marker for marker in pending if marker not in line}
+            if not pending:
+                break
+    if result.returncode or pending:
+        raise SystemExit(f"{name} did not finish as expected; see {log}")
+
+
 def run_sat(args, top, name, sat, marker):
     prep = f"read_verilog -formal -noautowire design.v; prep -top {top} -flatten; async2sync; opt; "
-    log = args.out / (name + ".log")
-    with log.open("w") as handle:
-        result = subprocess.run([args.yosys, "-p", prep + sat], cwd=args.out,
-                                stdout=handle, stderr=subprocess.STDOUT, timeout=180)
-    with log.open() as handle:
-        matched = any(marker in line for line in handle)
-    if result.returncode or not matched:
-        raise SystemExit(f"{top} {name} did not finish as expected; see {log}")
+    run_check(args, name, [args.yosys, "-p", prep + sat], (marker,))
+
+
+def prove_lrsc_progress(args, top, cover_bound):
+    # Expose only the bad-state output to PDR, not the positive cover goals.
+    lower_aig = (
+        f"read_verilog -formal -noautowire design.v; hierarchy -top {top}; "
+        "delete -output o:saw_contended_word o:saw_contended_doubleword; "
+        "select -assert-count 1 o:*; select -assert-count 1 o:bad; "
+        "proc; flatten; async2sync; opt -full; techmap; opt -full; "
+        "abc -g AND; dffunmap; aigmap; opt_clean; write_aiger -zinit -symbols progress.aig"
+    )
+    run_check(args, "progress-aig", [args.yosys, "-p", lower_aig])
+    # ABC can exit zero even if PDR times out or finds a counterexample.
+    run_check(args, "progress", [args.abc, "-c", "read_aiger progress.aig; pdr -T 125"],
+              ("Verification of invariant with", "Property proved."))
+    for mode in ("word", "doubleword"):
+        observed = f"saw_contended_{mode}"
+        run_sat(args, top, f"cover-{mode}",
+                f"sat -falsify -seq {cover_bound} -prove {observed} 0 -show {observed} -show rst",
+                "model found: FAIL")
+    print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; inductive deadline and both contended covers")
 
 
 def prove(args, top, witness, bound):
+    if top == "lrsc_progress_contract":
+        prove_lrsc_progress(args, top, bound)
+        return
     # LR/SC induction ranges over arbitrary binary flop states. Also check
     # the reset base separately with Yosys's explicit undefined-value model,
     # so unknown initial state does not mask a post-reset violation.
@@ -297,10 +402,11 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "zaamo", "lrsc"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "zaamo", "lrsc", "lrsc-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
+    parser.add_argument("--abc", default="yosys-abc")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.design == "multiply":
@@ -313,8 +419,10 @@ def main():
         config = ("scalar_issue_contract", scalar_issue, ("src/eei.sv", "src/corectrl.sv"), "saw_execution", 76)
     elif args.design == "zaamo":
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
-    else:
+    elif args.design == "lrsc":
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
+    else:
+        config = ("lrsc_progress_contract", lrsc_progress, ("src/eei.sv",), None, 32)
     top, observed, inputs, witness, bound = config
     if args.phase == "lower":
         lower(args, top, observed, inputs)

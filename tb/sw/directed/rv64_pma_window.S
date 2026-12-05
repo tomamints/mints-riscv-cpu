@@ -41,6 +41,26 @@
 .Ldone\@:
 .endm
 
+
+/* Keep LR at byte 60 in a 64-byte instruction block. The code between LR
+ * and SC belongs to the next block, whether or not it hits. Only the
+ * forward entry jump skips padding; neither retry nor the pair executes it. */
+.macro lrsc_line_cross width
+    li a2, 32
+    j .Lcross_retry\@
+    .balign 64
+    .skip 60
+.Lcross_retry\@:
+    lr.\width\().aq t0, (a1)
+    addi t0, t0, 1
+    sc.\width\().rl t1, t0, (a1)
+    beqz t1, .Lcross_done\@
+    addi a2, a2, -1
+    bnez a2, .Lcross_retry\@
+    j fail
+.Lcross_done\@:
+.endm
+
 .section .text.init,"ax"
 .globl _start
 _start:
@@ -136,6 +156,20 @@ _start:
 supervisor:
     ld t1, 0(a1)
     check t1, 0xdeadc0de00000015
+
+    /* The same main-memory window through Sv39, exercising both lanes
+     * of word SC and a doubleword SC with an instruction-block crossing. */
+    lrsc_line_cross w
+    ld t1, 0(a1)
+    check t1, 0xdeadc0de00000016
+    addi a1, a1, 4
+    lrsc_line_cross w
+    addi a1, a1, -4
+    ld t1, 0(a1)
+    check t1, 0xdeadc0df00000016
+    lrsc_line_cross d
+    ld t1, 0(a1)
+    check t1, 0xdeadc0df00000017
     li t1, 1
     j done
 fail:

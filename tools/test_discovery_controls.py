@@ -36,6 +36,28 @@ class FormalLoweringTests(unittest.TestCase):
         for excluded in ("memory_op", "divrem", "compress", "fp_iter"):
             self.assertIn(f"wire {excluded} = 1'b0;", lowered)
 
+    def test_lrsc_progress_uses_the_live_ram_path(self):
+        lowered = PROOFS["lrsc_progress"]()
+        for connection in (
+            "memarb_last_i     <= memarb_issue_is_i",
+            "d_membus.rvalid = mmio_membus.rvalid && !memarb_last_i",
+            ".dma_write_addr(MMAP_RAM_BEGIN + dma_ram_membus.addr)",
+            ".hold_dma((amou_master_is_sc && d_membus.ready) ||",
+            ".req_core    (mmio_membus)",
+        ):
+            self.assertIn(connection, lowered)
+
+    def test_lrsc_progress_rejects_a_missing_mux(self):
+        original = Path.read_text
+
+        def changed(path, *args, **kwargs):
+            source = original(path, *args, **kwargs)
+            return source.replace("memarb_select_d =", "not_the_live_mux =") if path.name == "top.sv" else source
+
+        with patch.object(Path, "read_text", changed):
+            with self.assertRaisesRegex(ValueError, "request mux"):
+                PROOFS["lrsc_progress"]()
+
     def test_changed_production_hold_wiring_is_rejected(self):
         original = Path.read_text
 

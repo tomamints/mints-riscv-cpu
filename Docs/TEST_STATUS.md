@@ -2579,6 +2579,60 @@ response owner in the generated arbiter checker. The combination
 strengthens the evidence without establishing complete Zkt, Zvkt,
 platform PMAs or RVA23S64 conformance.
 
+#### Constrained LR/SC progress across the simulation RAM path
+
+The `lrsc-progress` harness uses the production atomic unit, the I/D
+request mux and response-owner register extracted from `top.sv`, the
+MMIO controller's RAM route, and the CPU/DMA RAM arbiter and its live
+handoff wiring. ABC property-directed reachability proves that, starting
+from reset, the modeled LR/SC pair completes by the 56-clock deadline
+and that a success response corresponds to exactly one accepted CPU
+RAM write with the expected address, mask and bus payload. The
+reservation is established by LR and no longer valid at completion.
+
+The target and DMA beat are symbolic across the bounded 128 MiB
+physical RAM window. The proof covers naturally aligned word accesses
+in either lane and doubleword accesses. Fetch reads and non-overlapping
+DMA writes can be offered every cycle, and same-beat DMA reads are
+allowed. The pair presents SC after up to three extra gap cycles and
+assumes no other CPU data operation, no new reset, no
+reservation-clearing event and no DMA write to the reserved beat.
+The RAM model accepts a continuously offered request within four
+clocks and returns exactly one response within the next four clocks.
+Covers reach a contended upper-lane word SC and doubleword SC, with
+fetch, DMA and RAM wait observed in both. This is a proved deadline
+for the **modeled bus path**, not a latency measurement of the
+simulator or a guarantee for arbitrary backend starvation, D-cache,
+MMU, additional harts or an FPGA board.
+
+```sh
+python3 tools/prove-discovery-controls.py lower lrsc-progress build/control-proof/lrsc-progress
+python3 tools/prove-discovery-controls.py prove lrsc-progress build/control-proof/lrsc-progress
+```
+
+This proof also uses the `yosys-abc` executable from the Yosys toolchain.
+The generated AIG, invariant result and both cover logs stay in the
+output directory. In a negative control, shortening only the checker
+deadline to two clocks produced a reachable failure.
+
+Complementary full-core checks on the discovery simulator use
+`test-rv64-pma-windows`. At all four sampled RAM windows, the new
+Sv39 S-mode loops verify low and high word and doubleword SC, with LR
+at offset 60 of a 64-byte instruction block and SC in the next block.
+The final 64-bit value is checked after each case. The four windows
+and the distinct-address control pass **5/5** with normal RAM and
+**5/5** each under two delay schedules (seeds 89 and 177). For seed 177,
+the additional response delay was 25–68 cycles, ready gaps up to 17
+cycles, and refresh-like stalls 24 cycles per 83. The same five ELFs
+also pass on the pinned Spike with `Zicclsm` enabled. A separate repeat
+of `UVM_MEMBUS_BLOCK_BYTES=64 bash tools/test-uvm-membus.sh lrsc`
+passes **16/16** fixed/seeded quiet, disjoint, adjacent and overlapping
+DMA cases using the UVM simulator configuration.
+
+These checks cover the modeled RAM path and tested workloads in
+different ways. They do not alone establish Ziccrse for the complete
+execution environment or change the features advertised to software.
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
