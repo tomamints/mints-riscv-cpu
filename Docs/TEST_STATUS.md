@@ -2466,6 +2466,74 @@ alone, use `make test-rv64-pma-windows` with the normal discovery
 configuration. None of these checks changes software-visible ISA
 declarations or the DE0-CV configuration.
 
+#### Pipeline and platform acceptance evidence
+
+The new pipeline observer is simulation-only and records accepted
+instruction positions and cycles, not operand or result data. It does
+not change synthesis or the underlying CPU behavior. The existing
+Linux/KVM/ACT4 baseline is kept pinned separately. With the observer
+disabled, the ordinary discovery, scalar and vector directed suites
+passed **78/78** on the new simulator. The pinned core and privileged
+memory/counter ACT4 fixtures also replayed **73/73** and **97/97**.
+
+- **Scalar Zkt** – all 64 sampled forms have identical ID, EX, MEM and
+  retirement schedules with normal RAM and with verified seed-89 RAM
+  stalls. This includes dependent consumers and the multiplier
+  request/completion events. Additional tests vary destination aliases
+  (first source, second source or x0 for the noncompressed forms) and
+  use the largest immediate shift amounts.
+- **Multiplier control proof** – Yosys induction on the production
+  64-bit multiplier state machine proves the completion schedule for
+  arbitrary operand and request sequences after reset. The independent
+  countdown model includes requests arriving while busy. A cover
+  witness reaches two completions, and the earlier bounded test still
+  rejects the deliberately incorrect completion cycle. Both scalar and
+  vector multiply use this leaf. This is not an inductive proof of
+  either enclosing pipeline.
+- **Vector Zvkt** – the combined probe inventory checks **279, 283,
+  291 and 219** applicable masked/unmasked forms at SEW 8/16/32/64
+  respectively. Matching accepted stages and retirement were observed
+  for both streams in each sampled layout. An additional **44** runs
+  cover six masked/unmasked forms at VL=1 and VLMAX for the **22**
+  required integer/fractional SEW/LMUL pairs. The short-vector probe
+  tests `vstart=1` and the reset of `vstart` after execution. Four
+  arithmetic/logical forms also pass isolated tail and masked-data
+  comparisons, with checked active results.
+- **Main-memory PMA and hardware page-table reads** – **5/5** with
+  normal RAM and **5/5** with seed-89 delay. At four RAM locations the
+  fixture executes all nine word and doubleword AMOs, short word and
+  doubleword LR/SC loops, cross-block scalar accesses, aligned
+  instruction fetch and a hardware Sv39 walk whose root is in that
+  location. The fifth checks two pairs of distinct locations separated
+  by 64 MiB, for simultaneous data storage and instruction fetch.
+- **Supervisor and Sha** – **49/49** directed guest mode, two-stage
+  translation, pointer masking and state-enable cases pass on each of
+  the normal and shim builds. The additional CSR contract test passes
+  on both. It covers direct vector-base readback in both banks, Bare
+  and Sv39/x4 mode readback, the four implemented HPM-enable bits, UXLEN
+  and both supervisor execution-environment ECALL transitions. The five
+  PMA ELFs and the CSR contract ELF also pass unchanged on the separately
+  pinned Spike 1.1.1-dev reference with the matching memory/ISA setup.
+
+To reproduce with the matching simulator pair and bare-metal ROM:
+
+```sh
+bash tools/replay-discovery-stage-timing.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX BUILD_OUT
+python3 tools/prove-mulunit-latency.py BUILD_OUT/mul-formal --induct
+```
+
+Use the discovery build configuration with `test-rv64-pma-windows`
+and `test-rv64-s64-csr-contract` for the additional architectural cases.
+
+These results are sufficient to distinguish the completed replay
+matrix from unresolved profile claims. The timing probes sample legal
+encodings, operand pairs and public configurations; they do not
+establish data-independent execution latency for all pipeline and
+vector states. The memory results do not prove platform-wide coherence
+or progress for other masters. The broader supervisor/guest
+architectural scope also remains separate from the tested cases. No
+new software-visible ISA claims are enabled.
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)

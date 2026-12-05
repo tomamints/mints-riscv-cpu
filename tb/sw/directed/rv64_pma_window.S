@@ -7,6 +7,40 @@
     bne \reg, t6, fail
 .endm
 
+/* All AMOs return the old value; every word case also checks the other lane. */
+.macro amo_case op, width, updated
+    .ifc \width,w
+        li t0, 0xdeadc0de80000015
+    .else
+        li t0, 0x8000000000000015
+    .endif
+    sd t0, 0(a1)
+    li t0, 0x26
+    amo\op\().\width t1, t0, (a1)
+    .ifc \width,w
+        check t1, 0xffffffff80000015
+        ld t1, 0(a1)
+        check t1, (0xdeadc0de00000000 | \updated)
+    .else
+        check t1, 0x8000000000000015
+        ld t1, 0(a1)
+        check t1, \updated
+    .endif
+.endm
+
+.macro lrsc_inc width
+    li a2, 32
+.Lretry\@:
+    lr.\width t0, (a1)
+    addi t0, t0, 1
+    sc.\width t1, t0, (a1)
+    beqz t1, .Ldone\@
+    addi a2, a2, -1
+    bnez a2, .Lretry\@
+    j fail
+.Ldone\@:
+.endm
+
 .section .text.init,"ax"
 .globl _start
 _start:
@@ -35,27 +69,34 @@ _start:
     lbu t1, 69(s0)
     check t1, 0x5a
 
-    /* Aligned word and doubleword atomics, plus a short LR/SC loop. */
+    /* All nine word and doubleword AMOs, both LR/SC widths. */
     addi a1, s0, 0xa0
-    li t0, 0x0000008a00000013
+    amo_case add,  w, 0x8000003b
+    amo_case swap, w, 0x26
+    amo_case xor,  w, 0x80000033
+    amo_case and,  w, 0x04
+    amo_case or,   w, 0x80000037
+    amo_case min,  w, 0x80000015
+    amo_case max,  w, 0x26
+    amo_case minu, w, 0x26
+    amo_case maxu, w, 0x80000015
+    amo_case add,  d, 0x800000000000003b
+    amo_case swap, d, 0x26
+    amo_case xor,  d, 0x8000000000000033
+    amo_case and,  d, 0x04
+    amo_case or,   d, 0x8000000000000037
+    amo_case min,  d, 0x8000000000000015
+    amo_case max,  d, 0x26
+    amo_case minu, d, 0x26
+    amo_case maxu, d, 0x8000000000000015
+    li t0, 0xdeadc0de00000013
     sd t0, 0(a1)
-    li t0, 7
-    amoadd.w t1, t0, (a1)
-    check t1, 19
+    lrsc_inc w
     ld t1, 0(a1)
-    check t1, 0x0000008a0000001a
-    amoadd.d t1, t0, (a1)
-    check t1, 0x0000008a0000001a
-    li a2, 32
-1:  lr.d t0, (a1)
-    addi t0, t0, 1
-    sc.d t1, t0, (a1)
-    beqz t1, 2f
-    addi a2, a2, -1
-    bnez a2, 1b
-    j fail
-2:  ld t1, 0(a1)
-    check t1, 0x0000008a00000022
+    check t1, 0xdeadc0de00000014
+    lrsc_inc d
+    ld t1, 0(a1)
+    check t1, 0xdeadc0de00000015
 
     /* The tested window must also supply naturally aligned instruction fetch. */
     addi t2, s0, 0x80
@@ -67,6 +108,34 @@ _start:
     jalr ra, 0(t2)
     check a0, 91
 
+    /* Verify that the page containing the sample can hold a hardware-read
+     * root table. Both this fixture and the sample reside under VPN2=2. */
+    la t0, fail
+    csrw stvec, t0
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 0x1f
+    csrw pmpcfg0, t0
+    srli t0, s0, 12
+    slli t1, t0, 12
+    li t2, 0x200000cf
+    sd t2, 16(t1)
+    fence rw, rw
+    li t1, (8 << 60)
+    or t0, t0, t1
+    csrw satp, t0
+    sfence.vma
+    la t0, supervisor
+    csrw mepc, t0
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    mret
+
+supervisor:
+    ld t1, 0(a1)
+    check t1, 0xdeadc0de00000015
     li t1, 1
     j done
 fail:
@@ -80,3 +149,5 @@ done:
 .balign 8
 .globl tohost
 tohost: .dword 0
+.globl fromhost
+fromhost: .dword 0

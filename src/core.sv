@@ -2413,6 +2413,25 @@ module core (
 		end
 `endif
 `ifndef SYNTHESIS
+		// Observe accepted pipeline events without logging source/result data.
+		if (rst && $test$plusargs("TRACE_TIMING_STAGES")) begin
+			if (exq_wvalid && exq_wready)
+				$display("[TIMING_STAGE] kind=ID cycle=%0d pc=%016h", debug_cycle, exq_wdata.addr);
+			if (exq_rvalid && exq_rready)
+				$display("[TIMING_STAGE] kind=EX cycle=%0d pc=%016h", debug_cycle, exs_pc);
+			if (wbq_wvalid && wbq_wready)
+				$display("[TIMING_STAGE] kind=MEM cycle=%0d pc=%016h", debug_cycle, mems_pc);
+			if (exs_muldiv_accept)
+				$display("[TIMING_STAGE] kind=MDU_START cycle=%0d pc=%016h", debug_cycle, exs_pc);
+			if (exs_muldiv_rvalid)
+				$display("[TIMING_STAGE] kind=MDU_DONE cycle=%0d pc=%016h", debug_cycle, exs_pc);
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT
+			if (mems_vector_commit)
+				$display("[TIMING_STAGE] kind=VEC_DONE cycle=%0d pc=%016h", debug_cycle, mems_pc);
+`endif
+		end
+`endif
+`ifndef SYNTHESIS
 		if ($test$plusargs("TRACE_HEARTBEAT") && wbs_valid && (minstret[19:0] == 20'h0)) begin
 			$display("[HEARTBEAT] minstret=%h pc=%h inst=%h mode=%0d satp=%h trap=%b",
 				minstret,

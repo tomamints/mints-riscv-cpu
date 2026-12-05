@@ -7,9 +7,12 @@ from pathlib import Path
 import random
 import subprocess
 from collections import Counter
+from fractions import Fraction
 from itertools import zip_longest
 
 from ram_shim_evidence import check_schedule
+from timing_stage_evidence import parse_stages, check_stages
+from zvkt_vector_scope import check_vector_forms
 from zkt_scalar_scope import SCALAR_ZKT, EXTRA_SCALAR, validate_scalar_scope
 
 # RV64 I/M/C and the implemented Zbb overlap in scalar crypto v1.0.1 §31.6.5.
@@ -86,9 +89,45 @@ VECTOR_PERMUTE = [
     "vslideup.vi v24,v8,1", "vslideup.vx v24,v8,a1", "vslidedown.vx v24,v8,a1",
 ]
 ENCODED_CONSTANT = {"lui", "auipc", "c.lui", "c.nop", "vmv.v.i"}
+INACTIVE_EXPECTED = {"vadd.vv": 12, "vand.vv": 5, "vxor.vv": 2, "vmul.vv": 35}
+RESTART_OPS = [
+    "vadd.vv v24,v8,v16", "vsub.vx v24,v8,s1", "vsll.vx v24,v8,s1",
+    "vmul.vv v24,v8,v16", "vslide1down.vx v24,v8,s1", "vandn.vv v24,v8,v16",
+]
+GEOMETRY_OPS = [f"{op}.vv v24,v8,v16" for op in ("vadd", "vandn", "vmul")]
+
+
+def parse_lmul(value):
+    if value in ("1", "2", "4", "8"):
+        return Fraction(int(value))
+    if value in ("mf2", "mf4", "mf8"):
+        return Fraction(1, int(value[-1]))
+    raise argparse.ArgumentTypeError("LMUL requires 1, 2, 4, 8, mf2, mf4, or mf8")
+
 
 ITERATIONS = 64
 MASK = (1 << 64) - 1
+
+
+def scalar_encoding(op, register_case, max_shifts):
+    name, space, operands_text = op.partition(" ")
+    if not space:
+        return op
+    operands = operands_text.split(",")
+    if operands[0] == "t0" and register_case != "distinct":
+        operands[0] = {"source1": "s0", "source2": "s1", "discard": "x0"}[register_case]
+    if max_shifts:
+        left = name.removeprefix("c.")
+        if left in ("slli", "srli", "srai", "rori"):
+            operands[-1] = "63"
+        elif left in ("slliw", "srliw", "sraiw", "roriw"):
+            operands[-1] = "31"
+    return name + " " + ",".join(operands)
+
+
+def operand_result_can_change(op):
+    name, _, operands = op.partition(" ")
+    return name not in ENCODED_CONSTANT and operands.split(",")[0] != "x0"
 
 
 def operands(varied: bool, iterations: int, seed=23):
@@ -103,11 +142,13 @@ def operands(varied: bool, iterations: int, seed=23):
 
 
 def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=4, vl=None,
-            tail="tu", mask="mu", seed=23, mask_bits=0x5555555555555555, inactive_only=None):
+            tail="tu", mask="mu", seed=23, mask_bits=0x5555555555555555, inactive_only=None, dependencies=False, restart=False, geometry=False, register_case="distinct"):
     fp_slide = any(op.startswith("vfslide") for op in ops)
     def vtype(width, multiplier, count=None, *, setup=False):
         policies = "tu,mu" if setup else f"{tail},{mask}"
-        config = f"e{width},m{multiplier},{policies}"
+        ratio = Fraction(multiplier)
+        group = f"m{ratio.numerator}" if ratio.denominator == 1 else f"mf{ratio.denominator}"
+        config = f"e{width},{group},{policies}"
         if count is None:
             return [f"vsetvli t0,zero,{config}"]
         if count <= 31:
@@ -127,7 +168,10 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
     # A gather index or slide amount is control, not varied data.
     if any("a1" in op for op in ops):
         lines += ["li a1,1"]
-    lines += ["loop:", "ld a0,0(a2)", "ld s1,8(a2)"]
+    if restart:
+        lines += ["li a4,1"]
+    use_public_alias = not vector_int and register_case != "distinct"
+    lines += ["loop:", "ld a0,0(a2)", "ld a5,8(a2)" if use_public_alias else "ld s1,8(a2)"]
     if inactive_only:
         # Build equal active lanes. Independently observe the excluded input
         # lane before the operation so unchanged test data cannot pass.
@@ -155,6 +199,9 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
         lines += ["vmv.v.x v8,a0", "vmv.v.x v16,s1"]
         if vl is not None:
             lines += vtype(sew, lmul, vl)
+        if geometry:
+            expected_vl = vl if vl is not None else 128 * lmul // sew
+            lines += ["csrr t0,vl", f"li t1,{expected_vl}", "bne t0,t1,failed"]
     for i, op in enumerate(ops):
         # Keep the encoded registers and control flow identical in the two runs.
         if vector_int:
@@ -170,10 +217,14 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
             if op.startswith("vmv.x.s"):
                 lines += [f"check_{i}:", f"result_{i}:", op]
                 continue
+            if restart:
+                lines += ["csrw vstart,a4"]
             lines += [f"check_{i}:", op]
+            if restart:
+                lines += ["csrr t1,vstart", "bnez t1,failed"]
             if widen:
                 lines += vtype(2 * sew, 2 * lmul)
-            if op.startswith(("vmerge.vim", "vslideup")):
+            if restart or op.startswith(("vmerge.vim", "vslideup")):
                 # vmerge.vim selects the constant at lane 0. Slide-up also leaves lane 0 unchanged.
                 lines += ["vslidedown.vi v4,v24,1", f"result_{i}:", "vmv.x.s t0,v4"]
             else:
@@ -183,9 +234,14 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
             if op.startswith("vrgatherei16"):
                 lines += vtype(sew, lmul) + ["vmv.v.x v16,s1"] + vtype(sew, lmul, vl)
         else:
+            if use_public_alias:
+                lines += ["addi s1,a5,0"]
             lines += ["addi s0,a0,0", ".option push",
                       ".option rvc" if op.startswith("c.") else ".option norvc",
                       f"check_{i}:", op, ".option pop"]
+            if dependencies:
+                rd = op.split(maxsplit=1)[1].split(",")[0] if " " in op else "x0"
+                lines += [f"add t1,{rd},a0", "xor t2,t1,s1"]
     lines += [
         "addi a2,a2,16", "addi a3,a3,-1", "bnez a3,loop",
         "li a0,1", "j report", ".balign 4", "failed:", "li a0,3",
@@ -204,9 +260,11 @@ def run(args, ops, name, varied, *, adjust_wide=True):
     asm.write_text(program(ops, varied, args.vector_int, args.vector_sew, args.iterations,
                            adjust_wide=adjust_wide, lmul=args.vector_lmul, vl=args.vector_vl,
                            tail=args.vector_tail, mask=args.vector_mask, seed=args.operand_seed,
-                           mask_bits=(0x3333333333333333 if args.vector_supplement or args.vector_inactive_only
+                           mask_bits=(0x3333333333333333 if args.vector_supplement or args.vector_inactive_only or args.vector_restart
                                       else 0x5555555555555555),
-                           inactive_only=args.vector_inactive_only))
+                           inactive_only=args.vector_inactive_only, dependencies=args.scalar_dependencies,
+                           restart=args.vector_restart, geometry=args.vector_geometry,
+                           register_case=args.scalar_registers))
     fp_slide = any(op.startswith("vfslide") for op in ops)
     march = "rv64imafdc" if fp_slide else "rv64imac"
     march += "_zicsr_zicond" + ("_zbb" if args.bitmanip else "")
@@ -221,10 +279,13 @@ def run(args, ops, name, varied, *, adjust_wide=True):
                if sym == "tohost" or sym.startswith(("check_", "result_", "inactive_"))}
     with mem.open("w") as out:
         subprocess.run(["python3", "tools/bin2hex.py", "8", binary], stdout=out, check=True)
+    sim_args = ["+TRACE_RETIRE"]
+    if args.stages:
+        sim_args.append("+TRACE_TIMING_STAGES")
     with log.open("w") as out:
         max_cycles = 2_000_000 + 1024 * len(ops) * args.iterations if args.vector_int else 1_000_000
         code = subprocess.run(
-            [args.simulator, args.rom, mem, str(max_cycles), "+TRACE_RETIRE", *args.sim_arg],
+            [args.simulator, args.rom, mem, str(max_cycles), *sim_args, *args.sim_arg],
             env=dict(os.environ, DBG_ADDR=str(symbols["tohost"])),
             stdout=out, stderr=subprocess.STDOUT, timeout=600 if args.vector_int else 60)
     log_text = log.read_text()
@@ -240,7 +301,7 @@ def run(args, ops, name, varied, *, adjust_wide=True):
             event = dict(field.split("=") for field in line.split()[1:])
             trace.append((int(event["pc"], 16), int(event["inst"], 16),
                           int(event["cycle"]), int(event["rd_data"], 16)))
-    return symbols, trace
+    return symbols, trace, parse_stages(lines) if args.stages else []
 
 
 
@@ -250,8 +311,8 @@ def compare_widening_timing(args):
     # change vtype (directed tests separately check the full result).
     narrow = ["vadd.vv v24,v8,v16", "vsub.vx v24,v8,s1,v0.t"]
     wide = ["vwaddu.vv v24,v8,v16", "vwsub.vx v24,v8,s1,v0.t"]
-    base_syms, base = run(args, narrow, "widen-control", True, adjust_wide=False)
-    wide_syms, extended = run(args, wide, "widen-candidate", True, adjust_wide=False)
+    base_syms, base, _ = run(args, narrow, "widen-control", True, adjust_wide=False)
+    wide_syms, extended, _ = run(args, wide, "widen-candidate", True, adjust_wide=False)
     if base_syms != wide_syms or not base:
         raise SystemExit("Widening timing probe changed the symbol map or did not retire")
     targets = {base_syms[f"check_{i}"] for i in range(len(narrow))}
@@ -287,8 +348,10 @@ def check_trace(ops, iterations, vector_int, symbols, fixed, varied_symbols, var
             hits[pc] += 1
         if pc in observed_pc:
             observed_hits[observed_pc[pc]] += 1
-            if inactive_only and (a[3], b[3]) != (12, 12):
-                raise SystemExit("Unexpected active result in the inactive-operand test")
+            if inactive_only:
+                expected = INACTIVE_EXPECTED[target[observed_pc[pc]].split()[0]]
+                if (a[3], b[3]) != (expected, expected):
+                    raise SystemExit("Unexpected active result in the inactive-operand test")
             changed[observed_pc[pc]] += a[3] != b[3]
         if pc in inactive_pcs:
             inactive_hits[pc] += 1
@@ -298,10 +361,27 @@ def check_trace(ops, iterations, vector_int, symbols, fixed, varied_symbols, var
             raise SystemExit(f"{op} retired {hits[pc]} rather than {iterations} times")
         if observed_hits[pc] != iterations:
             raise SystemExit(f"{op} had {observed_hits[pc]} result samples rather than {iterations}")
-        if not inactive_only and op.split()[0] not in ENCODED_CONSTANT and not changed[pc]:
+        if not inactive_only and operand_result_can_change(op) and not changed[pc]:
             raise SystemExit(f"Test did not exercise differing results for {op}")
     if inactive_only and any(inactive_hits[pc] != iterations or not inactive_changed[pc] for pc in inactive_pcs):
         raise SystemExit("The isolated inactive source elements were not observed to vary")
+
+
+def vector_ops(sew, supplement=False):
+    if supplement:
+        maskable = VECTOR_COMPARE + VECTOR_PERMUTE + ["vrgatherei16.vv v24,v8,v16"]
+        if sew in (32, 64):
+            maskable += [f"vfslide1{direction}.vf v24,v8,fa0" for direction in ("up", "down")]
+        unmasked = ["vmv.v.i v24,1", "vmv.x.s t0,v8"]
+    else:
+        if sew == 64:
+            maskable = [op for op in VECTOR if not op.startswith(("vwsll", "vnsr"))]
+        else:
+            maskable = VECTOR + VECTOR_WIDE
+        maskable += [f"v{signed}ext.vf{factor} v24,v8" for signed in ("s", "z")
+                     for factor in (2, 4, 8) if sew >= factor * 8]
+        unmasked = VECTOR_CARRY + VECTOR_UNMASKED + [f"vmv{n}r.v v24,v8" for n in (1, 2, 4, 8)]
+    return maskable + [f"{op},v0.t" for op in maskable] + unmasked
 
 
 def main():
@@ -311,23 +391,38 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--prefix", default="riscv64-unknown-elf-")
     parser.add_argument("--bitmanip", action="store_true")
+    parser.add_argument("--stages", action="store_true", help="also require accepted ID, EX and MEM event timestamps")
+    parser.add_argument("--scalar-dependencies", action="store_true", help="consume each scalar result through a dependent pair")
+    parser.add_argument("--scalar-registers", choices=("distinct", "source1", "source2", "discard"),
+                        default="distinct", help="sample scalar rd aliases; compressed forms retain their legal operands")
+    parser.add_argument("--scalar-max-shifts", action="store_true", help="select largest legal immediate shift amounts")
+
     parser.add_argument("--vector-int", action="store_true")
     parser.add_argument("--vector-supplement", action="store_true", help="sample additional compare, gather, slide and move forms")
+    parser.add_argument("--vector-geometry", action="store_true", help="sample supported register-group and length boundaries")
+    parser.add_argument("--vector-restart", action="store_true", help="check selected forms starting at vstart=1")
     parser.add_argument("--vector-inactive-only", choices=("tail", "mask"),
-                        help="hold active inputs fixed and vary only tail or masked values in vadd.vv")
+                        help="vary only tail or masked values in selected add, logical and multiply forms")
     parser.add_argument("--vector-tail", choices=("tu", "ta"), default="tu")
     parser.add_argument("--vector-mask", choices=("mu", "ma"), default="mu")
     parser.add_argument("--operand-seed", type=int, default=23)
     parser.add_argument("--vector-sew", type=int, choices=(8, 16, 32, 64), default=8)
-    parser.add_argument("--vector-lmul", type=int, choices=(1, 2, 4), default=4)
+    parser.add_argument("--vector-lmul", type=parse_lmul, default=4, metavar="{1,2,4,8,mf2,mf4,mf8}")
     parser.add_argument("--vector-vl", type=int, help="fixed VL for VLEN=128; default is VLMAX")
     parser.add_argument("--iterations", type=int, choices=range(16, ITERATIONS + 1), default=ITERATIONS,
                         metavar="16..64")
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
+    min_vl = 1 if args.vector_geometry else 2
     if args.vector_vl is not None and (not args.vector_int or
-            not 2 <= args.vector_vl <= 128 * args.vector_lmul // args.vector_sew):
-        parser.error("--vector-vl requires --vector-int and must be between 2 and VLMAX")
+            not min_vl <= args.vector_vl <= 128 * args.vector_lmul // args.vector_sew):
+        parser.error(f"--vector-vl requires --vector-int and must be between {min_vl} and VLMAX")
+    if not args.vector_geometry and args.vector_lmul not in (1, 2, 4):
+        parser.error("fractional and m8 layouts are available through --vector-geometry")
+    if args.vector_geometry and (
+            not args.vector_int or args.vector_supplement or args.vector_inactive_only or args.vector_restart
+            or args.vector_sew > min(64, 64 * args.vector_lmul)):
+        parser.error("--vector-geometry needs an applicable SEW/LMUL pair and no other vector probe mode")
     if not args.vector_int and (args.vector_lmul != 4 or args.vector_supplement or
                                 args.vector_tail != "tu" or args.vector_mask != "mu"):
         parser.error("vector options require --vector-int")
@@ -337,38 +432,46 @@ def main():
             or (args.vector_inactive_only == "tail" and not args.vector_vl < min(vlmax, 32))
             or (args.vector_inactive_only == "mask" and args.vector_vl != 3)):
         parser.error("inactive probe needs a short fixed VL for tail, or VL=3 for masking, and no supplement")
+    if args.vector_int and (args.scalar_dependencies or args.scalar_max_shifts or args.scalar_registers != "distinct"):
+        parser.error("scalar register, shift and dependency options cannot be used with vector probes")
+    if args.vector_restart and (not args.vector_int or args.vector_vl != 3
+                               or args.vector_supplement or args.vector_inactive_only):
+        parser.error("--vector-restart requires --vector-int --vector-vl 3 and no other vector probe mode")
     args.output.mkdir(parents=True, exist_ok=True)
-    whole = [f"vmv{n}r.v v24,v8" for n in (1, 2, 4, 8)]
     if args.vector_inactive_only:
-        ops = ["vadd.vv v24,v8,v16" + (",v0.t" if args.vector_inactive_only == "mask" else "")]
-    elif args.vector_supplement:
-        maskable = VECTOR_COMPARE + VECTOR_PERMUTE + ["vrgatherei16.vv v24,v8,v16"]
-        if args.vector_sew in (32, 64):
-            maskable += [f"vfslide1{direction}.vf v24,v8,fa0" for direction in ("up", "down")]
-        ops = maskable + [f"{op},v0.t" for op in maskable] + ["vmv.v.i v24,1", "vmv.x.s t0,v8"]
+        suffix = ",v0.t" if args.vector_inactive_only == "mask" else ""
+        ops = [f"{mnemonic} v24,v8,v16{suffix}" for mnemonic in INACTIVE_EXPECTED]
+    elif args.vector_restart or args.vector_geometry:
+        sample = RESTART_OPS if args.vector_restart else GEOMETRY_OPS
+        ops = sample + [f"{op},v0.t" for op in sample]
     elif args.vector_int:
-        maskable = list(VECTOR)
-        if args.vector_sew == 64:
-            maskable = [op for op in maskable if not op.startswith(("vwsll", "vnsr"))]
-        else:
-            maskable += VECTOR_WIDE
-        maskable += [f"v{signed}ext.vf{factor} v24,v8" for signed in ("s", "z")
-                     for factor in (2, 4, 8) if args.vector_sew >= factor * 8]
-        ops = maskable + [f"{op},v0.t" for op in maskable] + VECTOR_CARRY + VECTOR_UNMASKED + whole
+        width = args.vector_sew
+        forms = check_vector_forms(width, vector_ops(width) + vector_ops(width, True))
+        print(f"ZVKT_SCOPE: e{width} {forms} applicable masked/unmasked forms across both probes")
+        ops = vector_ops(width, args.vector_supplement)
     else:
         ops = BASE + COMPRESSED + ZICOND + (BITMANIP if args.bitmanip else [])
         validate_scalar_scope([op.split()[0] for op in ops], bitmanip=args.bitmanip)
         selected = sum(len(group) for key, group in SCALAR_ZKT.items() if key != "Zbb" or args.bitmanip)
         print(f"ZKT_SCOPE: {selected} applicable mnemonics and {len(EXTRA_SCALAR)} supplemental forms")
-    symbols, fixed = run(args, ops, "fixed", False)
-    varied_symbols, varied = run(args, ops, "varied", True)
+        ops = [scalar_encoding(op, args.scalar_registers, args.scalar_max_shifts) for op in ops]
+    symbols, fixed, first_stages = run(args, ops, "fixed", False)
+    varied_symbols, varied, second_stages = run(args, ops, "varied", True)
     check_trace(ops, args.iterations, args.vector_int, symbols, fixed, varied_symbols, varied,
                 inactive_only=bool(args.vector_inactive_only))
+    if args.stages:
+        try:
+            matched = check_stages(ops, symbols, args.iterations, args.vector_int, first_stages, second_stages, fixed)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        print(f"TIMING_STAGES_PASS: {matched} accepted stage events in each operand stream")
     label = ("ZVKT_INACTIVE_TIMING_PASS" if args.vector_inactive_only else
+             "ZVKT_RESTART_TIMING_PASS" if args.vector_restart else
+             "ZVKT_GEOMETRY_TIMING_PASS" if args.vector_geometry else
              "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS")
     print(f"{label}: {len(ops)} encodings × {args.iterations} pairs, "
           f"{len(fixed)} identical retirement timestamps")
-    if (args.vector_int and not args.vector_supplement and args.vector_sew == 8 and
+    if (args.vector_int and not args.vector_supplement and not args.vector_geometry and args.vector_sew == 8 and
             args.vector_lmul == 4 and args.vector_vl is None and
             args.vector_tail == "tu" and args.vector_mask == "mu"):
         compare_widening_timing(args)

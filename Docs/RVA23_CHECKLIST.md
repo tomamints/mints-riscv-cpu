@@ -54,7 +54,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 
 | Requirement | Existing evidence | Acceptance check |
 | --- | --- | --- |
-| RV64I | Candidate Linux and matched ACT4 core (51/51 I) | Close cases outside the selected base corpus, including the complete execution-environment ECALL contract. |
+| RV64I | Candidate Linux, matched ACT4 core (51/51 I), and contained U ECALL/requested S ECALL [contract test][pipeline-acceptance] | Retain the independent ISA and execution-environment regressions. |
 | M | Candidate matched ACT4 core (13/13 M), plus directed W-result checks | Confirm that the selected operands cover signedness, divide-by-zero, overflow and W-result extension. |
 | A | Candidate matched ACT4 ([Zaamo 18/18, Zalrsc 4/4][fp-atomic]), PMA corpus and earlier DMA checks | Establish LR/SC progress and AMO behavior in each claimed main-memory region. |
 | F | Candidate matched ACT4 ([84/84][fp-atomic]) and Spike result/flag comparison; related Linux FP context switch | Retain outcome/flag checks and test scalar FP state through context switches on the candidate. |
@@ -75,11 +75,11 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux check verifies exactly one zeroed 64-byte block | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | [Applicable scalar mnemonic inventory, sampled retirement timing and bounded multiplier-unit proof][qualification] | Extend from mnemonic samples to legal operand forms and shared pipeline/control paths. The bounded proof applies only to the multiplier leaf. |
+| Zkt | [Applicable mnemonic inventory, accepted pipeline-phase comparisons and a multiplier-unit induction proof][pipeline-acceptance] | The proof is for the multiplier leaf. Check the remaining pipeline/control states beyond the tested timings before advertising Zkt. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
-| Zvkt | [Sampled timing across four element widths, added comparison/permutation forms and isolated inactive inputs][qualification] | Finish the applicable form/control-path review and extend the inactive-input checks beyond the sampled add. Do not infer the guarantee from sample timing. |
+| Zvkt | [Applicable form inventory, four element widths, 22 vector geometries, restart and isolated inactive inputs][pipeline-acceptance] | The full form and geometry matrices are separate samples. Close the remaining admissible combinations and vector scheduling/control review before advertising Zvkt. |
 | Zihintntl | Candidate matched eight ACT4 hint cases | Retain legal execution without requiring a particular cache policy. |
 | Zicond | Candidate ACT4 and timing tests cover both conditional-zero encodings | Retain checks for dependencies and full-width operands. |
 | Zimop | All 40 applicable cases pass on the candidate | Retain zero-result and legal decode checks. |
@@ -114,8 +114,8 @@ guarantee.
 | Svbare | Candidate host and guest functional probes | Check legal Bare selection, address handling and transition from and to translated modes. |
 | Sv39 | Candidate nested translation probes and Linux | Check all implemented page sizes, walks, canonical address checks, permissions and maintenance operations. |
 | Svade | Candidate matched both Sv39 cases in the Supervisor ACT4 fixture | Verify accessed/dirty faults and the absence of an unintended PTE update at each applicable stage. |
-| Ssccptr | Candidate PMA ACT4 hardware walk case | Walk valid page tables in each qualifying main-memory region, not merely the single ACT4 fixture region. |
-| Sstvecd | Directed trap entry and Linux | Verify Direct mode and preservation of legal four-byte-aligned base addresses. |
+| Ssccptr | ACT4 hardware walk case and sampled root page tables at four main-memory locations | Document the qualifying region contract and retain the multi-location checks. |
+| Sstvecd | Directed trap entry, Linux and direct-base readback checks | Retain exact readback checks on the advertised address range. |
 | Sstvala | Candidate ACT4 address checks and directed original instruction values | Cover the remaining required address and instruction reporting cases, including faulting instruction width and supported breakpoint cases. |
 | Sscounterenw | Matched ACT4 and candidate HS writes and mode-specific reads for the implemented HPM counters | Cross-check the writable bits against every HPM counter the final configuration exposes. |
 | Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and directed two-stage PBMT checks | Verify the memory-type combination and resulting access behavior in both stages. Keep it separate from physical region declarations. |
@@ -136,9 +136,9 @@ guarantee.
 | Shcounterenw | Candidate writes and read checks for the implemented HPM counter bits | Cross-check every exposed nonconstant HPM slot against its writable hcounteren bit. |
 | Shvstvala | Candidate VS/VU tests check exact illegal encodings and preservation of HS registers | Check the remaining required trap classes and guest fault values. |
 | Shtvala | Candidate guest translation faults and selected HS trap checks | Verify guest physical fault-address reporting wherever required, including implicit page-table accesses. |
-| Shvstvecd | Selected Sha ACT4 and guest trap tests | Check Direct mode and legal base-address readback in the guest CSR bank. |
-| Shvsatpa | Candidate Bare and Sv39 VS-stage tests | Compare legal VS translation modes to the complete SATP mode set in the candidate. |
-| Shgatpa | Candidate Bare and Sv39x4 G-stage tests | Verify Bare and the x4 mode for every implemented supervisor page scheme, including legal readback. |
+| Shvstvecd | Selected Sha ACT4, guest traps and direct guest-vector-base readback | Retain both guest CSR readback and actual guest trap entry. |
+| Shvsatpa | Candidate Bare/Sv39 VS-stage tests and legal CSR readback | Keep the VS-stage capabilities in sync with every supervisor page scheme added in the future. |
+| Shgatpa | Candidate Bare/Sv39x4 G-stage tests and legal CSR readback | Keep the G-stage capabilities in sync with every supervisor page scheme added in the future. |
 
 ### Next acceptance gates
 
@@ -165,6 +165,7 @@ guarantee.
 [supervisor-act4]: TEST_STATUS.md#additional-supervisor-113-and-exception-checks
 [priv-act4]: TEST_STATUS.md#privileged-memory-and-counter-act4-with-the-discovery-reference
 [qualification]: TEST_STATUS.md#discovery-qualification-follow-up
+[pipeline-acceptance]: TEST_STATUS.md#pipeline-and-platform-acceptance-evidence
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 [pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 

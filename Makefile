@@ -650,6 +650,17 @@ test-rv64-sha-stateen: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sha-stateen --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-sha-stateen -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: test-rv64-s64-csr-contract
+test-rv64-s64-csr-contract: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-s64-csr-contract
+	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_s64_csr_contract.S -o $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.bin > $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-s64-csr-contract --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-s64-csr-contract -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 # Single-hart Linux in VS mode, with a separate G-stage monitor.
 H_LINUX_DIR ?= build/h-linux
 H_LINUX_CYCLES ?= 1800000000
@@ -909,10 +920,13 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 	grep -Eq '(^| )-DSVCPU_EXPERIMENTAL_RVA23_DISCOVERY=1( |$$)' $(dir $(SIM))sim.cfg
 	grep -Eq '(^| )-DSVCPU_CACHE_BLOCK_BYTES=64( |$$)' $(dir $(SIM))sim.cfg
 	mkdir -p $(TEST_BUILD_DIR)/rv64-pma-windows
-	set -e; for addr in 80040000 83ffff00 84000000 87ffff00; do \
+	set -e; for addr in 80040000 83ffff00 84000000 87ffff00 distinct; do \
 		elf=$(TEST_BUILD_DIR)/rv64-pma-windows/ram-$$addr.elf; \
+		if test "$$addr" = distinct; then \
+			src=tb/sw/directed/rv64_pma_distinct.S; defs=; \
+		else src=tb/sw/directed/rv64_pma_window.S; defs=-DPMA_TEST_BASE=0x$$addr; fi; \
 		$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-			-T tb/sw/directed/rv64_arch.ld -DPMA_TEST_BASE=0x$$addr tb/sw/directed/rv64_pma_window.S -o "$$elf"; \
+			-T tb/sw/directed/rv64_arch.ld $$defs "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done
