@@ -2701,12 +2701,18 @@ control changing only the upper word selector in the generated RTL
 fails. This begins at the fetch FIFO, so it does not prove how RAM or
 cache refill formed the beat, or cover unaligned 32-bit instructions.
 
+The `ram-map` SAT check uses the production decoder, RAM word-index
+selection, load/store classification and fetch PMA predicate. It checks
+the complete bounded 128 MiB discovery aperture, uniqueness of routed
+RAM word indices, and the isolated test mailbox overlay. This audit
+bounds the address-map claim, not ordering, cache coherence or progress.
+
 Use sv2v v0.0.13 and Yosys 0.33. Lowering and proof can run separately,
 for example if Yosys runs in a container. The output directory contains
 the generated verification RTL and separate induction and cover logs.
 
 ```sh
-for design in multiply scalar-issue scalar-retire aligned-fetch vector arbiter zaamo lrsc; do
+for design in multiply scalar-issue scalar-retire aligned-fetch ram-map vector arbiter zaamo lrsc; do
     python3 tools/prove-discovery-controls.py lower "$design" "build/control-proof/$design"
     python3 tools/prove-discovery-controls.py prove "$design" "build/control-proof/$design"
 done

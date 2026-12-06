@@ -106,7 +106,14 @@ Boot ROM, MMIO and unmapped regions are outside this main-memory claim.
 See the [address-decode RTL](../src/eei.sv) and the
 [load/store classification](../src/memunit.sv). The decoder and the
 existing probes are not a platform-wide coherence or forward-progress
-guarantee.
+guarantee. The `ram-map` proof checks that the live decoder, fetch
+eligibility and load/store classification agree on the aperture for
+every physical address in this configuration. Distinct aligned RAM
+words cannot alias in the modeled word index. A test's aligned
+`.tohost` mailbox temporarily replaces one word of RAM routing by a
+debug device and is not part of the normal Linux memory map. This
+static proof does not cover translation, PMP, or RAM service under
+contention.
 
 ### S64 additions
 
@@ -143,6 +150,64 @@ guarantee.
 | Shvsatpa | [Repeated VS Bare/Sv39 transitions with G-stage both Bare and active][trap-modes], and legal CSR readback | Keep the VS-stage capabilities in sync with every supervisor page scheme added in the future. |
 | Shgatpa | [Repeated functional G-stage Bare/Sv39x4 changes][trap-modes], and legal CSR readback | Keep the G-stage capabilities in sync with every supervisor page scheme added in the future. |
 
+### Single-configuration RVA23 test gate
+
+Run the [upstream RVA23 test selection][rva23-act] locally against one
+discovery simulator built with the external-interrupt fixture. The
+fixture provides test stimuli only and is not the normal Linux or
+physical board configuration. This gate freezes the core configuration
+and records the actual simulator, ROM, ACT revision, reference inputs,
+selected counts, ELF hashes and UART verdicts. It does not submit a
+test report or obtain a certificate.
+
+```sh
+bash tools/run-rva23-certificate.sh
+```
+
+The driver invokes upstream `make CERTIFICATE=RVA23` without a manual
+extension include/exclude filter. An ACT-selected case with no ELF
+remains in the denominator as not run. A compiled case needs both its
+named RVCP UART pass and a matching simulator result. A timeout or an
+inconsistent result is not a pass. A reported test failure is an
+observation that still needs classification as a DUT, harness or
+reference issue. The aggregate counts cannot close requirements with no
+applicable upstream test.
+
+Use the tables above for the spec-to-evidence review. In particular,
+retain the separate Zkt/Zvkt control checks and platform PMA analysis.
+Selection of a required extension in the ACT test model is not itself
+evidence that the extension is fully implemented. A Linux/KVM result on
+the no-injector binary stays attached to that binary.
+
+The first run selected and executed **3,224 test files in 82 suites**,
+with **3,222 passes, two test-reported failures and zero not run**. The
+same 3,224 Sail signatures were produced by both the standard upstream
+tool setup and a replay using the image's preinstalled Ruby/uv tools.
+The frozen simulator and ACT4 ROM/configuration hashes were checked
+before and after the run. There was no separate selected Zkt, Zvkt,
+Supm or Ss1p13 suite. Supervisor instruction, CSR, exception and interrupt
+suites still contribute to the supervisor review. The new
+`Privileged_ISA_1_13` reference is distinct from the earlier probe,
+whose UDB declared S/Sm 1.13 but whose Sail file selected 1.12.
+
+The two failures from the first pass have been classified:
+
+| ACT case | Disposition |
+| --- | --- |
+| `H_hcsr_access-00` | **Confirmed RTL gap.** The reference running 1.13 expects both required `hedeleg` bits 18 and 19 to be writable. The DUT reads zero after the write, matching the RTL write mask. This concerns register behavior and does not imply that the processor must synthesize a hardware-error source. See the [hypervisor delegation table][h-delegation]. |
+| `InterruptsS_wfi_timeout_VS-00` | **Reference-policy difference.** The DUT takes an immediate VS virtual-instruction exception where Sail's global WFI-as-NOP mode does not. The architecture allows the immediate exception under VTW. With only the Sail wait setting changed in a separate diagnostic run, the frozen DUT passes that VS test, while the S and U timeout tests now disagree because the DUT completes their WFI without waiting. Keep the original ACT failures visible. See the [virtual WFI rules][h-wfi]. |
+
+Both scalar redirect timing and the 22-geometry vector timing matrix
+were replayed on the exact same executable. The scalar comparison
+matched 64 encodings with 32 operand pairs each. The vector comparison
+matched 88,704 operand pairs. Neither is an all-state timing guarantee.
+The [separate Linux Supm selftest](TEST_STATUS.md#experimental-linux-supm-userspace)
+also passed **61/61**, with no skips, on the exact same executable using
+the archived Linux 6.13 boot and RAM images with verified SHA-256.
+The PMA suites selected here passed, including 20 Zicclsm tests,
+but the static address proof and external tests do not cover every
+ordering or forward-progress case.
+
 ### Next acceptance gates
 
 1. Preserve the updated executable that passed standalone Linux/RVV,
@@ -162,6 +227,9 @@ guarantee.
    checks justify advertising them.
 
 [rva23-spec]: https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html
+[rva23-act]: https://github.com/riscv/riscv-arch-test/blob/8885b81f0ec407feed6e17ec17da5f8728429357/docs/RVA23Cert.md
+[h-delegation]: https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-privileged.pdf#page=138
+[h-wfi]: https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-privileged.pdf#page=136
 [discovery]: TEST_STATUS.md#opt-in-linux-isa-discovery-candidate
 [core-act4]: TEST_STATUS.md#core-act4-with-the-discovery-reference
 [fp-atomic]: TEST_STATUS.md#floating-point-and-atomic-act4-with-the-discovery-reference

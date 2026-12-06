@@ -256,6 +256,36 @@ def aligned_fetch():
     )
 
 
+def discovery_ram_map():
+    def extract(name, pattern):
+        items = re.findall(pattern, (ROOT / "src" / name).read_text(), re.S)
+        if len(items) != 1:
+            raise ValueError(f"Expected one address-classification point in {name}: {pattern}")
+        return items[0]
+
+    mem = "memunit.sv"
+    body = [
+        extract(mem, r"localparam Addr MMAP_RAM_END\s*=\s*[^;]+;"),
+        extract(mem, r"function automatic logic is_ram_memory\b.*?endfunction"),
+        extract(mem, r"function automatic logic is_normal_memory\b.*?endfunction"),
+        extract("inst_fetcher.sv", r"function automatic logic fetch_is_executable\b.*?endfunction"),
+        extract("top.sv", r"function automatic logic \[RAM_ADDR_WIDTH-1:0\] addr_to_ramaddr\b.*?endfunction"),
+    ]
+    return "\n".join([
+        "module discovery_ram_map(input eei::Addr pa, input eei::Addr dbg_addr,",
+        "    output logic routed_ram, normal_data, ram_data, executable,",
+        "    output logic [eei::RAM_ADDR_WIDTH-1:0] word_index);",
+        "    import eei::*;",
+        *body,
+        "    assign routed_ram = mmap_decode(pa, dbg_addr) == MMAP_RAM;",
+        "    assign ram_data = is_ram_memory(pa);",
+        "    assign normal_data = is_normal_memory(pa);",
+        "    assign executable = fetch_is_executable(pa);",
+        "    assign word_index = addr_to_ramaddr(pa - MMAP_RAM_BEGIN);",
+        "endmodule",
+    ])
+
+
 def amo_source():
     src = (ROOT / "src/amounit.sv").read_text()
     data_if = (ROOT / "src/core_data_if.sv").read_text()
@@ -375,7 +405,7 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
-    if top == "lrsc_progress_contract":
+    if top in ("lrsc_progress_contract", "discovery_ram_map_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
     if top in ("vector_timing_contract", "scalar_issue_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
@@ -444,6 +474,15 @@ def prove(args, top, witness, bound):
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
         return
+    if top == "discovery_ram_map_contract":
+        run_sat(args, top, "map", "sat -verify -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS")
+        for condition in ("saw_last_ram_word", "saw_test_mailbox"):
+            run_sat(args, top, f"cover-{condition}",
+                    f"sat -falsify -set-def-inputs -prove {condition} 0 -show-inputs",
+                    "model found: FAIL")
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; complete physical decoding, both covers")
+        return
     if top == "aligned_fetch_contract":
         run_sat(args, top, "alignment", "sat -verify -set-def-inputs -prove invariant 1",
                 "SAT proof finished - no model found: SUCCESS")
@@ -485,7 +524,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "scalar-retire", "aligned-fetch", "zaamo", "lrsc", "lrsc-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "scalar-retire", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -504,6 +543,8 @@ def main():
         config = ("scalar_retire_contract", scalar_retire, ("src/fifo.sv",), "saw_control_and_retire", 14)
     elif args.design == "aligned-fetch":
         config = ("aligned_fetch_contract", aligned_fetch, (), None, 0)
+    elif args.design == "ram-map":
+        config = ("discovery_ram_map_contract", discovery_ram_map, ("src/eei.sv",), None, 0)
     elif args.design == "zaamo":
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
     elif args.design == "lrsc":

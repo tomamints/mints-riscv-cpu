@@ -63,6 +63,13 @@ class FormalLoweringTests(unittest.TestCase):
         self.assertIn("3'd4: instr_word = rdata[63:32];", lowered)
         self.assertIn("assign is_rvc = (rvcc_inst16[1:0] != 2'b11);", lowered)
 
+    def test_ram_map_uses_the_shared_production_decode_and_index(self):
+        lowered = PROOFS["discovery_ram_map"]()
+        self.assertIn("mmap_decode(pa, dbg_addr) == MMAP_RAM", lowered)
+        self.assertIn("addr_to_ramaddr(pa - MMAP_RAM_BEGIN)", lowered)
+        self.assertIn("MMAP_RAM_END = MMAP_RAM_NORMAL_END", lowered)
+        self.assertIn("mmap_is_ram(pa) || mmap_is_rom(pa)", lowered)
+
     def test_lrsc_progress_uses_the_live_ram_path(self):
         lowered = PROOFS["lrsc_progress"]()
         for connection in (
