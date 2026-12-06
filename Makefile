@@ -571,6 +571,19 @@ test-rv64-h-bare: $(SIM) bootrom-build build-rv64-h-bare-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-bare --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-bare -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+# Test the profile-specific H delegation bits without relying on ACT4.
+.PHONY: test-rv64-hedeleg
+test-rv64-hedeleg: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_H_BARE)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-hedeleg
+	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+		-DEXPECT_HEDELEG_113=$(EXPERIMENTAL_RVA23_DISCOVERY) -T tb/sw/directed/rv64_arch.ld \
+		tb/sw/directed/rv64_hedeleg.S -o $(TEST_BUILD_DIR)/rv64-hedeleg/hedeleg.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-hedeleg/hedeleg.elf $(TEST_BUILD_DIR)/rv64-hedeleg/hedeleg.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-hedeleg/hedeleg.bin > $(TEST_BUILD_DIR)/rv64-hedeleg/hedeleg.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-hedeleg --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-hedeleg -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: build-rv64-sv39-leaf-tests test-rv64-sv39-leaf
 build-rv64-sv39-leaf-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-sv39-leaf

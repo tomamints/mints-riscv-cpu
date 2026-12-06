@@ -135,7 +135,13 @@ module csrunit (
 `endif
 		;
 	localparam UIntX H_VSXL = UIntX'(2) << 32;
-	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff);
+	localparam UIntX H_HEDELEG_MASK = UIntX'(64'hb1ff)
+`ifdef SVCPU_EXPERIMENTAL_RVA23_DISCOVERY
+		// Privileged ISA 1.13 requires Software Check and Hardware Error
+		// delegation bits to be writable, independently of exception sources.
+		| (UIntX'(3) << 18)
+`endif
+		;
 	localparam UIntX H_MSTATUS_MASK = (UIntX'(1) << 39) | (UIntX'(1) << 38); // MPV, GVA
 	localparam UIntX H_MEDELEG_MASK = (UIntX'(1) << 10) | (UIntX'(1) << 22)
 `ifdef SVCPU_EXPERIMENTAL_H_G_SV39X4

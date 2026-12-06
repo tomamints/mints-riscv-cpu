@@ -194,15 +194,29 @@ The two failures from the first pass have been classified:
 
 | ACT case | Disposition |
 | --- | --- |
-| `H_hcsr_access-00` | **Confirmed RTL gap.** The reference running 1.13 expects both required `hedeleg` bits 18 and 19 to be writable. The DUT reads zero after the write, matching the RTL write mask. This concerns register behavior and does not imply that the processor must synthesize a hardware-error source. See the [hypervisor delegation table][h-delegation]. |
+| `H_hcsr_access-00` | **Confirmed and fixed in the discovery profile.** The original DUT masked writable `hedeleg` bits 18 and 19. The fix makes both writable as required by Privileged ISA 1.13. This is a register-behavior change, not an implementation of the corresponding exception sources. See the [hypervisor delegation table][h-delegation]. |
 | `InterruptsS_wfi_timeout_VS-00` | **Reference-policy difference.** The DUT takes an immediate VS virtual-instruction exception where Sail's global WFI-as-NOP mode does not. The architecture allows the immediate exception under VTW. With only the Sail wait setting changed in a separate diagnostic run, the frozen DUT passes that VS test, while the S and U timeout tests now disagree because the DUT completes their WFI without waiting. Keep the original ACT failures visible. See the [virtual WFI rules][h-wfi]. |
 
+The follow-up replay used the same 3,224 ELFs byte for byte, with the
+original Sail inputs, boot ROM and simulator build flags. It recorded
+**3,223 passes, one test-reported failure and zero not run**. Only
+`H_hcsr_access-00` changed from fail to pass. The VS WFI result remains
+a raw failure and no reference or WFI policy was changed.
+
+The independent
+`make test-rv64-hedeleg EXPERIMENTAL_RVA23_DISCOVERY=1` regression checks
+write, set, clear and readback from M and HS. It also checks that bits
+outside the write mask stay zero and that `medeleg` is unchanged. The
+same 1.13 test fails on the original simulator. The legacy integration
+profile also passes the directed test with bits 18 and 19 still fixed
+at zero.
+
 Both scalar redirect timing and the 22-geometry vector timing matrix
-were replayed on the exact same executable. The scalar comparison
+were replayed on the original frozen executable. The scalar comparison
 matched 64 encodings with 32 operand pairs each. The vector comparison
 matched 88,704 operand pairs. Neither is an all-state timing guarantee.
 The [separate Linux Supm selftest](TEST_STATUS.md#experimental-linux-supm-userspace)
-also passed **61/61**, with no skips, on the exact same executable using
+also passed **61/61**, with no skips, on that executable using
 the archived Linux 6.13 boot and RAM images with verified SHA-256.
 The PMA suites selected here passed, including 20 Zicclsm tests,
 but the static address proof and external tests do not cover every
