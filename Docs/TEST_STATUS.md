@@ -2925,10 +2925,15 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   code, mailbox and page tables. Both Bare and Sv39 (2 MiB leaves) pass
   on the normal discovery build and pinned Spike. Each sampled page
   checks aligned instruction fetch, both 32-bit lanes and 64-bit
-  AMO/LR-SC, and adjacent-page doubleword data and guards.
+  AMO/LR-SC, and adjacent-page doubleword data and guards. Separately,
+  the host and guest PMA, CBO/DMA and scalar misalignment suites
+  pass 13/13 with seed 89 and again with the heavier seed-177
+  delay and backpressure schedule.
 - **Supervisor 1.13/Sha** — the normal executable passes the 17
   directed Make targets (88/88 cases) for delegation, state-enable, trap values,
   timers, HPM, two-stage translation and the companion memory tests.
+  The pinned Damo interrupt ELF reports 37 passes and four
+  GEILEN-dependent skips. The pinned TRET subset passes 19/19.
   The original IRQ-enabled ACT4 results stay tied to that binary.
 - **Linux** — the rebuilt normal executable reaches `RVV-TEST-PASS`
   after the standalone RVV workload, context and signal checks. It
