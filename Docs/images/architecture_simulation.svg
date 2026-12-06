@@ -1,265 +1,311 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1190" viewBox="0 0 1680 1190">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1590" viewBox="0 0 1280 1590" role="img" aria-labelledby="sim-title sim-desc" font-family="Helvetica, Arial, sans-serif">
+<title id="sim-title">MiNTs-CPU architecture: Verilator SoC with the opt-in discovery units</title>
+<desc id="sim-desc">Block diagram of the MiNTs-CPU Verilator system-on-chip. The in-order five-stage pipeline (IF, ID, EX, MEM, WB) is shown with its I-side translation, I-cache and branch predictor, the integer units in EX, and the load/store unit, D-side translation and CSR unit in MEM. Opt-in units, off by default and enabled together by the discovery simulation build, are highlighted: bit-manipulation in the ALU, the scalar floating-point unit, the vector unit and hypervisor state in MEM, and the guest TLB with VS-stage Sv39 and G-stage Sv39x4 walkers in each translation unit. Below the core, the D-cache with store buffer, AMO unit and I/D arbiter lead across the platform boundary to the MMIO controller, the devices, and a RAM arbiter where CPU and DMA traffic meet before the RAM model. Verification harnesses and software are shown separately, followed by a table of the four build profiles.</desc>
 <defs>
-<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
-<marker id="arrowg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c4c4c4"/></marker>
+<marker id="arrow-board" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0532b"/></marker>
+<marker id="arrow-bus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555555"/></marker>
+<marker id="arrow-d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b8711a"/></marker>
+<marker id="arrow-i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3d6fb0"/></marker>
+<marker id="arrow-opt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a8780a"/></marker>
 </defs>
-<rect width="1680" height="1190" fill="#ffffff"/>
-<text x="840.0" y="32.0" font-family="Helvetica, Arial, sans-serif" font-size="26" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">MiNTs-CPU architecture: Verilator simulator SoC</text>
-<text x="840.0" y="60.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="normal" fill="#555" text-anchor="middle" dominant-baseline="middle">Shared CPU RTL with the simulator memory, I/O and verification harness; sizes are the plain Makefile defaults</text>
-<rect x="30" y="85" width="1230" height="345" rx="14" fill="#eef6ee" stroke="#4f8a4f" stroke-width="2"/>
-<text x="44" y="103.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">CPU core: in-order 5-stage pipeline, RV64IMAC, M/S/U privilege</text>
-<text x="1246" y="103.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#4f8a4f" text-anchor="end" dominant-baseline="middle" font-style="italic">IF → ID → EX → MEM → WB</text>
-<rect x="50" y="120" width="225" height="295" rx="14" fill="#e9f1fb" stroke="#3d6fb0" stroke-width="2"/>
-<text x="64" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#3d6fb0" text-anchor="start" dominant-baseline="middle">IF  instruction fetch</text>
-<rect x="290" y="120" width="200" height="295" rx="14" fill="#eef6ee" stroke="#4f8a4f" stroke-width="2"/>
-<text x="304" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">ID  decode</text>
-<rect x="505" y="120" width="220" height="295" rx="14" fill="#eef6ee" stroke="#4f8a4f" stroke-width="2"/>
-<text x="519" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">EX  execute</text>
-<rect x="740" y="120" width="300" height="295" rx="14" fill="#fdf3e6" stroke="#c47a1c" stroke-width="2"/>
-<text x="754" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#c47a1c" text-anchor="start" dominant-baseline="middle">MEM  memory access</text>
-<rect x="1055" y="120" width="190" height="295" rx="14" fill="#eef6ee" stroke="#4f8a4f" stroke-width="2"/>
-<text x="1069" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">WB  write back</text>
-<rect x="65" y="155" width="195" height="46" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
-<text x="162.5" y="171.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Instruction fetcher</text>
-<text x="162.5" y="186.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#3d6fb0" text-anchor="middle" dominant-baseline="middle">fetch / issue FIFOs, RVC expand</text>
-<rect x="65" y="209" width="195" height="46" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
-<text x="162.5" y="225.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Branch predictor</text>
-<text x="162.5" y="240.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#3d6fb0" text-anchor="middle" dominant-baseline="middle">PHT 128 / BTB 32 / RAS 8</text>
-<rect x="65" y="263" width="195" height="46" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
-<text x="162.5" y="279.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">ITLB (Sv39)</text>
-<text x="162.5" y="294.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#3d6fb0" text-anchor="middle" dominant-baseline="middle">8 entries</text>
-<rect x="65" y="317" width="195" height="46" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
-<text x="162.5" y="333.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">I-cache</text>
-<text x="162.5" y="348.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#3d6fb0" text-anchor="middle" dominant-baseline="middle">4 KiB, 32 B lines</text>
-<rect x="65" y="371" width="195" height="32" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="162.5" y="387.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">PMP fetch / issue checks</text>
-<rect x="305" y="160" width="170" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="390.0" y="186.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Instruction decoder</text>
-<rect x="305" y="225" width="170" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="390.0" y="244.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Register file</text>
-<text x="390.0" y="259.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">32 × 64 bit, 2R1W</text>
-<rect x="305" y="290" width="170" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="390.0" y="309.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Control / hazards</text>
-<text x="390.0" y="324.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">forwarding, stalls</text>
-<rect x="520" y="155" width="190" height="46" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="615.0" y="178.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">ALU</text>
-<rect x="520" y="209" width="190" height="46" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="615.0" y="225.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Branch unit</text>
-<text x="615.0" y="240.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">early JAL / JALR / branch redirect</text>
-<rect x="520" y="263" width="190" height="46" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="615.0" y="279.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Mul / Div unit</text>
-<text x="615.0" y="294.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">M extension</text>
-<rect x="520" y="317" width="190" height="46" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="615.0" y="333.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">CSR unit</text>
-<text x="615.0" y="348.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">traps, interrupts, counters</text>
-<rect x="755" y="155" width="130" height="46" rx="7" fill="#ffffff" stroke="#c47a1c" stroke-width="1.5"/>
-<text x="820.0" y="171.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">memunit</text>
-<text x="820.0" y="186.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">align / split</text>
-<rect x="755" y="209" width="130" height="46" rx="7" fill="#ffffff" stroke="#c47a1c" stroke-width="1.5"/>
-<text x="820.0" y="225.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">DTLB (Sv39)</text>
-<text x="820.0" y="240.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">8 entries</text>
-<rect x="755" y="263" width="130" height="46" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="820.0" y="286.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">PMP data check</text>
-<rect x="900" y="155" width="125" height="100" rx="7" fill="#ffffff" stroke="#c47a1c" stroke-width="1.5"/>
-<text x="962.5" y="184.4" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">D-cache</text>
-<text x="962.5" y="199.4" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">4 KiB</text>
-<text x="962.5" y="213.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">write-through</text>
-<text x="962.5" y="226.9" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">store buffer 4</text>
-<rect x="900" y="263" width="125" height="46" rx="7" fill="#ffffff" stroke="#c47a1c" stroke-width="1.5"/>
-<text x="962.5" y="279.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">AMO unit</text>
-<text x="962.5" y="294.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">LR/SC, AMO*</text>
-<rect x="755" y="317" width="270" height="46" rx="7" fill="#ffffff" stroke="#c47a1c" stroke-width="1.5"/>
-<text x="890.0" y="333.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">fence.i drain</text>
-<text x="890.0" y="348.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">store buffer + AMO idle before re-fetch</text>
-<rect x="1070" y="160" width="160" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="1150.0" y="186.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Register writeback</text>
-<rect x="1070" y="225" width="160" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="1150.0" y="244.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Retire</text>
-<text x="1150.0" y="259.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">minstret, retire port</text>
-<rect x="1070" y="290" width="160" height="52" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="1150.0" y="309.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Performance counters</text>
-<text x="1150.0" y="324.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#4f8a4f" text-anchor="middle" dominant-baseline="middle">cycle / instret CSRs</text>
-<path d="M 275 268 L 290 268" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 490 268 L 505 268" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 725 268 L 740 268" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 1040 268 L 1055 268" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 110 415 L 110 526" fill="none" stroke="#7a55b5" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="33.5" y="462" width="65.1" height="16" rx="3" fill="#ffffff" fill-opacity="0.92"/>
-<text x="66" y="470.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">ITLB miss</text>
-<path d="M 800 415 L 800 444 L 215 444 L 215 526" fill="none" stroke="#7a55b5" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="474.4" y="436" width="171.3" height="16" rx="3" fill="#ffffff" fill-opacity="0.92"/>
-<text x="560" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">DTLB miss → page-table walk</text>
-<path d="M 140 415 L 140 466 L 830 466 L 830 520" fill="none" stroke="#3d6fb0" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="340.6" y="458" width="318.8" height="16" rx="3" fill="#ffffff" fill-opacity="0.92"/>
-<text x="500" y="466.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#3d6fb0" text-anchor="middle" dominant-baseline="middle">fetch memory port: I-cache refill + I-side PTE reads</text>
-<path d="M 180 526 L 180 469" fill="none" stroke="#7a55b5" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 245 526 L 245 486 L 870 486 L 870 415" fill="none" stroke="#7a55b5" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="447.8" y="478" width="224.4" height="16" rx="3" fill="#ffffff" fill-opacity="0.92"/>
-<text x="560" y="486.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">D-side PTE reads → memunit → D-cache</text>
-<path d="M 962 415 L 962 520" fill="none" stroke="#c47a1c" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="959.6" y="458" width="200.8" height="16" rx="3" fill="#ffffff" fill-opacity="0.92"/>
-<text x="1060" y="466.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#c47a1c" text-anchor="middle" dominant-baseline="middle">D-cache miss / uncached / stores</text>
-<rect x="30" y="495" width="710" height="155" rx="14" fill="#f3eefb" stroke="#7a55b5" stroke-width="2"/>
-<text x="726" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#7a55b5" text-anchor="end" dominant-baseline="middle">MMU / protection</text>
-<rect x="50" y="526" width="215" height="56" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="157.5" y="540.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Sv39 page-table walkers</text>
-<text x="157.5" y="555.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">I: fetch memory port</text>
-<text x="157.5" y="569.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">D: memunit → D-cache</text>
-<rect x="280" y="526" width="210" height="56" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="385.0" y="547.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">PMP region decode</text>
-<text x="385.0" y="562.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">8 entries, decoded once, shared</text>
-<rect x="505" y="526" width="215" height="56" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="612.5" y="547.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">PMP checkers</text>
-<text x="612.5" y="562.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">fetch, issue, data, 2 × PTW</text>
-<rect x="50" y="592" width="670" height="44" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
-<text x="385.0" y="607.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">satp / ASID, sfence.vma, SUM / MXR</text>
-<text x="385.0" y="622.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#7a55b5" text-anchor="middle" dominant-baseline="middle">M-mode bypass; access fault on PMP violation</text>
-<rect x="760" y="495" width="500" height="155" rx="14" fill="#f2f2f2" stroke="#666666" stroke-width="2"/>
-<text x="774" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#666666" text-anchor="start" dominant-baseline="middle">SoC interconnect</text>
-<rect x="780" y="520" width="220" height="56" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="890.0" y="541.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">I/D memory arbiter</text>
-<text x="890.0" y="556.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">I-side, D-high, D-low</text>
-<rect x="1020" y="520" width="220" height="56" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="1130.0" y="541.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">MMIO controller</text>
-<text x="1130.0" y="556.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">address decode → devices / RAM</text>
-<rect x="780" y="588" width="460" height="46" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="1010.0" y="604.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">DMA engine  @ 0x3000_0000</text>
-<text x="1010.0" y="619.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">RAM master, MMIO-programmed</text>
-<path d="M 1000 548 L 1020 548" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<path d="M 1130 650 L 1130 690" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="30" y="670" width="1230" height="180" rx="14" fill="#f2f2f2" stroke="#666666" stroke-width="2"/>
-<text x="44" y="688.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#666666" text-anchor="start" dominant-baseline="middle">Devices and memory map</text>
-<rect x="45" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="127.5" y="758.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Boot ROM</text>
-<text x="127.5" y="773.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x0000_1000</text>
-<text x="127.5" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">reset vector</text>
-<rect x="220" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="302.5" y="758.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">ACLINT</text>
-<text x="302.5" y="773.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x0200_0000</text>
-<text x="302.5" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">MSWI / MTIMER</text>
-<rect x="395" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="477.5" y="758.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">PLIC</text>
-<text x="477.5" y="773.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x0C00_0000</text>
-<text x="477.5" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">external IRQs</text>
-<rect x="570" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="652.5" y="751.4" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">UART</text>
-<text x="652.5" y="766.4" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x1000_0000</text>
-<text x="652.5" y="780.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">NS16550A</text>
-<text x="652.5" y="793.9" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">DPI byte backend</text>
-<rect x="745" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="2.4"/>
-<text x="827.5" y="758.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Debug / exit MMIO</text>
-<text x="827.5" y="773.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x4000_0000</text>
-<text x="827.5" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">printf, test exit</text>
-<rect x="844" y="704.0" width="62" height="15" rx="7" fill="#2f5f99"/>
-<text x="875.0" y="712.0" font-family="Helvetica, Arial, sans-serif" font-size="9" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM ONLY</text>
-<rect x="920" y="712" width="165" height="120" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1002.5" y="751.4" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">Board I/O</text>
-<text x="1002.5" y="766.4" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">0x4000_0000</text>
-<text x="1002.5" y="780.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">LED / SW / KEY,</text>
-<text x="1002.5" y="793.9" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">VGA text, microSD</text>
-<rect x="1095" y="712" width="165" height="120" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
-<text x="1177.5" y="744.5" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">RAM</text>
-<text x="1177.5" y="759.5" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">0x8000_0000</text>
-<text x="1177.5" y="773.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">128 MiB model</text>
-<text x="1177.5" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">(optional build:</text>
-<text x="1177.5" y="800.8" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666666" text-anchor="middle" dominant-baseline="middle">SDRAM ctrl + model)</text>
-<rect x="1280" y="85" width="370" height="345" rx="14" fill="#eaf2fb" stroke="#2f5f99" stroke-width="2"/>
-<text x="1294" y="103.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#2f5f99" text-anchor="start" dominant-baseline="middle">Verification (simulation)</text>
-<rect x="1576" y="95.5" width="62" height="15" rx="7" fill="#2f5f99"/>
-<text x="1607.0" y="103.5" font-family="Helvetica, Arial, sans-serif" font-size="9" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM ONLY</text>
-<rect x="1300" y="122" width="330" height="50" rx="7" fill="#ffffff" stroke="#2f5f99" stroke-width="2.4"/>
-<text x="1465.0" y="140.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">riscv-tests ISA suite</text>
-<text x="1465.0" y="155.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#2f5f99" text-anchor="middle" dominant-baseline="middle">rv64 ui / um / ua / uc / mi / si</text>
-<rect x="1300" y="182" width="330" height="50" rx="7" fill="#ffffff" stroke="#2f5f99" stroke-width="2.4"/>
-<text x="1465.0" y="200.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Whisper lockstep (optional)</text>
-<text x="1465.0" y="215.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#2f5f99" text-anchor="middle" dominant-baseline="middle">PC, register, memory, trap compare</text>
-<rect x="1300" y="242" width="330" height="50" rx="7" fill="#ffffff" stroke="#2f5f99" stroke-width="2.4"/>
-<text x="1465.0" y="260.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">RAM latency shim (optional)</text>
-<text x="1465.0" y="275.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#2f5f99" text-anchor="middle" dominant-baseline="middle">variable memory latency injection</text>
-<rect x="1300" y="302" width="330" height="50" rx="7" fill="#ffffff" stroke="#2f5f99" stroke-width="2.4"/>
-<text x="1465.0" y="320.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Traces and PERF_SUMMARY</text>
-<text x="1465.0" y="335.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#2f5f99" text-anchor="middle" dominant-baseline="middle">fetch / cache / TLB / predictor statistics</text>
-<rect x="1300" y="362" width="330" height="50" rx="7" fill="#ffffff" stroke="#2f5f99" stroke-width="2.4"/>
-<text x="1465.0" y="380.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Linux boot (Linux rebuild profile)</text>
-<text x="1465.0" y="395.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#2f5f99" text-anchor="middle" dominant-baseline="middle">OpenSBI → Linux 6.12 → BusyBox autotest</text>
-<rect x="1280" y="495" width="370" height="355" rx="14" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="2" stroke-dasharray="7 5"/>
-<text x="1294" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#a8a8a8" text-anchor="start" dominant-baseline="middle">DE0-CV board integration</text>
-<rect x="1300" y="530" width="330" height="46" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1465.0" y="546.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">PLL</text>
-<text x="1465.0" y="561.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">20 MHz CPU, phase-shifted SDRAM clock</text>
-<rect x="1300" y="586" width="330" height="56" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1465.0" y="600.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">SDRAM path</text>
-<text x="1465.0" y="615.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">membus_sdram_adapter → bridge64 →</text>
-<text x="1465.0" y="629.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">sdram_native16 (x16 SDR, 64 MiB)</text>
-<rect x="1300" y="652" width="330" height="56" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1465.0" y="666.2" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">JTAG boot loader</text>
-<text x="1465.0" y="681.2" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">virtual JTAG mailbox → loader: clear,</text>
-<text x="1465.0" y="695.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">write, read-back verify, then release CPU</text>
-<rect x="1300" y="716" width="160" height="70" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1380.0" y="730.4" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">VGA text</text>
-<text x="1380.0" y="745.4" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">80 × 30, 640 × 480</text>
-<text x="1380.0" y="759.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">command/ack verified;</text>
-<text x="1380.0" y="772.9" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">monitor image not observed</text>
-<rect x="1470" y="716" width="160" height="70" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1550.0" y="730.4" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">microSD (SPI)</text>
-<text x="1550.0" y="745.4" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">polled; FAT32 read +</text>
-<text x="1550.0" y="759.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">new-file write/readback</text>
-<text x="1550.0" y="772.9" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">verified on board</text>
-<rect x="1300" y="794" width="330" height="46" rx="7" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="1465.0" y="810.1" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">JTAG CPU snapshots</text>
-<text x="1465.0" y="825.1" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#a8a8a8" text-anchor="middle" dominant-baseline="middle">read-only debug (SVCPU_FPGA_DEBUG)</text>
-<path d="M 1252 772 L 1288 772 L 1288 614 L 1300 614" fill="none" stroke="#c4c4c4" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowg)"/>
-<rect x="30" y="870" width="1620" height="300" rx="14" fill="#f2f2f2" stroke="#666666" stroke-width="2"/>
-<text x="44" y="888.0" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#666666" text-anchor="start" dominant-baseline="middle">Software stack and configuration</text>
-<rect x="55" y="910" width="145" height="40" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="127.5" y="930.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Boot ROM</text>
-<rect x="225" y="910" width="145" height="40" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="297.5" y="930.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">OpenSBI v1.3.1</text>
-<path d="M 200 930 L 225 930" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="395" y="910" width="145" height="40" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="467.5" y="930.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">Linux 6.12</text>
-<path d="M 370 930 L 395 930" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="565" y="910" width="145" height="40" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="637.5" y="930.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">BusyBox 1.36.1</text>
-<path d="M 540 930 L 565 930" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<rect x="735" y="910" width="145" height="40" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
-<text x="807.5" y="930.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">UART shell</text>
-<path d="M 710 930 L 735 930" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#arrow)"/>
-<text x="55" y="976.0" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">Configuration (Docs/CURRENT_STATUS.md):</text>
-<text x="55" y="1000.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#2f5f99" text-anchor="start" dominant-baseline="middle"></text>
-<text x="215" y="1000.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#2f5f99" text-anchor="start" dominant-baseline="middle">plain Makefile defaults</text>
-<text x="470" y="1000.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#2f5f99" text-anchor="start" dominant-baseline="middle">Linux rebuild profile</text>
-<text x="55" y="1020.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Branch prediction</text>
-<text x="215" y="1020.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">PHT 128 / BTB 32 / RAS 8</text>
-<text x="470" y="1020.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">PHT 128 / BTB 32 / RAS 8</text>
-<text x="55" y="1038.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">ITLB / DTLB</text>
-<text x="215" y="1038.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">8 entries each</text>
-<text x="470" y="1038.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">8 entries each</text>
-<text x="55" y="1056.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">I-cache</text>
-<text x="215" y="1056.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">4 KiB</text>
-<text x="470" y="1056.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">4 KiB</text>
-<text x="55" y="1074.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">D-cache</text>
-<text x="215" y="1074.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">4 KiB, write-through</text>
-<text x="470" y="1074.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">16 KiB, write-through</text>
-<text x="55" y="1092.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Store buffer</text>
-<text x="215" y="1092.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">4 entries</text>
-<text x="470" y="1092.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">8 entries</text>
-<text x="55" y="1110.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">RAM</text>
-<text x="215" y="1110.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">128 MiB model</text>
-<text x="470" y="1110.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">128 MiB model</text>
-<text x="55" y="1128.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">DTB timebase</text>
-<text x="215" y="1128.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">50 MHz</text>
-<text x="470" y="1128.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start" dominant-baseline="middle">50 MHz</text>
-<text x="940" y="910.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">Legend</text>
-<rect x="940" y="928" width="34" height="20" rx="4" fill="#fff" stroke="#666" stroke-width="1.5"/>
-<text x="985" y="938.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#333" text-anchor="start" dominant-baseline="middle">used in this configuration</text>
-<rect x="940" y="958" width="34" height="20" rx="4" fill="#f7f7f7" stroke="#c4c4c4" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="985" y="968.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#333" text-anchor="start" dominant-baseline="middle">FPGA board only (not in this view)</text>
-<rect x="948" y="990.5" width="62" height="15" rx="7" fill="#2f5f99"/>
-<text x="979.0" y="998.5" font-family="Helvetica, Arial, sans-serif" font-size="9" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM ONLY</text>
-<text x="1020" y="998.0" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#333" text-anchor="start" dominant-baseline="middle">present only in this configuration</text>
-<text x="940" y="1032.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">Blocks show the plain Makefile defaults; the Linux rebuild profile differs only in</text>
-<text x="940" y="1050.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">D-cache size and store-buffer depth. "optional" items are separate build options.</text>
-<text x="940" y="1068.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">The DE0-CV board SoC is shown in architecture_fpga.svg.</text>
-<text x="940" y="1086.0" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">Conceptual block diagram: buses, handshakes and arbitration are simplified.</text>
+<rect width="1280" height="1590" fill="#ffffff"/>
+<text x="640" y="32.0" font-size="25" font-weight="bold" fill="#222" text-anchor="middle" dominant-baseline="middle">MiNTs-CPU architecture: Verilator SoC with the opt-in discovery units</text>
+<text x="640" y="60.0" font-size="14" fill="#555555" text-anchor="middle" dominant-baseline="middle">In-order RV64IMAC core with M/S/U privilege, Sv39 and PMP. Amber dashed units are opt-in RTL, off by</text>
+<text x="640" y="79.0" font-size="14" fill="#555555" text-anchor="middle" dominant-baseline="middle">default and enabled together by the EXPERIMENTAL_RVA23_DISCOVERY=1 simulation build (not a full RVA23S64 claim).</text>
+<rect x="20" y="98" width="1240" height="28" rx="6" fill="#fafafa" stroke="#e2e2e2" stroke-width="1"/>
+<rect x="34" y="104" width="26" height="16" rx="3" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="68" y="112.0" font-size="12.5" fill="#333" text-anchor="start" dominant-baseline="middle">shared RTL (every build)</text>
+<rect x="264" y="104" width="26" height="16" rx="3" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<rect x="304.763" y="104" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="330.382" y="112.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<text x="364" y="112.0" font-size="12.5" fill="#333" text-anchor="start" dominant-baseline="middle">off by default; on in the discovery simulation build</text>
+<rect x="773.84" y="104" width="34.1597" height="16" rx="8" fill="#2f6f9f" stroke="#2f6f9f" stroke-width="1"/>
+<text x="790.92" y="112.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM</text>
+<text x="816" y="112.0" font-size="12.5" fill="#333" text-anchor="start" dominant-baseline="middle">simulation platform only</text>
+<text x="1246" y="112.0" font-size="12" fill="#777" text-anchor="end" dominant-baseline="middle" font-style="italic">conceptual; wires simplified</text>
+<rect x="20" y="140" width="1240" height="440" rx="12" fill="#eef6ee" stroke="#4f8a4f" stroke-width="2"/>
+<text x="34" y="159.0" font-size="15.5" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">CPU core: in-order five-stage pipeline (src/core.sv)</text>
+<text x="1246" y="159.0" font-size="12" fill="#4f8a4f" text-anchor="end" dominant-baseline="middle" font-style="italic">redirects from EX branches and MEM traps refill IF</text>
+<rect x="36" y="172" width="256" height="394" rx="10" fill="#e9f1fb" stroke="#3d6fb0" stroke-width="1.5"/>
+<text x="48" y="190.0" font-size="14" font-weight="bold" fill="#3d6fb0" text-anchor="start" dominant-baseline="middle">IF  fetch</text>
+<rect x="310" y="172" width="172" height="394" rx="10" fill="#eef6ee" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="322" y="190.0" font-size="14" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">ID  decode</text>
+<rect x="500" y="172" width="194" height="394" rx="10" fill="#eef6ee" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="512" y="190.0" font-size="14" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">EX  execute</text>
+<rect x="712" y="172" width="396" height="394" rx="10" fill="#fdf3e6" stroke="#b8711a" stroke-width="1.5"/>
+<text x="724" y="190.0" font-size="14" font-weight="bold" fill="#b8711a" text-anchor="start" dominant-baseline="middle">MEM  memory and system</text>
+<rect x="1126" y="172" width="118" height="394" rx="10" fill="#eef6ee" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="1138" y="190.0" font-size="14" font-weight="bold" fill="#4f8a4f" text-anchor="start" dominant-baseline="middle">WB</text>
+<path d="M 292 190 L 310 190" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<path d="M 482 190 L 500 190" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<path d="M 694 190 L 712 190" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<path d="M 1108 190 L 1126 190" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<rect x="48" y="208" width="232" height="58" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
+<text x="164" y="221.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Instruction fetcher</text>
+<text x="164" y="238.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">fetch + issue FIFOs</text>
+<text x="164" y="254.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">RVC expansion</text>
+<rect x="48" y="278" width="232" height="58" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
+<text x="164" y="299.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Branch predictor</text>
+<text x="164" y="316.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">PHT 128 · BTB 32 · RAS 8</text>
+<rect x="48" y="348" width="232" height="58" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="164" y="369.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">I-side translation</text>
+<text x="164" y="386.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">ITLB 8 entries + walker</text>
+<rect x="48" y="418" width="232" height="58" rx="7" fill="#ffffff" stroke="#3d6fb0" stroke-width="1.5"/>
+<text x="164" y="439.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">I-cache</text>
+<text x="164" y="456.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">4 KiB, 32 B lines (default)</text>
+<rect x="48" y="488" width="232" height="58" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="164" y="509.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">PMP fetch + issue</text>
+<text x="164" y="526.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">execute-permission checks</text>
+<rect x="322" y="208" width="148" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="396" y="229.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Decoder</text>
+<text x="396" y="246.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">RV64IMAC</text>
+<rect x="322" y="278" width="148" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="396" y="299.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Integer regs</text>
+<text x="396" y="316.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">32 × 64-bit</text>
+<rect x="322" y="348" width="148" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="396" y="369.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Hazard control</text>
+<text x="396" y="386.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">forwarding, stalls</text>
+<rect x="512" y="208" width="170" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="597" y="229.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">ALU</text>
+<text x="597" y="246.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">integer ops, address</text>
+<rect x="512" y="278" width="170" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="597" y="299.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Branch unit</text>
+<text x="597" y="316.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">resolve, redirect IF</text>
+<rect x="512" y="348" width="170" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="597" y="369.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Mul / Div</text>
+<text x="597" y="386.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">M extension</text>
+<rect x="512" y="418" width="170" height="58" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="597" y="439.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Bit-manipulation</text>
+<text x="597" y="456.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">Zba / Zbb / Zbs in ALU</text>
+<rect x="624.763" y="407" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="650.382" y="415.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<rect x="724" y="208" width="178" height="58" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="813" y="229.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">D-side translation</text>
+<text x="813" y="246.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">DTLB 8 entries + walker</text>
+<rect x="724" y="278" width="178" height="58" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="813" y="299.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">PMP data check</text>
+<text x="813" y="316.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">load / store / AMO</text>
+<rect x="724" y="348" width="178" height="58" rx="7" fill="#ffffff" stroke="#b8711a" stroke-width="1.5"/>
+<text x="813" y="361.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">FENCE / FENCE.I</text>
+<text x="813" y="378.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">drain store buffer</text>
+<text x="813" y="394.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">+ AMO before refetch</text>
+<rect x="724" y="418" width="178" height="58" rx="7" fill="#ffffff" stroke="#b8711a" stroke-width="1.5"/>
+<text x="813" y="431.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Load / store unit</text>
+<text x="813" y="448.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">memunit: align, split,</text>
+<text x="813" y="464.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">AMO / LR / SC issue</text>
+<rect x="918" y="208" width="178" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="1007" y="221.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">CSR unit</text>
+<text x="1007" y="238.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">M/S/U, traps, interrupts,</text>
+<text x="1007" y="254.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">satp, PMP CSRs</text>
+<rect x="918" y="278" width="178" height="58" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="1007" y="291.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Hypervisor state</text>
+<text x="1007" y="308.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">VS/VU modes, hgatp,</text>
+<text x="1007" y="324.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">vsatp, guest traps</text>
+<rect x="1038.76" y="267" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="1064.38" y="275.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<rect x="918" y="348" width="178" height="58" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="1007" y="361.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Scalar FP unit</text>
+<text x="1007" y="378.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">F / D, Zfhmin, Zfa;</text>
+<text x="1007" y="394.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">writes FPRs in MEM</text>
+<rect x="1038.76" y="337" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="1064.38" y="345.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<rect x="918" y="418" width="178" height="132" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="1007" y="452.3" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Vector unit</text>
+<text x="1007" y="469.7" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">VLEN 128, 32 vregs</text>
+<text x="1007" y="485.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">integer + FP elements</text>
+<text x="1007" y="501.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">loads / stores via</text>
+<text x="1007" y="517.2" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">load / store unit</text>
+<rect x="1038.76" y="407" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="1064.38" y="415.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<path d="M 918 449 L 902 449" fill="none" stroke="#a8780a" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-opt)"/>
+<rect x="1136" y="208" width="98" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="1185" y="229.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">GPR write</text>
+<text x="1185" y="246.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">incl. FP→int</text>
+<rect x="1136" y="278" width="98" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="1185" y="299.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Retire</text>
+<text x="1185" y="316.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">minstret</text>
+<rect x="1136" y="348" width="98" height="58" rx="7" fill="#ffffff" stroke="#4f8a4f" stroke-width="1.5"/>
+<text x="1185" y="369.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Counters</text>
+<text x="1185" y="386.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">cycle, instret</text>
+<rect x="20" y="604" width="846" height="236" rx="12" fill="#fdf3e6" stroke="#b8711a" stroke-width="2"/>
+<text x="34" y="623.0" font-size="15.5" font-weight="bold" fill="#b8711a" text-anchor="start" dominant-baseline="middle">CPU memory path (core_top, CPU side)</text>
+<rect x="36" y="664" width="210" height="92" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="141" y="684.7" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">I/D memory</text>
+<text x="141" y="703.6" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">arbiter</text>
+<text x="141" y="721.0" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">D first; low-priority</text>
+<text x="141" y="736.8" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">D yields to I</text>
+<rect x="328" y="664" width="190" height="92" rx="7" fill="#ffffff" stroke="#b8711a" stroke-width="1.5"/>
+<text x="423" y="686.2" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">AMO unit</text>
+<text x="423" y="703.6" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">LR/SC, AMO RMW;</text>
+<text x="423" y="719.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">matching DMA writes</text>
+<text x="423" y="735.3" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">clear reservation</text>
+<rect x="620" y="664" width="230" height="92" rx="7" fill="#ffffff" stroke="#b8711a" stroke-width="1.5"/>
+<text x="735" y="686.2" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">D-cache</text>
+<text x="735" y="703.6" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">4 KiB (default), write-through</text>
+<text x="735" y="719.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">store buffer: 4 (default)</text>
+<text x="735" y="735.3" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">uncached I/O bypass</text>
+<path d="M 620 710 L 518 710" fill="none" stroke="#b8711a" stroke-width="1.8" marker-end="url(#arrow-d)"/>
+<path d="M 328 710 L 246 710" fill="none" stroke="#b8711a" stroke-width="1.8" marker-end="url(#arrow-d)"/>
+<path d="M 141 546 L 141 664" fill="none" stroke="#3d6fb0" stroke-width="1.8" marker-end="url(#arrow-i)"/>
+<rect x="147.0" y="637" width="215.7" height="18" rx="3" fill="#ffffff" fill-opacity="0.94"/>
+<text x="152" y="646.0" font-size="12" fill="#3d6fb0" text-anchor="start" dominant-baseline="middle">I-cache refills + I-side PTE reads</text>
+<path d="M 800 476 L 800 664" fill="none" stroke="#b8711a" stroke-width="1.8" marker-end="url(#arrow-d)"/>
+<rect x="589.1" y="637" width="203.9" height="18" rx="3" fill="#ffffff" fill-opacity="0.94"/>
+<text x="788" y="646.0" font-size="12" fill="#b8711a" text-anchor="end" dominant-baseline="middle">loads, stores + D-side PTE reads</text>
+<text x="160" y="794.0" font-size="12" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">Each translation unit's walker reads PTEs through its own side: I side ahead of I-cache</text>
+<text x="160" y="812.0" font-size="12" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">refills on the fetch port; D side through the load/store unit and D-cache.</text>
+<rect x="882" y="604" width="378" height="236" rx="12" fill="#f3eefb" stroke="#7a55b5" stroke-width="2"/>
+<text x="896" y="623.0" font-size="15.5" font-weight="bold" fill="#7a55b5" text-anchor="start" dominant-baseline="middle">Translation + PMP (per I and D side)</text>
+<rect x="896" y="638" width="172" height="54" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="982" y="657.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">TLB</text>
+<text x="982" y="674.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">8 entries, Sv39 leaves</text>
+<rect x="1076" y="638" width="170" height="54" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="1161" y="657.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Sv39 walker</text>
+<text x="1161" y="674.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">hardware PTE reads</text>
+<rect x="896" y="700" width="172" height="54" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="982" y="719.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Walker PMP</text>
+<text x="982" y="736.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">checks each PTE read</text>
+<rect x="1076" y="700" width="170" height="54" rx="7" fill="#ffffff" stroke="#7a55b5" stroke-width="1.5"/>
+<text x="1161" y="719.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">PMP decode</text>
+<text x="1161" y="736.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">8 entries, shared</text>
+<rect x="896" y="762" width="172" height="64" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="982" y="786.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Guest TLB</text>
+<text x="982" y="803.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">8 entries, VA → PA</text>
+<rect x="1010.76" y="751" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="1036.38" y="759.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<rect x="1076" y="762" width="170" height="64" rx="7" fill="#fff7df" stroke="#a8780a" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="1161" y="786.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Two-stage walk</text>
+<text x="1161" y="803.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">VS Sv39 → G Sv39x4</text>
+<rect x="1188.76" y="751" width="51.2369" height="16" rx="8" fill="#a8780a" stroke="#a8780a" stroke-width="1"/>
+<text x="1214.38" y="759.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">OPT-IN</text>
+<line x1="20" y1="858" x2="1260" y2="858" stroke="#333" stroke-width="1.6" stroke-dasharray="10 6"/>
+<rect x="1000" y="847" width="248" height="22" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="0"/>
+<text x="1124" y="858.0" font-size="13" font-weight="bold" fill="#333" text-anchor="middle" dominant-baseline="middle">▲ CPU   ·   SoC platform ▼</text>
+<path d="M 141 756 L 141 916" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<rect x="147.0" y="849" width="144.2" height="18" rx="3" fill="#ffffff" fill-opacity="0.94"/>
+<text x="152" y="858.0" font-size="12" fill="#555555" text-anchor="start" dominant-baseline="middle">single CPU request bus</text>
+<rect x="20" y="876" width="1240" height="254" rx="12" fill="#f4f4f4" stroke="#666666" stroke-width="2"/>
+<text x="34" y="895.0" font-size="15.5" font-weight="bold" fill="#666666" text-anchor="start" dominant-baseline="middle">SoC platform (core_top: src/top.sv)</text>
+<rect x="36" y="916" width="210" height="66" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="141" y="941.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">MMIO controller</text>
+<text x="141" y="958.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">physical address decode</text>
+<path d="M 141 982 L 141 1000" fill="none" stroke="#555555" stroke-width="1.8"/>
+<path d="M 111 1000 L 921 1000" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="36" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="111" y="1060.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Boot ROM</text>
+<text x="111" y="1077.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x0000_1000</text>
+<path d="M 111 1000 L 111 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="198" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="273" y="1052.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">ACLINT</text>
+<text x="273" y="1069.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x0200_0000</text>
+<text x="273" y="1085.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">MSWI, MTIMER</text>
+<path d="M 273 1000 L 273 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="360" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="435" y="1052.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">PLIC</text>
+<text x="435" y="1069.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x0C00_0000</text>
+<text x="435" y="1085.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">external IRQs</text>
+<path d="M 435 1000 L 435 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="522" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="597" y="1052.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">UART 16550</text>
+<text x="597" y="1069.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x1000_0000</text>
+<text x="597" y="1085.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">DPI console</text>
+<rect x="631.84" y="1013" width="34.1597" height="16" rx="8" fill="#2f6f9f" stroke="#2f6f9f" stroke-width="1"/>
+<text x="648.92" y="1021.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM</text>
+<path d="M 597 1000 L 597 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="684" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="759" y="1052.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Debug / exit</text>
+<text x="759" y="1069.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x4000_0000</text>
+<text x="759" y="1085.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">printf, test exit</text>
+<rect x="793.84" y="1013" width="34.1597" height="16" rx="8" fill="#2f6f9f" stroke="#2f6f9f" stroke-width="1"/>
+<text x="810.92" y="1021.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM</text>
+<path d="M 759 1000 L 759 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="846" y="1024" width="150" height="88" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="921" y="1052.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">DMA engine</text>
+<text x="921" y="1069.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">0x3000_0000</text>
+<text x="921" y="1085.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">registers</text>
+<path d="M 921 1000 L 921 1024" fill="none" stroke="#555555" stroke-width="1.8"/>
+<rect x="1010" y="916" width="158" height="66" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<text x="1089" y="941.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">RAM arbiter</text>
+<text x="1089" y="958.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">CPU priority, DMA</text>
+<path d="M 246 940 L 1010 940" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<rect x="455.8" y="931" width="208.5" height="18" rx="3" fill="#ffffff" fill-opacity="0.94"/>
+<text x="560" y="940.0" font-size="12" fill="#555555" text-anchor="middle" dominant-baseline="middle">RAM window 0x8000_0000 (CPU)</text>
+<path d="M 996 1068 L 1089 1068 L 1089 982" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<rect x="1001.5" y="1059" width="81.0" height="18" rx="3" fill="#ffffff" fill-opacity="0.94"/>
+<text x="1042" y="1068.0" font-size="12" fill="#555555" text-anchor="middle" dominant-baseline="middle">DMA master</text>
+<rect x="1180" y="916" width="66" height="196" rx="7" fill="#ffffff" stroke="#666666" stroke-width="1.8"/>
+<text x="1213" y="990.2" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">RAM</text>
+<text x="1213" y="1007.6" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">128</text>
+<text x="1213" y="1023.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">MiB</text>
+<text x="1213" y="1039.3" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">model</text>
+<rect x="1205.84" y="905" width="34.1597" height="16" rx="8" fill="#2f6f9f" stroke="#2f6f9f" stroke-width="1"/>
+<text x="1222.92" y="913.5" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">SIM</text>
+<path d="M 1168 949 L 1180 949" fill="none" stroke="#555555" stroke-width="1.8" marker-end="url(#arrow-bus)"/>
+<rect x="20" y="1150" width="1240" height="210" rx="12" fill="#eef3f8" stroke="#4a6785" stroke-width="2"/>
+<text x="34" y="1169.0" font-size="15.5" font-weight="bold" fill="#4a6785" text-anchor="start" dominant-baseline="middle">Verification and software (separate from the hardware datapath)</text>
+<text x="1246" y="1169.0" font-size="12" fill="#4a6785" text-anchor="end" dominant-baseline="middle" font-style="italic">no arrows: these drive or observe the simulator</text>
+<rect x="36" y="1188" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="232" y="1207.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Verilator harness</text>
+<text x="232" y="1224.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">tb/tb_verilator.cpp: loads</text>
+<text x="232" y="1240.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">ROM / RAM images, console</text>
+<rect x="446" y="1188" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="642" y="1207.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Pipeline observer</text>
+<text x="642" y="1224.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">stage and retire timing;</text>
+<text x="642" y="1240.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">simulation only</text>
+<rect x="856" y="1188" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="1052" y="1207.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">RAM latency shim</text>
+<text x="1052" y="1224.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">separate build: delays</text>
+<text x="1052" y="1240.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">the RAM port (RAM_LATENCY_SHIM)</text>
+<rect x="36" y="1270" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="232" y="1289.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">ACT4 + Spike / Sail</text>
+<text x="232" y="1306.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">architectural tests and</text>
+<text x="232" y="1322.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">reference comparisons</text>
+<rect x="446" y="1270" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="642" y="1289.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">Whisper lockstep</text>
+<text x="642" y="1306.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">historical, separate</text>
+<text x="642" y="1322.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">lockstep build</text>
+<rect x="856" y="1270" width="392" height="70" rx="7" fill="#ffffff" stroke="#4a6785" stroke-width="1.5"/>
+<text x="1052" y="1289.1" font-size="15.5" font-weight="bold" fill="#1f1f1f" text-anchor="middle" dominant-baseline="middle">OpenSBI → Linux</text>
+<text x="1052" y="1306.5" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">6.12: BusyBox, RVV, KVM guest;</text>
+<text x="1052" y="1322.4" font-size="13" fill="#444444" text-anchor="middle" dominant-baseline="middle">6.13: Supm selftest</text>
+<rect x="20" y="1380" width="1240" height="196" rx="12" fill="#f4f4f4" stroke="#666666" stroke-width="2"/>
+<text x="34" y="1399.0" font-size="15.5" font-weight="bold" fill="#666666" text-anchor="start" dominant-baseline="middle">Build profiles (selected configurations, not RTL limits)</text>
+<rect x="720" y="1412" width="276" height="122" rx="6" fill="#ffffff" stroke="#a8780a" stroke-width="1.8"/>
+<text x="36" y="1426.0" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle"></text>
+<text x="196" y="1426.0" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">Plain Makefile defaults</text>
+<text x="462" y="1426.0" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">Linux simulator rebuild</text>
+<text x="728" y="1426.0" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">Discovery simulation</text>
+<text x="1004" y="1426.0" font-size="13" font-weight="bold" fill="#333" text-anchor="start" dominant-baseline="middle">DE0-CV FPGA</text>
+<text x="36" y="1446.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Selected by</text>
+<text x="196" y="1446.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">make</text>
+<text x="462" y="1446.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">tools/run-linux.sh</text>
+<text x="728" y="1446.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">EXPERIMENTAL_RVA23_DISCOVERY=1</text>
+<text x="1004" y="1446.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">tools/build-de0cv-soc.sh</text>
+<text x="36" y="1462.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">I / D-cache, line</text>
+<text x="196" y="1462.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">4 / 4 KiB, 32 B</text>
+<text x="462" y="1462.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">4 / 16 KiB, 32 B</text>
+<text x="728" y="1462.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">8 / 32 KiB, 64 B *</text>
+<text x="1004" y="1462.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">1 / 1 KiB, 32 B</text>
+<text x="36" y="1478.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Store buf.; I/D TLB</text>
+<text x="196" y="1478.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">4; 8 / 8</text>
+<text x="462" y="1478.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">8; 8 / 8</text>
+<text x="728" y="1478.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">8 *; 8 / 8</text>
+<text x="1004" y="1478.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">4; 2 / 2</text>
+<text x="36" y="1494.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Branch predictor</text>
+<text x="196" y="1494.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">on</text>
+<text x="462" y="1494.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">on</text>
+<text x="728" y="1494.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">on</text>
+<text x="1004" y="1494.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">off</text>
+<text x="36" y="1510.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">RAM, timebase</text>
+<text x="196" y="1510.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">128 MiB, 50 MHz</text>
+<text x="462" y="1510.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">128 MiB, 50 MHz</text>
+<text x="728" y="1510.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">128 MiB, 50 MHz</text>
+<text x="1004" y="1510.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">64 MiB SDRAM, 20 MHz</text>
+<text x="36" y="1526.0" font-size="12.5" font-weight="bold" fill="#444" text-anchor="start" dominant-baseline="middle">Opt-in units</text>
+<text x="196" y="1526.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">none</text>
+<text x="462" y="1526.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">none</text>
+<text x="728" y="1526.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">FP, V, H, bit-manip</text>
+<text x="1004" y="1526.0" font-size="12.5" fill="#444" text-anchor="start" dominant-baseline="middle">none</text>
+<text x="36" y="1546.0" font-size="12" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">* Newest verified qualification runs add DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8; the bare opt-in flag keeps the Makefile counts (8 / 8 KiB, store buffer 4).</text>
+<text x="36" y="1563.0" font-size="12" fill="#666" text-anchor="start" dominant-baseline="middle" font-style="italic">The Linux simulator rebuild is the historical CPI and lockstep profile. The DE0-CV board validates RV64IMAC Linux only; no FP, V or H operation on FPGA is claimed.</text>
 </svg>

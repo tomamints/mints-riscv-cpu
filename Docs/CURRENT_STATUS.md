@@ -189,10 +189,12 @@ The CPU implements an RV64IMAC Linux boot path with M/S/U privilege modes,
 Sv39 address translation, eight PMP entries, ACLINT, a PLIC-compatible controller
 and an NS16550-compatible UART. Userspace is statically linked for RV64IMAC/LP64.
 
-No F/D extension support, vector extension, SMP/cache coherence, complete
-RVA23 certification, persistent root filesystem or graphical board console
-is claimed. The opt-in scalar FP slice and experimental write-back cache
-support are outside the validated board profile.
+The default and DE0-CV builds claim no F/D or vector support, and the project
+claims no SMP/cache coherence, complete RVA23 certification, persistent root
+filesystem or graphical board console. The opt-in scalar FP, vector and
+hypervisor RTL is simulation-only (see the
+[architecture diagram](images/architecture_simulation.svg)). It and the
+experimental write-back cache support are outside the validated board profile.
 
 The 100 Hz board profile works with `riscv_clocksource`. Tested 250 Hz
 configurations still lost responsiveness; long-duration stability remains

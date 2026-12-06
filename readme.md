@@ -21,27 +21,40 @@ Highlights from the simulation environment:
 
 ## Architecture
 
-This conceptual diagram shows the simulator SoC and shared CPU architecture.
-Buses, handshakes and arbitration are simplified. The diagram uses plain
-Makefile defaults; the Linux simulation build uses a 16 KiB D-cache and an
-8-entry store buffer instead of the default 4 KiB and 4 entries.
+The diagram shows the shared in-order pipeline, its memory paths and the
+simulator platform. Instruction-side translation, the I-cache and branch
+prediction sit in IF; the integer ALU, branch unit and multiplier/divider in EX;
+and the load/store unit, data-side translation, PMP data check and CSR unit in
+MEM. Each side has its own TLB and Sv39 page-table walker, and every walker read
+is PMP-checked. CPU loads and stores pass through the write-through D-cache and
+store buffer and the AMO unit. They then share one request bus with instruction
+fetches at the I/D arbiter. Behind the MMIO controller, CPU and DMA traffic
+meet at the RAM arbiter. Buses, handshakes and arbitration are simplified.
 
-![MiNTs-CPU architecture: Verilator simulator SoC](Docs/images/architecture_simulation.svg)
+Amber dashed units are opt-in RTL that is off by default: scalar F/D, vector
+execution, hypervisor state with two-stage translation (VS-stage Sv39 and
+G-stage Sv39x4) and bit manipulation. The opt-in discovery simulation build
+(`EXPERIMENTAL_RVA23_DISCOVERY=1`) enables them together. This is not a complete
+RVA23S64 implementation, and none of these units are in the FPGA build.
 
-The FPGA build uses the same CPU RTL with a smaller configuration and adds
-board-specific memory and I/O. See the [FPGA architecture diagram](Docs/images/architecture_fpga.svg)
-and [configuration comparison](Docs/CURRENT_STATUS.md#configuration-comparison).
-Both diagrams can be regenerated with `python3 tools/draw-architecture.py`.
-For source organization, see [RTL layout](Docs/RTL_LAYOUT.md).
+![MiNTs-CPU architecture: Verilator SoC with the opt-in discovery units](Docs/images/architecture_simulation.svg)
+
+The table at the bottom of the diagram separates the plain Makefile defaults,
+the historical Linux simulator rebuild, the discovery simulation build and the
+DE0-CV board profile. The DE0-CV build uses the same core RTL without the opt-in
+units; see [FPGA implementation](#fpga-implementation). Both diagrams can be
+regenerated with `python3 tools/draw-architecture.py`. For source organization,
+see [RTL layout](Docs/RTL_LAYOUT.md).
 
 | Component | Role |
 |---|---|
-| CPU pipeline | In-order instruction fetch, decode, execute, memory and writeback; integer, multiply/divide, atomic and compressed instructions |
-| Memory system | Configurable I/D caches, a write-through data path and store buffer |
-| Virtual memory | Sv39 instruction/data TLBs and page-table walkers |
-| Privileged architecture | M/S/U modes, CSRs, traps, interrupts and PMP physical access checks |
-| Frontend | Branch prediction with PHT, BTB and return-address stack when enabled |
-| SoC peripherals | ACLINT timer/software interrupts, PLIC-compatible external interrupts, UART and DMA |
+| CPU pipeline | In-order IF, ID, EX, MEM and WB stages; integer, multiply/divide, atomic and compressed instructions |
+| Frontend | Fetch and issue FIFOs, RVC expansion, and PHT, BTB and return-address-stack prediction when enabled |
+| Memory system | Configurable I/D caches, a write-through D-cache with store buffer, an AMO unit and an I/D request arbiter |
+| Virtual memory | Separate instruction and data TLBs, each with an Sv39 page-table walker |
+| Privileged architecture | M/S/U modes, CSRs, traps, interrupts and eight PMP entries checked on fetch, data and page-table accesses |
+| SoC platform | MMIO decode, boot ROM, ACLINT timer/software interrupts, PLIC-compatible external interrupts, UART, DMA and a CPU-priority RAM arbiter |
+| Opt-in (simulation) | Scalar F/D, vector execution, H with VS/G-stage translation, and bit manipulation; experimental, not in the default or FPGA builds |
 
 These are configurable implementation features; see the diagram and profile
 table below for the settings used by the two Linux environments.
@@ -94,6 +107,8 @@ profile. They are selected configurations, not the maximum capacities of the RTL
 | Linux userspace | BusyBox autotest | Interactive BusyBox shell |
 
 The plain Makefile defaults differ from the Linux simulator rebuild profile.
+The opt-in discovery simulation build is a third configuration with 64-byte
+cache blocks; the architecture diagram's profile table lists all four.
 A separate [bare-metal benchmark comparison](Docs/PERFORMANCE_COUNTERS.md#controlled-bare-metal-comparison)
 compares these CPU configurations in Verilator using identical ELFs and
 simulated RAM. No physical-board performance comparison is claimed. See
@@ -119,11 +134,17 @@ and disabled branch prediction. Its physical implementation passed timing at
 recovery and removal checks at all four timing corners, with worst setup slack
 of +2.168 ns. This is a validated operating point, not a measured maximum frequency.
 
-The board adds a physical UART, SDRAM controller, JTAG loader and board I/O.
-The following diagram uses the same layout as the simulator view so the shared
-and board-specific parts can be compared.
+The board build keeps the shared pipeline and core_top, including the D-cache,
+AMO unit, MMIO controller, DMA engine and RAM arbiter. It leaves out the opt-in
+FP, vector, hypervisor and bit-manipulation RTL, and the branch predictor is
+present but disabled. The board-specific parts replace the simulator's UART
+console, debug window and RAM model with a physical UART, a board I/O window
+(GPIO, VGA text queue and microSD SPI host) and a RAM port. Outside core_top, a
+JTAG loader owns that port until it has written and verified the image. The SDRAM
+adapter, bridge and controller then connect it to 64 MiB of SDRAM. The diagram
+uses the simulator view's layout so the shared and board-specific parts line up.
 
-![MiNTs-CPU architecture: DE0-CV FPGA board SoC](Docs/images/architecture_fpga.svg)
+![MiNTs-CPU architecture: DE0-CV FPGA build](Docs/images/architecture_fpga.svg)
 
 VGA command acknowledgement and microSD file read/write were exercised; VGA
 monitor output, SD boot and long-duration stability remain unverified.
