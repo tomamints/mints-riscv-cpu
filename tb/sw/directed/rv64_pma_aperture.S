@@ -12,6 +12,19 @@
 .equ LEVEL1,   0x80003000
 .equ PAGE,     4096
 
+#ifndef PMA_TEST_FIRST
+#define PMA_TEST_FIRST 0x80004000
+#endif
+#ifndef PMA_TEST_END
+#define PMA_TEST_END 0x88000000
+#endif
+#if PMA_TEST_FIRST < 0x80004000 || PMA_TEST_END > 0x88000000 || PMA_TEST_FIRST >= PMA_TEST_END
+#error PMA shard must lie within scratch RAM
+#endif
+#if (PMA_TEST_FIRST & 4095) != 0 || (PMA_TEST_END & 4095) != 0
+#error PMA shard must be page-aligned
+#endif
+
 .macro equal left, right
     bne \left, \right, fail
 .endm
@@ -35,8 +48,9 @@ _start:
     la t0, machine_trap
     csrw mtvec, t0
     csrw mie, zero
-    li s0, FIRST
-    li s1, RAM_END
+    li s0, PMA_TEST_FIRST
+    li s1, PMA_TEST_END
+    li s8, RAM_END
     li s2, PAGE
     li s3, 0
     li s5, 0x123456789abcdef0
@@ -110,7 +124,7 @@ page_loop:
 
     add s0, s0, s2
     addi s3, s3, 1
-    beq s0, s1, finish
+    beq s0, s8, finish
     /* A doubleword spans adjacent 4 KiB pages and, at 63 points in
      * RAM, distinct 2 MiB leaves. Verify both adjacent guard bytes.
      */
@@ -123,10 +137,11 @@ page_loop:
     equal t0, s6
     lbu t0, 5(s0)
     equal t0, s6
-    j page_loop
+    /* The preceding shard owns the access across a shard boundary. */
+    bltu s0, s1, page_loop
 
 finish:
-    li t1, (RAM_END - FIRST) / PAGE
+    li t1, (PMA_TEST_END - PMA_TEST_FIRST) / PAGE
     equal s3, t1
     li a0, 1
 #if PMA_SV39

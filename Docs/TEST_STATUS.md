@@ -2928,7 +2928,13 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   AMO/LR-SC, and adjacent-page doubleword data and guards. Separately,
   the host and guest PMA, CBO/DMA and scalar misalignment suites
   pass 13/13 with seed 89 and again with the heavier seed-177
-  delay and backpressure schedule.
+  delay and backpressure schedule. With `PMA_APERTURE_CHUNKS=16`,
+  each mode covers the same aperture through 16 independent
+  runs. Every internal shard boundary is checked by the preceding
+  shard. The normal simulator and pinned Spike pass all 32 shards.
+  An unsharded seed-89 replay reached the wall-clock timeout without
+  an architectural verdict. The separate sharded runs reset between
+  pieces and are not a continuous replay.
 - **Supervisor 1.13/Sha** — the normal executable passes the 17
   directed Make targets (88/88 cases) for delegation, state-enable, trap values,
   timers, HPM, two-stage translation and the companion memory tests.

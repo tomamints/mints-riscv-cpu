@@ -1062,20 +1062,33 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 # Sample every scratch page in the fixed 128 MiB discovery RAM, including
 # each adjacent cross-page access. The first four pages hold test state.
 PMA_APERTURE_TIMEOUT ?= 1200
+PMA_APERTURE_CHUNKS ?= $(if $(filter 1,$(RAM_LATENCY_SHIM)),16,1)
+PMA_APERTURE_JOBS ?= 1
+PMA_APERTURE_NAME = rv64-pma-aperture-$(PMA_APERTURE_CHUNKS)
 .PHONY: test-rv64-pma-aperture
 test-rv64-pma-aperture: $(SIM) bootrom-build
 	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
 	grep -Eq '(^| )-DSVCPU_RAM_SIZE_BYTES=134217728( |$$)' $(dir $(SIM))sim.cfg
-	mkdir -p $(TEST_BUILD_DIR)/rv64-pma-aperture
-	set -e; for mode in 0 1; do \
-		elf=$(TEST_BUILD_DIR)/rv64-pma-aperture/mode-$$mode.elf; \
-		$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-			-T tb/sw/directed/rv64_arch.ld -DPMA_SV39=$$mode tb/sw/directed/rv64_pma_aperture.S -o "$$elf"; \
-		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
-		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	mkdir -p $(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME)
+	set -e; case "$(PMA_APERTURE_CHUNKS)" in 1|2|4|8|16|32|64) ;; *) exit 2;; esac; \
+	chunk=$$((0x8000000 / $(PMA_APERTURE_CHUNKS))); \
+	for mode in 0 1; do \
+		i=0; while test "$$i" -lt "$(PMA_APERTURE_CHUNKS)"; do \
+			first=$$((0x80000000 + i * chunk)); \
+			end=$$((first + chunk)); \
+			if test "$$i" = 0; then first=$$((first + 0x4000)); fi; \
+			elf=$(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME)/mode-$$mode-chunk-$$i.elf; \
+			$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+				-T tb/sw/directed/rv64_arch.ld -DPMA_SV39=$$mode -DPMA_TEST_FIRST=$$first -DPMA_TEST_END=$$end \
+				tb/sw/directed/rv64_pma_aperture.S -o "$$elf"; \
+			$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+			$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+			i=$$((i + 1)); \
+		done; \
 	done
-	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-pma-aperture --rom $(BOOTROM) \
-		-o $(TEST_OUT)/rv64-pma-aperture -t $(PMA_APERTURE_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+	$(PYTHON) -u $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME) --rom $(BOOTROM) \
+		-o $(TEST_OUT)/$(PMA_APERTURE_NAME) -t $(PMA_APERTURE_TIMEOUT) --jobs $(PMA_APERTURE_JOBS) \
+		--require-pass-marker $(TEST_ARGS)
 
 .PHONY: build-rv64-guest-pma-tests test-rv64-guest-pma
 build-rv64-guest-pma-tests:
