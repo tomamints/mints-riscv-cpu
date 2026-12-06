@@ -82,6 +82,27 @@
 .Lcross_done\@:
 .endm
 
+/* Test a prior ordinary write immediately followed by LR/SC, without a
+ * fence that could drain the store buffer first. Verify both the LR value
+ * (through the increment) and preservation of the non-selected word lane. */
+.macro store_then_lrsc width, lane, initial, expected
+    addi a3, a4, \lane
+    li t0, \initial
+    li a2, 32
+    sd t0, 0(a4)
+.Lposted_retry\@:
+    lr.\width\().aq t0, (a3)
+    addi t0, t0, 1
+    sc.\width\().rl t1, t0, (a3)
+    beqz t1, .Lposted_done\@
+    addi a2, a2, -1
+    bnez a2, .Lposted_retry\@
+    j fail
+.Lposted_done\@:
+    ld t1, 0(a4)
+    check t1, \expected
+.endm
+
 .section .text.init,"ax"
 .globl _start
 _start:
@@ -214,6 +235,22 @@ supervisor:
     lrsc_line_cross d
     ld t1, 0(a1)
     check t1, 0xdeadc0df00000017
+
+    /* Queue unrelated stores before the first pair. The same test body
+     * runs through HS Sv39 and the VS-to-G-stage alias in separate ELFs. */
+    addi a4, a1, 0x20
+    li t0, 0x76543210fedcba98
+    sd t0, 8(a4)
+    sd t0, 16(a4)
+    sd t0, 24(a4)
+    sd t0, 32(a4)
+    store_then_lrsc w, 0, 0x4a192bcd80000000, 0x4a192bcd80000001
+    store_then_lrsc w, 4, 0x80000000b19d2f44, 0x80000001b19d2f44
+    store_then_lrsc d, 0, 0x12345678ffffffff, 0x1234567900000000
+    .irp offset, 8, 16, 24, 32
+        ld t1, \offset(a4)
+        check t1, 0x76543210fedcba98
+    .endr
 #ifdef PMA_GUEST
     li t0, 0x40000000
     add a1, a1, t0

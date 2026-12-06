@@ -2687,7 +2687,7 @@ symbolic where noted below.
 | `multiply` | Actual scalar multiply wrapper and iterative multiplier match an independent completion countdown for arbitrary operands and request timing, including requests while busy. | Multiplication including W operations, not division or retirement. |
 | `scalar-issue` | With the same public decode, dependency, trap and downstream inputs, changing operands cannot change EX issue/handoff, hazard or MDU control timing. | The extracted EX control does not cover fetch, redirects, result-dependent behavior outside EX or the full path to retirement. |
 | `scalar-retire` | The live MEM/WB FIFO instantiations, MEM handoff controls and integer retirement gate match a two-slot scoreboard. Independent integer payloads do not change acceptance or retirement timing. The witness observes stall, flush, suppressed trap retirement and later retirement. | The two runs share arbitrary upstream offers, MEM stalls and trap/flush controls. Their production generation, FP writeback, memory responses and frontend are outside this proof. |
-| `vector` | Within the modeled arithmetic classes, independent operand snapshots cannot change the vector scheduler's lane/element progress, illegal/done timing or iterative lane-multiply timing. The two executions share vector geometry and the selected lane-enable mask bit. | The actual scheduler and multiplier are used, with data snapshots at register reads and the ALU result. Division, compression, iterative FP, load/store, register-file updates and writeback are outside this proof. |
+| `vector` | Within the modeled arithmetic classes, changing data operands cannot change lane/element progress, illegal/done timing, iterative lane-multiply timing, or the vector-register write events and destinations. | The actual scheduler, multiplier, and register-write control paths are used with abstract read snapshots. Division, compression, iterative FP, load/store, stored result bits and CPU-level retirement are outside this proof. |
 | `arbiter` | CPU-priority RAM arbitration preserves accepted address, data and byte mask, allows one transaction in flight and returns each response only to its recorded owner, even as offers and hold change. | A local request/response contract, not cache coherence or RAM response progress. |
 | `zaamo` | Between an accepted CPU Zaamo read and its corresponding write, the directly composed CPU atomic unit and RAM arbiter never accept a DMA write to the same eight-byte beat. The CPU write is to that beat. | Aligned RAM AMOs only. The proof does not verify their arithmetic, all SoC ordering, or eventual completion. |
 | `lrsc` | The reservation clears after explicit invalidation or a DMA write event on its beat. With no new CPU request or invalidation, an idle reservation persists, including across a neighboring-beat write. | Local reservation behavior, with binary-state induction and a separate 12-step reset check with explicit undefined tracking. This is not an eventual SC-success proof. |
@@ -2706,6 +2706,17 @@ selection, load/store classification and fetch PMA predicate. It checks
 the complete bounded 128 MiB discovery aperture, uniqueness of routed
 RAM word indices, and the isolated test mailbox overlay. This audit
 bounds the address-map claim, not ordering, cache coherence or progress.
+
+The `vector` miter records the clock and destination selected at each
+original register-write statement, including the bit index for a
+single-bit destination. Holding the public vector configuration and
+lane-enable bit fixed still allows independent data operand snapshots.
+The `vslideup/down.vx` scalar offset is also shared as specified by
+[Zvkt](https://docs.riscv.org/reference/isa/v20240411/unpriv/vector-crypto.html#_zvkt_vector_data_independent_execution_latency).
+This does not couple the scalar data inserted by `vslide1up/down.vx`.
+The check observes the write controls rather than storing or validating
+the written bits. A negative control that makes a generated write
+destination depend on a scalar data bit is rejected for `vadd.vx`.
 
 Use sv2v v0.0.13 and Yosys 0.33. Lowering and proof can run separately,
 for example if Yosys runs in a container. The output directory contains
@@ -2779,6 +2790,25 @@ DMA cases using the UVM simulator configuration.
 These checks cover the modeled RAM path and tested workloads in
 different ways. They do not alone establish Ziccrse for the complete
 execution environment or change the features advertised to software.
+
+The window and guest PMA fixtures also run a store followed immediately
+by LR/SC, without an intervening fence. They check that each of two word
+lanes and the doubleword case increment the new value, not stale RAM
+contents, while preserving nearby writes. They exercise all four scratch
+windows through HS Sv39 and the VS/G-stage alias. On the 512-line,
+64-byte-block discovery D-cache with eight store-buffer entries, all
+eight ELFs pass with normal RAM and again with each of the seed-89 and
+seed-177 delay schedules (**24/24** total). The same eight ELFs pass on
+pinned Spike. A one-bit change to the expected doubleword result in a
+separate test image is rejected by the simulator test. These are
+full-core architectural outcome checks, not a proof that the store
+buffer was occupied at every LR or that all possible schedules make
+progress.
+
+```sh
+make test-rv64-pma-windows test-rv64-guest-pma \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
 
 #### Candidate vector timing and memory-path acceptance
 

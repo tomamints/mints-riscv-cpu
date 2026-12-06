@@ -100,10 +100,12 @@ ties selected architectural advertisement and Linux DT capabilities to
 an explicit simulator configuration. It does not change the original
 integration flags, default build or validated DE0-CV profile.
 
-The latest [acceptance replay](TEST_STATUS.md#candidate-acceptance-replay)
-repeated the matched ACT4 corpora, including all 2,301 full-V fixtures,
-and checked that the archived Linux/RVV, Supm and KVM results used the
-same executable. Separate [timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
+The latest [qualification replay](TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix)
+records **3,223/3,224** upstream ACT4 cases with no case left unrun on
+the IRQ test build. The raw VS WFI failure remains recorded. The matching
+normal build passed Linux/RVV, all 61 Supm userspace tests and a full
+Linux KVM guest boot through the BusyBox test. Separate
+[timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
 cover 22 vector geometries, guest RAM atomics and software-managed CPU/DMA
 buffer handoff. These results do not establish general PMA, Zkt/Zvkt or
 complete Supervisor 1.13/Sha behavior.

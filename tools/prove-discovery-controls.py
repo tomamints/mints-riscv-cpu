@@ -68,6 +68,34 @@ def arbiter():
 """)
 
 
+def observe_vector_writes(src):
+    # Substitute a write-port event for each real assignment, preserving
+    # its original control and dynamic register/element selectors.
+    src = once(src, "for (int r = 0; r < 32; r++) vregs[r] <= '0;", "")
+    sites = 0
+
+    def observe(match):
+        nonlocal sites
+        reg, part = match.groups()
+        if part not in (None, "63:0", "element"):
+            raise ValueError(f"Unrecognized vector register write slice: {part}")
+        sites += 1
+        if sites >= 16:
+            raise ValueError("Vector write witness no longer fits four bits")
+        bit = "element" if part == "element" else "'0"
+        return (f"begin formal_write_site <= 4'd{sites}; "
+                f"formal_write_reg <= {reg}; formal_write_bit <= {bit}; end")
+
+    src = re.sub(r"\bvregs\[([^\[\]\n]+)\](?:\[([^\[\]\n]+)\])?\s*<=\s*[^;]+;", observe, src)
+    if not sites or re.search(r"vregs[^;]*<=", src):
+        raise ValueError("Unrecognized register-file write in vector scheduler")
+    return once(src, "\talways_ff @(posedge clk or negedge rst) begin\n",
+                "\talways_ff @(posedge clk or negedge rst) begin\n"
+                "\t\tformal_write_site <= '0;\n"
+                "\t\tformal_write_reg <= '0;\n"
+                "\t\tformal_write_bit <= '0;\n")
+
+
 def vector():
     src = (ROOT / "rtl/vector/vector_intunit.sv").read_text()
     # Cut the mask at its use as public execution control, not where v0
@@ -77,9 +105,7 @@ def vector():
     # unconstrained data snapshots. Only the selected public mask control
     # is shared. The miter checks the restricted operation classes, so
     # specialize these out-of-scope control predicates to false.
-    src, write_sites = re.subn(r"vregs(?:\[[^\[\]]+\])+\s*<=\s*[^;]+;", ";", src)
-    if not write_sites or re.search(r"vregs[^;]*<=", src):
-        raise ValueError("Unrecognized register-file write in vector scheduler")
+    src = observe_vector_writes(src)
     for predicate in ("vector_is_memory(op)", "op == VINT_DIVREM", "op == VINT_COMPRESS", "op == VINT_FP_ITER"):
         names = {"vector_is_memory(op)": "memory_op", "op == VINT_DIVREM": "divrem",
                  "op == VINT_COMPRESS": "compress", "op == VINT_FP_ITER": "fp_iter"}
@@ -103,14 +129,18 @@ def vector():
         """    input logic formal_mask_bit,
     input UIntX formal_alu_result,
     input logic [32*VECTOR_VLEN-1:0] formal_vregs,
-    output logic [2:0] formal_state,
+    output logic [2:0] formal_state, formal_field,
     output logic [6:0] formal_element, formal_mul_phase,
+    output logic [3:0] formal_write_site,
+    output logic [4:0] formal_write_reg,
+    output logic [6:0] formal_write_bit,
     output logic formal_schedule_legal, formal_mul_legal,
     output logic formal_mul_launch, formal_mul_reply""",
         f"""
     for (genvar r = 0; r < 32; r++)
         assign vregs[r] = formal_vregs[r*VECTOR_VLEN +: VECTOR_VLEN];
     assign formal_state = state;
+    assign formal_field = field;
     assign formal_element = element;
     assign formal_schedule_legal = state inside {{Idle, Run, MulWait, Done}};
     assign formal_mul_launch = {launch};
@@ -563,8 +593,12 @@ def run_check(args, name, command, markers=(), timeout=180):
         raise SystemExit(f"{name} did not finish as expected; see {log}")
 
 
-def run_sat(args, top, name, sat, marker, *, map_memory=False):
-    prep = f"read_verilog -formal -noautowire design.v; prep -top {top} -flatten; async2sync; "
+def run_sat(args, top, name, sat, marker, *, map_memory=False, omit_outputs=()):
+    prep = "read_verilog -formal -noautowire design.v; "
+    if omit_outputs:
+        selection = " ".join(f"{top}/o:{port}" for port in omit_outputs)
+        prep += f"hierarchy -top {top}; delete -output {selection}; "
+    prep += f"prep -top {top} -flatten; async2sync; "
     if map_memory:
         # Yosys may lower the live byte-mask case table to a small ROM.
         prep += "memory_map; "
@@ -661,10 +695,20 @@ def prove(args, top, witness, bound):
         "scalar_issue_contract": "-set rst 1 -set valid 1 -set downstream_ready 1 "
                                  "-set mems_valid 0 -set wbs_valid 0",
     }.get(top, "")
+    vector_cover = ("invariant", "saw_register_write") if top == "vector_timing_contract" else ()
     run_sat(args, top, "cover",
             f"sat -falsify -seq {bound} {controls} -set-at 1 rst 0 -set-def-inputs "
             f"-prove {witness} 0 -prove-skip 1 -show {witness} -show rst",
-            "model found: FAIL")
+            "model found: FAIL", omit_outputs=vector_cover)
+    if top == "vector_timing_contract":
+        # vadd.vx v24,v8,a0, e8/m1, one lane. Exercise a real write
+        # independently of the long-running multiplier cover above.
+        run_sat(args, top, "cover-write",
+                "sat -falsify -seq 6 -set rst 1 -set-at 1 rst 0 -set-def-inputs "
+                "-set valid 1 -set accept 1 -set public_mask 1 "
+                "-set bits 42290263 -set vtype 0 -set vl 1 -set vstart 0 -set vxrm 0 "
+                "-prove saw_register_write 0 -prove-skip 1 -show saw_register_write -show rst",
+                "model found: FAIL", omit_outputs=("invariant", "saw_mul_completion"))
     print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; induction and {witness} cover")
 
 
