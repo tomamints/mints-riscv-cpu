@@ -2,6 +2,9 @@
 .option norvc
 .option norelax
 
+#ifdef TEST_lrsc_posted
+#define TEST_lrsc_d
+#endif
 #if defined(TEST_lrsc_wlo) || defined(TEST_lrsc_whi) || defined(TEST_lrsc_d)
 #define TEST_lrsc
 .equ LRSC_INITIAL, 0x8000000080001234
@@ -93,6 +96,9 @@ _start:
     map_phys page_alt, 0xd7, g_leaf, 40
 #else
     map_phys vs_leaf, 0xd3, g_leaf, 32
+#ifdef TEST_lrsc_posted
+    map_phys page_alt, 0xd7, g_leaf, 40
+#endif
 #endif
 
 #if !defined(TEST_g_only)
@@ -106,6 +112,8 @@ _start:
 #endif
 #if defined(TEST_cached_vs_remap)
     map_gpa GPA_LEAF, 0xc7, vs_leaf, 16
+#elif defined(TEST_lrsc_posted)
+    map_gpa GPA_ALT, 0xc7, vs_leaf, 16
 #endif
     li t0, (1 << 63) | (GPA_ROOT >> 12)
     csrw vsatp, t0
@@ -261,6 +269,15 @@ after_retry:
     la t0, page_data
     ld t1, 0(t0)
     expect t1, LRSC_FINAL
+#ifdef TEST_lrsc_posted
+    la t0, page_alt
+    li t2, 8
+1:  ld t1, 0(t0)
+    expect t1, 0x65
+    addi t0, t0, 8
+    addi t2, t2, -1
+    bnez t2, 1b
+#endif
 #elif defined(TEST_nested) || defined(TEST_g_only) || defined(TEST_retry)
     expect t0, 10
     expect s2, 0x1234
@@ -429,9 +446,27 @@ guest_trap:
 #elif defined(TEST_store_fault)
     sd a2, 0(a1)
 #elif defined(TEST_lrsc)
-    /* The first guest data access is LR, with both stages using 4 KiB
-       leaves. An ordinary load must not prefill the read translation. */
+#ifdef TEST_lrsc_posted
+    /* Warm only the unrelated scratch mapping, then leave posted stores
+       ahead of the first LR to the still-cold data mapping. */
+    li a4, VS_PTES
+    sd zero, 64(a4)
+    fence rw, rw
     li a3, 32
+    li t0, 0x65
+    sd t0, 0(a4)
+    sd t0, 8(a4)
+    sd t0, 16(a4)
+    sd t0, 24(a4)
+    sd t0, 32(a4)
+    sd t0, 40(a4)
+    sd t0, 48(a4)
+posted_tail:
+    sd t0, 56(a4)
+#else
+    /* LR is the first guest data access and both stages use 4 KiB leaves. */
+    li a3, 32
+#endif
     .option push
     .option rvc
 lrsc_first:
@@ -469,7 +504,7 @@ page_data: .dword LRSC_INITIAL
 #else
 page_data: .dword 0x1234
 #endif
-#if defined(TEST_cached_vs_remap)
+#if defined(TEST_cached_vs_remap) || defined(TEST_lrsc_posted)
 .balign 4096
 page_alt: .dword 0x6478
 #endif

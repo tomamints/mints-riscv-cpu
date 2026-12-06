@@ -31,6 +31,22 @@ class ScalarInventory(unittest.TestCase):
                 validate_scalar_scope(bad, bitmanip=True)
 
 
+class ExplicitMaskData(unittest.TestCase):
+    def test_only_explicit_v0_data_changes(self):
+        ops = PROBE["VECTOR_MASK_DATA"]
+        self.assertEqual(len(ops), 13)
+        self.assertTrue(all(op.endswith(",v0") and ",v0.t" not in op for op in ops))
+        fixed, varied = (
+            PROBE["program"](ops, change, True, 8, 16, lmul=1, vl=3, mask_data=True).splitlines()
+            for change in (False, True)
+        )
+        changes = [(a, b) for a, b in zip(fixed, varied, strict=True) if a != b]
+        self.assertEqual(changes, [
+            (".dword 0x0000000000000000,0x0000000000000000",
+             ".dword 0x0000000000000000,0xffffffffffffffff")
+        ] * 16)
+
+
 class TraceEvidence(unittest.TestCase):
     def verify(self, second):
         syms = {"check_0": 16}

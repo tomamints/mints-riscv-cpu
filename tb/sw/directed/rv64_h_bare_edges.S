@@ -91,6 +91,10 @@ host:
     csrw hedeleg, t0
     li t2, 0x80               /* Enter VU with SPP=SPVP=0. */
 #elif defined(TEST_guards)
+    /* Machine TVM is set, but the HS access to the guest bank is legal. */
+    csrw vsatp, zero
+    csrr t0, vsatp
+    expect t0, 0
     li t0, (1 << 20) | (1 << 21) | (1 << 22)
     or t2, t2, t0
     csrw hcounteren, zero

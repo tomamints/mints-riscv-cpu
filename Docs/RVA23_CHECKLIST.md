@@ -248,10 +248,12 @@ ordering or forward-progress case.
 3. **Close requirements not settled by the ACT4 count.** Record evidence
    and explicit assumptions for each mandatory row above. Finish the
    qualifying RAM PMA and LR/SC progress argument through the cache and
-   translation paths, including the RAM service contract. Close the
-   Zkt/Zvkt timing argument across the applicable frontend, execution and
-   writeback controls. Audit Supervisor 1.13 and all Sha components
-   against the implemented CSR, trap, interrupt and translation behavior,
+   translation paths, including mappings and acceptance at each upstream cut. The normal
+   RAM backend timing and urgent I/D/DMA RAM service now have
+   separate [proofs][lrsc-progress]. Close the Zkt/Zvkt timing argument across the applicable frontend, execution and
+   writeback controls. The explicit vector carry/borrow/merge
+   operand is checked separately from public execution masking.
+   Audit Supervisor 1.13 and all Sha components against the implemented CSR, trap, interrupt and translation behavior,
    with directed tests for applicable cases missing from the selected suites.
 4. **Publish a bounded claim only after those checks close.** Update the
    advertised features, document the claimed configuration and RAM scope,

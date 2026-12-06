@@ -48,6 +48,15 @@
     sd t0, \offset(t1)
 .endm
 
+/* satp.MODE=15 is reserved on RV64. Neither MODE nor the changed
+ * PPN may take effect. Check the entire CSR, then exercise that mapping. */
+.macro keep_satp expected
+    li t2, 0xf000000000080123
+    csrw satp, t2
+    csrr t2, satp
+    bne t2, \expected, fail
+.endm
+
 .macro root_value reg, root
     la \reg, \root
     srli \reg, \reg, 12
@@ -178,6 +187,7 @@ mode_switches:
     /* The same instructions and data are accessed at the same virtual
      * addresses before and after each mode change. No table writes or
      * translation fences occur between satp.MODE changes. */
+    keep_satp zero
     probe s4
     li s6, 2
 1:
@@ -185,6 +195,7 @@ mode_switches:
     csrr t0, satp
     bne t0, s1, fail
     probe s5
+    keep_satp s1
     probe s5
     csrw satp, zero
     csrr t0, satp

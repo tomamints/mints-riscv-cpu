@@ -517,13 +517,13 @@ endmodule
 """
 
 
-def lrsc_progress():
+def ram_path_components():
     top = (ROOT / "src/top.sv").read_text()
 
     def exact(pattern, label):
         matches = re.findall(pattern, top, re.MULTILINE | re.DOTALL)
         if len(matches) != 1:
-            raise ValueError(f"Expected one live LR/SC component for {label}, found {len(matches)}")
+            raise ValueError(f"Expected one live RAM-path component for {label}, found {len(matches)}")
         return matches[0]
 
     # Preserve the actual CPU request mux and its separate response-owner FF.
@@ -533,14 +533,67 @@ def lrsc_progress():
                 r"^        memarb_select_d = .*?^    end$)", "instruction/data request mux")
     mmio = exact(r"(^    mmio_controller mmioc\s*\([^;]+;)", "MMIO wiring")
     arb = exact(r"(^    ram_arbiter_cpu_prio ram_arb\s*\([^;]+;)", "RAM arbitration wiring")
+    return exact, (owner, mux, mmio, arb)
+
+
+def lrsc_progress():
+    exact, path = ram_path_components()
     # Copy the actual address translation and DMA accepted-write event.
     dma = exact(r"(^        \.dma_write_fire\([^\n]+\),\n(?: *//[^\n]*\n)*"
                 r"^        \.dma_write_addr\([^\n]+\)),", "DMA reservation wiring")
     return "\n".join((
         amo_source(), (ROOT / "src/mmio_controller.sv").read_text(),
         (ROOT / "src/ram_arbiter.sv").read_text(),
-        once(LRSC_PATH_PREFIX, "DMA_CONNECTIONS", dma), owner, mux, mmio, arb, LRSC_PATH_SUFFIX,
+        once(LRSC_PATH_PREFIX, "DMA_CONNECTIONS", dma), *path, LRSC_PATH_SUFFIX,
     ))
+
+
+RAM_SERVICE_PREFIX = """
+import eei::*;
+module urgent_ram_service_path (
+    input logic clk, rst, d_membus_low_priority, fence_drain,
+    input logic amou_master_is_sc, amou_hold_dma_zaamo_write,
+    Membus.slave i_membus, d_membus, dma_ram_membus,
+    Membus.master arb_ram_membus,
+    output logic cpu_ram_accept
+);
+    Membus mmio_membus(), mmio_ram_membus(), mmio_rom_membus(), dbg_membus(),
+           aclint_membus(), plic_membus(), mmio_dma_membus(), uart_membus();
+    logic memarb_last_i, memarb_issue_is_i, memarb_select_d;
+    wire Addr MMAP_DBG_ADDR = Addr'(64'h40000000);
+    assign cpu_ram_accept = mmio_ram_membus.valid && mmio_ram_membus.ready;
+    lrsc_unused_device rom(mmio_rom_membus), dbg(dbg_membus), timer(aclint_membus),
+                       plic(plic_membus), dma_regs(mmio_dma_membus), uart(uart_membus);
+"""
+
+
+def urgent_ram_service():
+    _, path = ram_path_components()
+    return "\n".join((
+        (ROOT / "src/mmio_controller.sv").read_text(), (ROOT / "src/ram_arbiter.sv").read_text(),
+        RAM_SERVICE_PREFIX, *path, LRSC_PATH_SUFFIX,
+    ))
+
+
+def sim_ram_service():
+    src = (ROOT / "src/memory.sv").read_text()
+    # Keep the live request/response FFs and case logic at full width.
+    # The array value is unconstrained: its contents cannot affect service.
+    src = once(src, "import util::*;\n", "")
+    src = once(src, "DataType mem [0:(1<<ADDR_WIDTH)-1];", "")
+    start = src.index("// メモリ初期化")
+    end = src.index("// 応答・状態制御", start)
+    # Skip image initialization and the array update, but preserve the
+    # actual ready logic verbatim, even if it changes in a later revision.
+    match = re.findall(r"(?ms)^\s*(always_comb begin\n.*?^\s*end)\s*$", src[start:end])
+    if len(match) != 1:
+        raise ValueError("Simulation RAM readiness block changed")
+    src = src[:start] + match[0] + "\n\n" + src[end:]
+    src = src.replace("mem[membus.addr[ADDR_WIDTH-1:0]]", "array_data")
+    if "mem[" in src or src.count("<= array_data;") != 2:
+        raise ValueError("Simulation RAM has an unmodeled array read or write")
+    return observe_module(src, "memory#(", "membus_if.slave membus",
+                          "    input logic [DATA_WIDTH-1:0] array_data", "")
 
 
 def dcache_atomic():
@@ -642,9 +695,9 @@ def lower(args, top, observed, inputs):
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
     if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract",
-               "dcache_atomic_contract"):
+               "dcache_atomic_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
         interfaces = ["membus_if.sv"]
-        if top != "ram_arbiter_contract":
+        if top not in ("ram_arbiter_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
             interfaces.append("core_data_if.sv")
         for name in interfaces:
             # sv2v cannot parse imports in modports. Only signal ports are
@@ -657,7 +710,7 @@ def lower(args, top, observed, inputs):
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
     if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
-               "guest_walk_progress_contract"):
+               "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
     if top == "dcache_atomic_contract":
         flags += ["-DSVCPU_EXPERIMENTAL_SVPBMT=1", "-DSVCPU_EXPERIMENTAL_ZICBOM=1"]
@@ -739,7 +792,44 @@ def prove_lrsc_progress(args, top, cover_bound):
     print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; inductive deadline and both contended covers")
 
 
+
+def prove_urgent_ram_service(args, top):
+    covers = ("saw_queued_fetch_and_dma", "saw_data_write")
+    lower_aig = (
+        f"read_verilog -formal -noautowire design.v; hierarchy -top {top}; "
+        f"delete -output {' '.join(f'o:{port}' for port in covers)}; "
+        "select -assert-count 1 o:*; select -assert-count 1 o:bad; "
+        "proc; flatten; async2sync; opt -full; techmap; opt -full; "
+        "abc -g AND; dffunmap; aigmap; opt_clean; write_aiger -zinit -symbols service.aig"
+    )
+    run_check(args, "service-aig", [args.yosys, "-p", lower_aig])
+    run_check(args, "service", [args.abc, "-c", "read_aiger service.aig; pdr -T 125"],
+              ("Verification of invariant with", "Property proved."))
+    for event in covers:
+        run_sat(args, top, "cover-" + event,
+                f"sat -falsify -seq 31 -set-def-inputs -prove {event} 0 -show {event}",
+                "model found: FAIL", omit_outputs=("bad", *(x for x in covers if x != event)))
+    print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; inductive RAM service and both covers")
+
+
 def prove(args, top, witness, bound):
+    if top == "sim_ram_service_contract":
+        events = ("saw_read", "saw_write")
+        run_sat(args, top, "base",
+                "sat -verify -seq 5 -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS", omit_outputs=events)
+        run_sat(args, top, "induction",
+                "sat -verify -tempinduct -seq 2 -maxsteps 5 -prove invariant 1",
+                "Induction step proven: SUCCESS", omit_outputs=events)
+        for event in events:
+            run_sat(args, top, f"cover-{event}",
+                    f"sat -falsify -seq 6 -set-def-inputs -prove {event} 0 -show {event}",
+                    "model found: FAIL", omit_outputs=("invariant", *(x for x in events if x != event)))
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; one-clock read and two-clock write response")
+        return
+    if top == "urgent_ram_service_contract":
+        prove_urgent_ram_service(args, top)
+        return
     if top == "guest_walk_progress_contract":
         events = ("saw_wait", "saw_success", "saw_fault")
         run_sat(args, top, "reset-base",
@@ -856,7 +946,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "guest-walk-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -890,6 +980,10 @@ def main():
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
+    elif args.design == "sim-ram-service":
+        config = ("sim_ram_service_contract", sim_ram_service, ("src/eei.sv",), None, 0)
+    elif args.design == "urgent-ram-service":
+        config = ("urgent_ram_service_contract", urgent_ram_service, ("src/eei.sv",), None, 0)
     elif args.design == "guest-walk-progress":
         config = ("guest_walk_progress_contract", guest_walk_progress, ("src/eei.sv",), None, 0)
     else:

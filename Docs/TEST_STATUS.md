@@ -2773,6 +2773,38 @@ The generated AIG, invariant result and both cover logs stay in the
 output directory. In a negative control, shortening only the checker
 deadline to two clocks produced a reachable failure.
 
+The `urgent-ram-service` proof checks the original I/D selector, response
+owner, MMIO RAM route and RAM arbiter. A held urgent data read or write
+offered anywhere in the symbolic RAM aperture receives its own reply
+before the 28-clock monitor deadline. The test admits an older RAM
+instruction fetch and repeated unrelated DMA offers, including a DMA
+grant when MMIO captures the data request. It checks response ownership
+and the single accepted request's byte address, operation, and write
+payload/mask. Covers exercise a read with earlier fetch and accepted
+DMA contention, and a write raised to urgent by fence drain. Removing
+the fence-drain priority in generated verification RTL admits a
+counterexample. The proof assumes the same four-plus-four RAM service
+contract, no reset mid-transaction, and RAM-only routed CPU traffic.
+
+Separately, `sim-ram-service` uses the actual normal simulator
+`memory.sv` ready/response control. It proves immediate ready when
+idle, read acknowledgement one cycle after acceptance, and write
+acknowledgement two cycles after acceptance. The reply retains the
+value sampled at acceptance, with array data left arbitrary. This
+discharges the bus harness's backend timing bound for normal RAM,
+not data-storage correctness or a bound for external memory.
+
+```sh
+for check in urgent-ram-service sim-ram-service; do
+  python3 tools/prove-discovery-controls.py lower "$check" "build/control-proof/$check"
+  python3 tools/prove-discovery-controls.py prove "$check" "build/control-proof/$check"
+done
+```
+
+These two proofs do not compose all cache and translation control.
+In particular they do not show that every qualifying upstream
+sequence reaches and keeps an urgent offer through the live path.
+
 The separate `dcache-atomic` proof checks the write-through D-cache at
 the candidate's 512-line, 64-byte and eight-entry geometry. It proves
 the transition from every in-scope binary state, not just the states
@@ -2864,7 +2896,19 @@ The trace checker confirms the **15 PTE reads for LR and 15 for SC**,
 in order, at the expected VS and G-stage addresses in each of the six
 normal/delayed runs. These cases run both word lanes and the doubleword
 width. The full suite passes **18/18** on normal RAM and again under
-the seed-177 delay schedule. All three new ELFs pass on pinned Spike.
+the seed-177 delay schedule. All three ELFs pass on pinned Spike.
+
+The additional `lrsc_posted` fixture posts eight stores to a different
+guest page before the cold doubleword pair. Both RAM models again
+observe 15 PTE reads each for LR and SC. In the delayed trace, the
+first PTE request follows retirement of all eight posted stores and
+precedes the first of their RAM acknowledgements. All eight
+acknowledgements then arrive in order before LR retires. The handler
+checks the final SC value and all eight scratch words. The extended
+suite passes **19/19** on each RAM model, and the new ELF passes on
+pinned Sail. This exercises the cache, translation and RAM boundaries
+together under one schedule. It is not a proof that all legal
+constrained loops progress.
 
 ```sh
 python3 tools/prove-discovery-controls.py lower guest-walk-progress build/control-proof/guest-walk-progress
@@ -2876,7 +2920,11 @@ make test-rv64-h-g-sv39x4 EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 \
 Pass the simulator trace and `riscv64-unknown-elf-nm` output for the
 same ELF to `tools/check_nested_lrsc.py`. Use `--width 4` for either
 word fixture, add `--offset 4` for `lrsc_whi`, or use `--width 8` for
-the doubleword fixture.
+the doubleword fixture. For `lrsc_posted` add `--posted`. For the
+seed-177 delayed replay, also trace the physical byte offsets from
+`page_alt - 0x80000000` through that value plus 56 with
+`+RAM_SHIM_TRACE0_LO` and `+RAM_SHIM_TRACE0_HI`, and add
+`--require-delayed-drain` to the checker.
 
 ```sh
 make test-rv64-pma-windows test-rv64-guest-pma \
@@ -2911,6 +2959,16 @@ compared against their own unchanged baselines. This samples data and
 controls for applicable arithmetic forms, including FP slide forms. It
 does not prove the scheduler or complete CPU is independent of data in
 all states, and does not measure physical timing.
+
+A separate `--vector-mask-data` probe isolates the explicit `v0` data
+operand for all 13 carry, borrow and merge encodings in scope. It keeps
+ordinary operands and instruction encodings unchanged, requires an
+observable result change for every tested encoding, and compares all
+accepted stage and retirement timestamps. Each RAM model passes
+**832 operand pairs** across e8/m1, e16/m1, e32/m2 and e64/m2 at VL=3.
+The delayed run uses seed 177. This does not require timing independence
+from the public `v0.t` execution mask.
+[Vector DIEL rules](https://docs.riscv.org/reference/isa/v20240411/unpriv/vector-crypto.html#_zvkt_vector_data_independent_execution_latency).
 
 The related full-core memory tests use the normal discovery simulator
 and the separate active delay build.
@@ -3014,6 +3072,10 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   expected guest instruction). The fixture accepts only retirement or
   the correctly reported exception, then requires the guest to
   resume. This is separate from the signature-matching ACT4 result.
+  A separate trace of the exact pinned failing ELF observes a VS
+  virtual-instruction exception on WFI. The independently traced
+  diagnostic ELF with the alternate reference policy passes. The
+  raw verdict is measured separately without trace output.
 - **Timing** — the scalar redirect replay matches 2,048 operand
   pairs on each RAM model. The vector matrix matches **88,704/88,704**
   pairs across its 22 geometries on both builds. The live
@@ -3197,6 +3259,18 @@ passes in the normal and seed-177 delayed discovery simulators and in
 the pinned Sail 0.16 profile. The tested Spike configuration does not
 match this fixture's writable HPM precondition and exits before the
 return checks.
+
+The translation-mode fixture also checks that a write of a reserved
+`satp.MODE` preserves the entire active `satp` value, including its
+root address. It confirms the mapping with a load and instruction
+fetch in HS and VS after the ignored write, with guest G-stage both
+Bare and active. A separate guest guard test confirms that HS can
+read and write `vsatp` while machine TVM is set. Both replay suites
+pass on normal and seed-177 delayed RAM. All four translation-mode
+ELFs also pass on pinned Sail. The tests distinguish the
+guest's `satp` alias from the direct HS `vsatp` access.
+[Supervisor satp rules](https://docs.riscv.org/reference/isa/priv/supervisor.html#_supervisor_address_translation_and_protection_satp_register)
+and [hypervisor vsatp rules](https://docs.riscv.org/reference/isa/priv/hypervisor.html#_virtual_supervisor_address_translation_and_protection_vsatp_register).
 
 ### Instruction encodings in supervisor trap values
 

@@ -78,6 +78,8 @@ VECTOR_CARRY = [
     )
     for form in forms
 ]
+# Unlike v0.t, explicit v0 is an instruction data operand here.
+VECTOR_MASK_DATA = [op for op in VECTOR_CARRY + VECTOR_UNMASKED if op.endswith(",v0")]
 # Additional forms from Zvkt's compare, copy, permute and slide groups.
 VECTOR_COMPARE = (
     [f"{op}.vv v24,v8,v16" for op in "vmseq vmsne vmslt vmsltu vmsle vmsleu".split()]
@@ -143,7 +145,8 @@ def operands(varied: bool, iterations: int, seed=23):
 
 def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=4, vl=None,
             tail="tu", mask="mu", seed=23, mask_bits=0x5555555555555555, inactive_only=None,
-            dependencies=False, restart=False, geometry=False, register_case="distinct", redirects=False):
+            dependencies=False, restart=False, geometry=False, register_case="distinct", redirects=False,
+            mask_data=False):
     fp_slide = any(op.startswith("vfslide") for op in ops)
     def vtype(width, multiplier, count=None, *, setup=False):
         policies = "tu,mu" if setup else f"{tail},{mask}"
@@ -173,7 +176,13 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
         lines += ["li a4,1"]
     use_public_alias = not vector_int and register_case != "distinct"
     lines += ["loop:", "ld a0,0(a2)", "ld a5,8(a2)" if use_public_alias else "ld s1,8(a2)"]
-    if inactive_only:
+    if mask_data:
+        # Vary only v0. Hold ordinary source values constant, including the
+        # lane adjacent to the one inspected by the vmerge.vi result read.
+        lines += ["vsetivli zero,2,e64,m1,tu,mu", "vmv.v.x v0,s1", "li s1,0"]
+        lines += vtype(sew, lmul, setup=True)
+        lines += ["vmv.v.i v16,0"] + vtype(sew, lmul, vl)
+    elif inactive_only:
         # Build equal active lanes. Independently observe the excluded input
         # lane before the operation so unchanged test data cannot pass.
         lines += vtype(sew, lmul, setup=True)
@@ -206,6 +215,11 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
     for i, op in enumerate(ops):
         # Keep the encoded registers and control flow identical in the two runs.
         if vector_int:
+            if mask_data:
+                # All-ones plus carry toggles carry-out. Zero minus a
+                # borrow-in toggles borrow-out. Both are observable.
+                fill = 0 if op.startswith(("vmsbc", "vsbc")) else -1
+                lines += [f"vmv.v.i v8,{fill}"]
             widen = adjust_wide and op.startswith(("vwsll", "vwadd", "vwsub", "vwmul", "vwmacc"))
             if op.startswith("vrgather.vv"):
                 lines += ["vmv.v.i v4,1"]
@@ -255,7 +269,8 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
         "report:", "la t0,tohost", "sw a0,0(t0)", "j report",
         '.section .data,"aw"', ".balign 8", "inputs:",
     ]
-    lines.extend(f".dword 0x{a:016x},0x{b:016x}" for a, b in operands(varied, iterations, seed))
+    inputs = [(0, MASK if varied else 0)] * iterations if mask_data else operands(varied, iterations, seed)
+    lines.extend(f".dword 0x{a:016x},0x{b:016x}" for a, b in inputs)
     lines += ['.section .tohost,"aw"', ".balign 8", ".globl tohost", "tohost: .dword 0"]
     return "\n".join(lines) + "\n"
 
@@ -271,7 +286,8 @@ def run(args, ops, name, varied, *, adjust_wide=True):
                                       else 0x5555555555555555),
                            inactive_only=args.vector_inactive_only, dependencies=args.scalar_dependencies,
                            restart=args.vector_restart, geometry=args.vector_geometry,
-                           register_case=args.scalar_registers, redirects=args.scalar_redirects))
+                           register_case=args.scalar_registers, redirects=args.scalar_redirects,
+                           mask_data=args.vector_mask_data))
     fp_slide = any(op.startswith("vfslide") for op in ops)
     march = "rv64imafdc" if fp_slide else "rv64imac"
     march += "_zicsr_zicond" + ("_zbb" if args.bitmanip else "")
@@ -414,6 +430,8 @@ def main():
     parser.add_argument("--vector-restart", action="store_true", help="check selected forms starting at vstart=1")
     parser.add_argument("--vector-inactive-only", choices=("tail", "mask"),
                         help="vary only tail or masked values in selected add, logical and multiply forms")
+    parser.add_argument("--vector-mask-data", action="store_true",
+                        help="vary only explicit v0 carry, borrow and merge operands, not v0.t masking")
     parser.add_argument("--vector-tail", choices=("tu", "ta"), default="tu")
     parser.add_argument("--vector-mask", choices=("mu", "ma"), default="mu")
     parser.add_argument("--operand-seed", type=int, default=23)
@@ -450,8 +468,14 @@ def main():
     if args.vector_restart and (not args.vector_int or args.vector_vl != 3
                                or args.vector_supplement or args.vector_inactive_only):
         parser.error("--vector-restart requires --vector-int --vector-vl 3 and no other vector probe mode")
+    if args.vector_mask_data and (
+            not args.vector_int or args.vector_vl is None or args.vector_geometry or
+            args.vector_supplement or args.vector_inactive_only or args.vector_restart):
+        parser.error("explicit v0 data probe needs fixed VL and no other vector probe mode")
     args.output.mkdir(parents=True, exist_ok=True)
-    if args.vector_inactive_only:
+    if args.vector_mask_data:
+        ops = VECTOR_MASK_DATA
+    elif args.vector_inactive_only:
         suffix = ",v0.t" if args.vector_inactive_only == "mask" else ""
         ops = [f"{mnemonic} v24,v8,v16{suffix}" for mnemonic in INACTIVE_EXPECTED]
     elif args.vector_restart or args.vector_geometry:
@@ -487,7 +511,8 @@ def main():
             raise SystemExit(str(exc))
         print(f"PUBLIC_REDIRECT_TIMING_PASS: {branches} branch outcomes, {redirects} redirects, "
               f"{frontend} matched frontend events")
-    label = ("ZVKT_INACTIVE_TIMING_PASS" if args.vector_inactive_only else
+    label = ("ZVKT_MASK_DATA_TIMING_PASS" if args.vector_mask_data else
+             "ZVKT_INACTIVE_TIMING_PASS" if args.vector_inactive_only else
              "ZVKT_RESTART_TIMING_PASS" if args.vector_restart else
              "ZVKT_GEOMETRY_TIMING_PASS" if args.vector_geometry else
              "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS")

@@ -634,7 +634,7 @@ test-rv64-h-vs-sv39: $(SIM) bootrom-build build-rv64-h-vs-sv39-tests
 .PHONY: build-rv64-h-g-sv39x4-tests
 build-rv64-h-g-sv39x4-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-g-sv39x4
-	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault vstval pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp lrsc_wlo lrsc_whi lrsc_d $(if $(filter 1,$(EXPERIMENTAL_SVINVAL)),retry_hinval); do \
+	set -e; for name in nested g_only load_fault store_fault fetch_fault implicit_fault vs_fault vstval pmp_fault mprv retry split_fetch cached_vs_remap cached_pmp lrsc_wlo lrsc_whi lrsc_d lrsc_posted $(if $(filter 1,$(EXPERIMENTAL_SVINVAL)),retry_hinval); do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-g-sv39x4/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_g_sv39x4.S -o "$$elf"; \

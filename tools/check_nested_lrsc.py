@@ -5,24 +5,29 @@ import argparse
 from pathlib import Path
 import re
 
+from check_lrsc_store_trace import TRACE as RAM_TRACE
+
 
 WALK = re.compile(r"^\[SV39\] REQ level=(\d+) va=([0-9a-f]+) pte_addr=([0-9a-f]+)\b")
 RETIRE = re.compile(r"^\[RETIRE\].*? pc=([0-9a-f]+) inst=([0-9a-f]+).*? "
                     r"rd_data=([0-9a-f]+) mem_valid=([01]) mem_write=([01]) mem_addr=([0-9a-f]+)\b")
+STORE = re.compile(r"\bmem_mask=ff mem_data=0*65$")
+POSTED_SYMBOLS = frozenset(("posted_tail", "page_alt", "VS_PTES"))
 SYMBOLS = frozenset("VS_CODE VS_DATA GPA_DATA GPA_ROOT GPA_MID GPA_LEAF g_root g_mid g_leaf "
                     "guest_payload lrsc_first".split())
 
 
-def read_symbols(text):
+def read_symbols(text, *, posted=False):
+    expected = SYMBOLS | POSTED_SYMBOLS if posted else SYMBOLS
     found = {}
     for line in text.splitlines():
         fields = line.split()
-        if len(fields) == 3 and fields[-1] in SYMBOLS:
+        if len(fields) == 3 and fields[-1] in expected:
             if fields[-1] in found:
                 raise ValueError(f"duplicate symbol {fields[-1]}")
             found[fields[-1]] = int(fields[0], 16)
-    if SYMBOLS - found.keys():
-        raise ValueError(f"missing symbols {sorted(SYMBOLS - found.keys())}")
+    if expected - found.keys():
+        raise ValueError(f"missing symbols {sorted(expected - found.keys())}")
     return found
 
 
@@ -40,7 +45,9 @@ def expected_walk(symbols, offset):
     return expected + g_walk(symbols["GPA_DATA"] + offset)
 
 
-def check(log, symbols, width, offset):
+def check(log, symbols, width, offset, *, posted=False, require_delayed_drain=False):
+    if require_delayed_drain and not posted:
+        raise ValueError("delayed drain check needs the posted fixture")
     va = symbols["VS_DATA"] + offset
     if width not in (4, 8) or offset not in (0, 4) or offset % width:
         raise ValueError("invalid LR/SC alignment")
@@ -52,16 +59,44 @@ def check(log, symbols, width, offset):
     expected = expected_walk(symbols, offset)
     pending, counts = [], []
     active = False
-    for line in log.splitlines():
+    stores, responses = [], []
+    first_walk = first_lr = None
+    if posted:
+        posted_tail = start + symbols["posted_tail"] - symbols["guest_payload"]
+        store_pcs = range(posted_tail - 28, posted_tail + 1, 4)
+        scratch = symbols["page_alt"] - 0x80000000
+    for line_no, line in enumerate(log.splitlines()):
+        if require_delayed_drain:
+            reply = RAM_TRACE.fullmatch(line)
+            if reply is not None:
+                _, event, write, addr, data, mask, _ = reply.groups()
+                addr = int(addr, 16)
+                if write == "1" and event == "URSP" and scratch <= addr < scratch + 64:
+                    if int(data, 16) != 0x65 or mask.lower() != "ff":
+                        raise ValueError("incorrect posted data or byte mask")
+                    responses.append((addr, line_no))
         walk = WALK.match(line)
         if active and walk:
+            if first_walk is None:
+                first_walk = line_no
             level, address, pte = walk.groups()
             pending.append((int(level), int(address, 16), int(pte, 16)))
         retire = RETIRE.match(line)
         if not retire:
             continue
         pc, inst, value, valid, write, target = (int(field, 16) for field in retire.groups())
-        if pc == start:
+        if posted:
+            if pc in store_pcs:
+                index = len(stores)
+                if index >= 8 or pc != store_pcs[index] or not valid or not write or not STORE.search(line):
+                    raise ValueError("unexpected posted scratch store")
+                if target != symbols["VS_PTES"] + 8 * index:
+                    raise ValueError("wrong posted scratch store address")
+                stores.append(line_no)
+                if pc == posted_tail:
+                    active = True
+                continue
+        elif pc == start:
             active = True
             continue
         if not active or pc not in (lr_pc, sc_pc):
@@ -75,9 +110,17 @@ def check(log, symbols, width, offset):
             raise ValueError(f"{pc:#x}: unexpected instruction encoding")
         if not valid or target != va or write != (pc == sc_pc) or (write and value != 0):
             raise ValueError(f"{pc:#x}: unexpected architectural LR or successful SC record")
+        if pc == lr_pc:
+            first_lr = line_no
         counts.append(len(pending))
         pending.clear()
         if len(counts) == 2:
+            if posted and len(stores) != 8:
+                raise ValueError("expected eight posted scratch stores")
+            if require_delayed_drain and (
+                    [addr for addr, _ in responses] != list(range(scratch, scratch + 64, 8)) or
+                    not stores[-1] < first_walk < responses[0][1] <= responses[-1][1] < first_lr):
+                raise ValueError("nested walk did not overlap eight pending store acknowledgements before LR")
             return tuple(counts)
     raise ValueError("no complete first LR/SC pair traced")
 
@@ -88,12 +131,20 @@ def main():
     parser.add_argument("symbols", type=Path, help="riscv64-unknown-elf-nm output")
     parser.add_argument("--width", type=int, choices=(4, 8), required=True)
     parser.add_argument("--offset", type=int, choices=(0, 4), default=0)
+    parser.add_argument("--posted", action="store_true", help="expect the nested fixture with scratch stores")
+    parser.add_argument("--require-delayed-drain", action="store_true",
+                        help="verify RAM shim write replies overlap the cold walk and precede LR retirement")
     args = parser.parse_args()
+    if args.require_delayed_drain and not args.posted:
+        parser.error("--require-delayed-drain needs --posted")
     try:
-        lr, sc = check(args.log.read_text(), read_symbols(args.symbols.read_text()), args.width, args.offset)
+        symbols = read_symbols(args.symbols.read_text(), posted=args.posted)
+        lr, sc = check(args.log.read_text(), symbols, args.width, args.offset,
+                       posted=args.posted, require_delayed_drain=args.require_delayed_drain)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"NESTED-LRSC-TRACE-FAIL: {exc}\n")
-    print(f"NESTED-LRSC-TRACE-PASS: LR {lr} PTE reads, SC {sc} PTE reads")
+    suffix = ", eight posted writes overlap the cold walk" if args.require_delayed_drain else ""
+    print(f"NESTED-LRSC-TRACE-PASS: LR {lr} PTE reads, SC {sc} PTE reads{suffix}")
 
 
 if __name__ == "__main__":

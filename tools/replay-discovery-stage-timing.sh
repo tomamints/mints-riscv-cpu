@@ -40,6 +40,19 @@ if [[ $mode == all || $mode == stages ]]; then
         probe "$shim" "e$sew-supplement" --vector-supplement --vector-tail ta --vector-mask ma "${cfg[@]}"
         probe "$shim" "e$sew-restart" --vector-restart "${cfg[@]}"
     done
+    for memory in normal shim; do
+        sim=$normal; flags=()
+        if [[ $memory == shim ]]; then
+            sim=$shim
+            flags=(--sim-arg +RAM_SHIM_SEED=177 --sim-arg +RAM_SHIM_RSP_MIN=7 --sim-arg +RAM_SHIM_RSP_MAX=56
+                   --sim-arg +RAM_SHIM_READY_MAX=13 --sim-arg +RAM_SHIM_REFRESH_PERIOD=173 --sim-arg +RAM_SHIM_REFRESH_LEN=19)
+        fi
+        for spec in 8:1 16:1 32:2 64:2; do
+            IFS=: read -r sew lmul <<< "$spec"
+            probe "$sim" "$memory-e$sew-mask-data" --vector-int --vector-mask-data \
+                --vector-sew "$sew" --vector-lmul "$lmul" --vector-vl 3 --iterations 16 "${flags[@]}"
+        done
+    done
     for inactive in tail mask; do
         probe "$shim" "e32-$inactive-only" --vector-int --vector-inactive-only "$inactive"               --vector-sew 32 --vector-lmul 2 --vector-vl 3 --vector-tail ta --vector-mask ma               --iterations 16 "${delay[@]}"
     done
