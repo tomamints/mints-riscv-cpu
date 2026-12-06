@@ -14,6 +14,24 @@
 .equ VS_DATA,  VS_CODE + 0x1000
 .equ VS_PTES,  VS_CODE + 0x2000
 
+#if defined(TEST_menvcfg_sync)
+#define PBMT_SYNC 1
+#define SYNC_CFG menvcfg
+#define SYNC_CAUSE mcause
+#define SYNC_EPC mepc
+#define SYNC_TVAL mtval
+#define SYNC_GPA mtval2
+#define SYNC_RET mret
+#elif defined(TEST_henvcfg_sync)
+#define PBMT_SYNC 1
+#define SYNC_CFG henvcfg
+#define SYNC_CAUSE scause
+#define SYNC_EPC sepc
+#define SYNC_TVAL stval
+#define SYNC_GPA htval
+#define SYNC_RET sret
+#endif
+
 .macro expect reg, value
     li t6, \value
     bne \reg, t6, fail
@@ -39,6 +57,16 @@
 _start:
     la t0, trap
     csrw mtvec, t0
+#if defined(TEST_henvcfg_sync)
+    la t0, sync_handler
+    csrw stvec, t0
+    li t0, (1 << 10) | (1 << 13)  /* VS ECALL and VS load page fault to HS. */
+    csrw medeleg, t0
+#if EXPECT_STATEEN
+    li t0, 1 << 62              /* Permit HS access to henvcfg. */
+    csrs mstateen0, t0
+#endif
+#endif
     li t0, -1
     csrw pmpaddr0, t0
     csrwi pmpcfg0, 31
@@ -110,7 +138,7 @@ _start:
 #else
     map vs_leaf, 0, GPA_CODE, 0xcb, 0, 0
 #endif
-#if defined(TEST_override) || defined(TEST_vs_disabled)
+#if defined(TEST_override) || defined(TEST_vs_disabled) || defined(TEST_henvcfg_sync)
     map vs_leaf, 8, GPA_DATA, 0xc7, NC, 0
 #elif defined(TEST_vs_reserved)
     map vs_leaf, 8, GPA_DATA, 0xc7, RESERVED, 0
@@ -140,6 +168,11 @@ _start:
 
 .balign 4
 trap:
+#if defined(TEST_menvcfg_sync)
+    j sync_handler
+#elif defined(TEST_henvcfg_sync)
+    j fail
+#else
     csrr t0, mcause
 #if defined(TEST_g_disabled) || defined(TEST_implicit_disabled) || defined(TEST_vs_disabled) || defined(TEST_vs_reserved)
 #if defined(TEST_g_disabled)
@@ -196,6 +229,80 @@ retagged:
 #endif
     li a0, 1
     j report
+#endif
+
+#ifdef PBMT_SYNC
+/* Touch the same cached translation before disabling PBMTE and again after
+ * re-enabling it. Neither transition edits the page tables. */
+.macro pbmt_sync_fences
+#if defined(TEST_menvcfg_sync)
+    sfence.vma zero, zero
+    hfence.gvma zero, zero
+#else
+    hfence.vvma zero, zero
+#endif
+.endm
+
+.macro sync_guest_pc label
+    la t0, \label
+    la t1, guest_code
+    sub t0, t0, t1
+    li t1, VS_CODE
+    add t0, t0, t1
+    bne t3, t0, fail
+.endm
+
+.balign 4
+sync_handler:
+    csrr t2, SYNC_CAUSE
+    csrr t3, SYNC_EPC
+    beqz s4, sync_disable
+    li t0, 1
+    beq s4, t0, sync_fault
+    expect s4, 2
+    expect t2, 10
+    sync_guest_pc sync_done
+    expect s2, 0x5678
+    expect s3, 0x6789
+    li a0, 1
+    j report
+
+sync_disable:
+    expect t2, 10
+    sync_guest_pc sync_start
+    expect s2, 0x1234
+    expect s3, 0x2345
+    li t4, PBMTE
+    csrc SYNC_CFG, t4
+    pbmt_sync_fences
+    csrr t0, henvcfg
+    and t0, t0, t4
+    bnez t0, fail
+    li s4, 1
+    addi t3, t3, 4
+    csrw SYNC_EPC, t3
+    SYNC_RET
+
+sync_fault:
+#if defined(TEST_menvcfg_sync)
+    expect t2, 21
+    csrr t0, SYNC_GPA
+    expect t0, GPA_DATA >> 2
+#else
+    expect t2, 13
+    csrr t0, SYNC_GPA
+    expect t0, 0
+#endif
+    sync_guest_pc sync_load
+    csrr t0, SYNC_TVAL
+    expect t0, VS_DATA
+    li t4, PBMTE
+    csrs SYNC_CFG, t4
+    pbmt_sync_fences
+    li s4, 2
+    SYNC_RET
+#endif
+
 fail:
     li a0, 3
 report:
@@ -222,6 +329,14 @@ guest_code:
     ld s7, 8(a1)
     sd a2, 0(a1)
     sd a3, 8(a1)
+#endif
+#ifdef PBMT_SYNC
+sync_start:
+    ecall
+sync_load:
+    ld s2, 0(a1)
+    ld s3, 8(a1)
+sync_done:
 #endif
     ecall
 

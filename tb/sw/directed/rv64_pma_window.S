@@ -82,6 +82,27 @@
 .Lcross_done\@:
 .endm
 
+/* Keep a legal instruction from C inside a constrained LR/SC loop.
+ * Padding is skipped, and the retry path has six instructions. */
+.macro lrsc_cross_compressed width, start
+    li a2, 32
+    j .Lcompressed_retry\@
+    .balign 64
+    .skip \start
+.Lcompressed_retry\@:
+    .option push
+    .option rvc
+    lr.\width\().aq t0, (a3)
+    c.addi t0, 1
+    sc.\width\().rl a5, t0, (a3)
+    c.beqz a5, .Lcompressed_done\@
+    c.addi a2, -1
+    c.bnez a2, .Lcompressed_retry\@
+    .option pop
+    j fail
+.Lcompressed_done\@:
+.endm
+
 /* Test a prior ordinary write immediately followed by LR/SC, without a
  * fence that could drain the store buffer first. Verify both the LR value
  * (through the increment) and preservation of the non-selected word lane. */
@@ -251,6 +272,20 @@ supervisor:
         ld t1, \offset(a4)
         check t1, 0x76543210fedcba98
     .endr
+
+    /* At offset 62 LR.W straddles two instruction cache blocks. With
+     * LR.D at offset 60, the following SC.D starts at offset 2. */
+    addi a3, a1, 0x5c
+    addi a4, a3, -4
+    li t0, 0x80000000abcdef01
+    sd t0, 0(a4)
+    lrsc_cross_compressed w, 62
+    ld t1, 0(a4)
+    check t1, 0x80000001abcdef01
+    mv a3, a4
+    lrsc_cross_compressed d, 60
+    ld t1, 0(a4)
+    check t1, 0x80000001abcdef02
 #ifdef PMA_GUEST
     li t0, 0x40000000
     add a1, a1, t0

@@ -1051,7 +1051,7 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 		if test "$$addr" = distinct; then \
 			src=tb/sw/directed/rv64_pma_distinct.S; defs=; \
 		else src=tb/sw/directed/rv64_pma_window.S; defs=-DPMA_TEST_BASE=0x$$addr; fi; \
-		$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld $$defs "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
@@ -1110,10 +1110,11 @@ test-rv64-guest-pma: $(SIM) bootrom-build build-rv64-guest-pma-tests
 .PHONY: build-rv64-h-svpbmt-tests
 build-rv64-h-svpbmt-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-svpbmt
-	set -e; for name in inherit override vs_only g_only retag vs_retag g_disabled implicit_disabled vs_disabled vs_reserved; do \
+	set -e; for name in inherit override vs_only g_only retag vs_retag g_disabled implicit_disabled vs_disabled vs_reserved menvcfg_sync henvcfg_sync; do \
 		elf=$(TEST_BUILD_DIR)/rv64-h-svpbmt/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name tb/sw/directed/rv64_h_svpbmt.S -o "$$elf"; \
+			-T tb/sw/directed/rv64_arch.ld -DTEST_$$name -DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) \
+			tb/sw/directed/rv64_h_svpbmt.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done

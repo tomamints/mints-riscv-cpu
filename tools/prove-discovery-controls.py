@@ -531,11 +531,65 @@ def lrsc_progress():
     ))
 
 
+def dcache_atomic():
+    src = (ROOT / "rtl/cache/dcache.sv").read_text()
+    # Remove simulator-only assertions before sv2v lowering. A change to
+    # their boundaries must be reviewed rather than silently ignored.
+    for pattern in (r"(?ms)^\s*// synthesis translate_off\n.*?^\s*// synthesis translate_on\n",
+                    r"(?ms)^\tinitial begin\n\t\tif \(LINE_BYTES != 32 .*?^\tend\n"):
+        src, count = re.subn(pattern, "\n", src)
+        if count != 1:
+            raise ValueError("D-cache assertion block changed")
+
+    # Storage reads are arbitrary snapshots at the actual geometry. This
+    # overapproximates the concrete arrays without replacing the queue,
+    # hit decisions, control stages or downstream transaction payloads.
+    src = once(src, "\tlogic [LINE_COUNT-1:0] valid;\n\tlogic [LINE_COUNT-1:0] dirty;\n"
+               "\tlogic [TAG_WIDTH-1:0] tags [LINE_COUNT];", "")
+    src = re.sub(r"(?<![.\w])(?:valid|dirty|tags)\[[^]\n]+\]\s*<=[^;]+;", ";", src)
+    src, count = re.subn(r"(?ms)^\tfunction automatic logic dirty_any\(\);.*?^\tendfunction",
+                         "\tfunction automatic logic dirty_any(); return cut_flags[7]; endfunction", src)
+    if count != 1:
+        raise ValueError("D-cache dirty scan changed")
+    for i, access in enumerate(("valid[cpu_index]", "dirty[cpu_index]", "valid[fast_load_index]",
+                                "valid[fast_store_index]", "valid[flush_index]", "dirty[flush_index]")):
+        if access not in src:
+            raise ValueError(f"D-cache metadata read changed: {access}")
+        src = src.replace(access, f"cut_flags[{i}]")
+    for i, index in enumerate(("cpu_index", "fast_load_index", "fast_store_index", "flush_index")):
+        access = f"tags[{index}]"
+        if access not in src:
+            raise ValueError(f"D-cache tag read changed: {access}")
+        src = src.replace(access, f"cut_tags[{i}][TAG_WIDTH-1:0]")
+    if re.search(r"(?<![.\w])(?:valid|dirty|tags)\[", src):
+        raise ValueError("Unrecognized D-cache metadata access")
+    src, count = re.subn(r"(?ms)^\tgenvar data_w;.*?^\tendgenerate", """
+    assign data_rd_hit_word = cut_data[0];
+    assign data_fast_load_word = cut_data[1];
+    assign data_writeback_word = cut_data[2];
+    // The qualification profile uses DATA_RAM_STYLE=0, not sync banks.
+    for (genvar i = 0; i < WORDS_PER_LINE; i++) begin : g_cut_no_bank
+        assign data_bank_rdata[i] = '0;
+    end
+""", src)
+    if count != 1:
+        raise ValueError("D-cache data storage changed")
+    return observe_module(
+        src, "dcache #(", "output logic flush_busy",
+        """    input logic [7:0] cut_flags,
+    input logic [3:0][63:0] cut_tags,
+    input logic [2:0][63:0] cut_data,
+    output logic invariant, saw_full_drain, saw_held_atomic, saw_reply""",
+        (ROOT / "tb/formal/dcache_atomic_observer.svh").read_text(),
+    )
+
+
 def lower(args, top, observed, inputs):
     obs_path = args.out / "observed.sv"
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
-    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract"):
+    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract",
+               "dcache_atomic_contract"):
         interfaces = ["membus_if.sv"]
         if top != "ram_arbiter_contract":
             interfaces.append("core_data_if.sv")
@@ -549,8 +603,10 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
-    if top in ("lrsc_progress_contract", "discovery_ram_map_contract"):
+    if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
+    if top == "dcache_atomic_contract":
+        flags += ["-DSVCPU_EXPERIMENTAL_SVPBMT=1", "-DSVCPU_EXPERIMENTAL_ZICBOM=1"]
     if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
                "scalar_ex_redirect_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
@@ -628,6 +684,19 @@ def prove_lrsc_progress(args, top, cover_bound):
 
 
 def prove(args, top, witness, bound):
+    if top == "dcache_atomic_contract":
+        covers = ("saw_full_drain", "saw_held_atomic", "saw_reply")
+        run_sat(args, top, "transition",
+                "sat -verify -seq 2 -set rst 1 -set-init-def -set-def-inputs -prove invariant 1 -prove-skip 1",
+                "SAT proof finished - no model found: SUCCESS", map_memory=True, omit_outputs=covers)
+        for event in covers:
+            omitted = ("invariant", *(other for other in covers if other != event))
+            run_sat(args, top, f"cover-{event}",
+                    f"sat -falsify -seq 14 -set rst 1 -set-at 1 rst 0 -set-def-inputs -prove {event} 0 "
+                    f"-prove-skip 1 -show {event} -show rst",
+                    "model found: FAIL", map_memory=True, omit_outputs=omitted)
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; arbitrary-state transition and three covers")
+        return
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
         return
@@ -715,7 +784,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -747,6 +816,8 @@ def main():
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
     elif args.design == "lrsc":
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
+    elif args.design == "dcache-atomic":
+        config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
     else:
         config = ("lrsc_progress_contract", lrsc_progress, ("src/eei.sv",), None, 32)
     top, observed, inputs, witness, bound = config

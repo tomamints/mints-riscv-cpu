@@ -2773,6 +2773,31 @@ The generated AIG, invariant result and both cover logs stay in the
 output directory. In a negative control, shortening only the checker
 deadline to two clocks produced a reachable failure.
 
+The separate `dcache-atomic` proof checks the write-through D-cache at
+the candidate's 512-line, 64-byte and eight-entry geometry. It proves
+the transition from every in-scope binary state, not just the states
+seen in one execution. If a valid atomic request is waiting in Idle,
+the cache offers the oldest posted store with urgent priority and
+dequeues exactly one entry per accepted handoff. It does not admit the
+atomic request until the buffer is empty. The atomic request is then
+passed through or held intact under backpressure, and the downstream
+response is returned intact. Reset-based covers reach a full queue
+drain, a held atomic request, and a response. Forcing low-priority
+drain in a generated negative-control netlist produces a counterexample.
+
+The proof substitutes arbitrary tag, valid, dirty and data snapshots
+for the cache arrays. The cache controller and posted-store queue are
+live. An uninterrupted atomic offer therefore drains at most eight
+older entries before entering the bypass path, provided the downstream
+services each offered transaction. This local argument does not prove
+that a complete CPU always reaches that state or that its MMU and RAM
+service always meet their contracts.
+
+```sh
+python3 tools/prove-discovery-controls.py lower dcache-atomic build/control-proof/dcache-atomic
+python3 tools/prove-discovery-controls.py prove dcache-atomic build/control-proof/dcache-atomic
+```
+
 Complementary full-core checks on the discovery simulator use
 `test-rv64-pma-windows`. At all four sampled RAM windows, the new
 Sv39 S-mode loops verify low and high word and doubleword SC, with LR
@@ -2811,6 +2836,15 @@ requires one predecessor store, the LR read, one SC write with the
 correct byte mask, and final readback, in order. It checks the handoff
 and response on both sides of the latency shim. This verifies the
 observed transactions under those schedules, not arbitrary cache states.
+
+The same four windows also exercise two [constrained LR/SC loops](https://docs.riscv.org/reference/isa/v20240411/unpriv/a-st-ext.html#_eventual_success_of_store_conditional_instructions)
+with `C.ADDI` between the reservation and the conditional store. The
+32-bit `LR.W` starts at byte 62 of an instruction-cache block and
+straddles its end. The `SC.D` in the other loop starts at byte 2 of
+the next block. The updated HS and VS fixtures pass **24/24** across
+normal RAM and the two delay schedules, and all eight ELFs also pass on
+pinned Spike. This exercises the compressed-instruction and block
+crossing paths without assuming all execution schedules were covered.
 
 ```sh
 make test-rv64-pma-windows test-rv64-guest-pma \
@@ -3065,6 +3099,16 @@ both stages using the corresponding translation fences. The VS retag
 test never leaves the guest before checking the new type. Disabled and
 reserved encodings are checked for the expected fault and address.
 
+Two additional tests change PBMTE with a live guest translation and no
+page-table edits. The M-mode case uses `SFENCE.VMA` and `HFENCE.GVMA`
+after changing `menvcfg.PBMTE`; the HS case uses `HFENCE.VVMA` after
+changing `henvcfg.PBMTE`. Each checks the fault at the affected stage,
+the saved PC and faulting virtual address, and successful retry after
+re-enabling the field. The 12-case suite passes **12/12** on each of the
+normal and seed-177 delayed discovery simulators. Both new ELFs also
+pass on pinned Spike and Sail 0.16.
+[Privileged ISA 1.13 translation synchronization rules](https://docs.riscv.org/reference/isa/v20250508/priv/hypervisor.html#_memory_management_fences).
+
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 test-rv64-h-svpbmt EXPERIMENTAL_H_G_TLB=1 EXPERIMENTAL_SVPBMT=1 \
@@ -3111,7 +3155,7 @@ test device and is not present in the Linux or default configuration.
 | Guest traps | VS page faults, nested faults, separation of VS and HS trap state, trap-return and WFI cases | Not exhaustive over all possible fault classes and interrupt combinations |
 | Translation | Svade, HFENCE/HINVAL, single-stage and guest two-stage PBMT in directed cases | The DUT uses fault-on-clear A/D rather than Svadu. PBMT does not change which physical addresses the platform maps. |
 | Counters and timers | [Guest HPM filters and interrupt priority](#guest-performance-counters), virtual timer gating and injection have directed tests | Full PMU virtualization and all interrupt combinations are not established |
-| Vector discovery | Experimental Linux DT discovery and vector operation tests | The build does not advertise V in `misa`; vector and timing coverage is still scoped |
+| Vector discovery | Experimental Linux DT discovery and vector operation tests | The earlier integration build does not advertise V in `misa`. The opt-in discovery candidate does, and vector and timing coverage is still scoped |
 
 ### Instruction encodings in supervisor trap values
 
