@@ -2943,11 +2943,16 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   The pinned Damo interrupt ELF reports 37 passes and four
   GEILEN-dependent skips. The pinned TRET subset passes 19/19.
   The original IRQ-enabled ACT4 results stay tied to that binary.
-- **Linux** — the rebuilt normal executable reaches `RVV-TEST-PASS`
-  after the standalone RVV workload, context and signal checks. It
-  also passes **61/61** upstream Supm userspace tests with no skips.
-  These are new boots, not results inherited from the previous
-  executable.
+- **Linux and KVM** — one rebuilt normal executable passes the
+  standalone RVV workload, context and signal checks and all **61/61**
+  upstream Supm userspace tests without skips. It also completes a fresh
+  full KVM replay with separate host, vector-context, Linux 6.12 guest
+  and BusyBox pass markers. The guest progressed through boot to
+  `BUSYBOX-TEST-PASS` and `KVM-GUEST-SMOKE-PASS`, and the run exited
+  successfully. The simulator, ROM and RAM image hashes matched before
+  and after the replay. These are new runs on the post-fix executable,
+  not carried-forward results or tests on the IRQ-enabled build.
+  See the [replay command](LINUX_SETUP.md#replay-kvm-on-the-discovery-candidate).
 
 These results do not cover all pipeline states, every possible
 main-memory access sequence, or prove LR/SC progress through all

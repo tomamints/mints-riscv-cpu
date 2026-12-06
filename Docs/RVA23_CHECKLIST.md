@@ -231,11 +231,12 @@ ordering or forward-progress case.
 
 ### Next acceptance gates
 
-1. Preserve the updated executable that passed standalone Linux/RVV,
-   standalone Supm, full-V ACT4 and the full KVM guest replay. Keep the
-   IRQ-enabled build separate for interrupt fixtures. The [acceptance replay][candidate-replay] verifies previously captured
-   Linux results against the frozen executable and replays the ACT4 fixtures.
-   Repeat the software gates after RTL changes that affect those results.
+1. Preserve the post-fix normal executable that passed fresh
+   [Linux/RVV, Supm and full KVM guest replays][qualification-followup].
+   Keep that evidence separate from the full-profile ACT4 result on the
+   IRQ-enabled executable. Preserve the earlier [acceptance replay][candidate-replay]
+   with its own simulator and input hashes. Repeat the relevant software
+   gates after RTL changes.
 2. The H/V-enabled ACT4 reference covers [core][core-act4],
    [floating-point/atomic][fp-atomic], [scalar extensions][scalar-act4]
    and [privileged memory and counters][priv-act4]. Keep checking
