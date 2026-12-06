@@ -65,9 +65,9 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicntr | Candidate matched ACT4 core (2/2 Zicntr) and directed instret checks | Check cycle, time and instret returns and access rules across the supported privilege levels. |
 | Zihpm | Candidate HPM counter permission and guest filtering tests | Check the advertised counter bank, event selectors and firmware/OS discovery against the actual implementation. |
 | Ziccif | Candidate PMA ACT4, [single-fetch-beat selector proof][control-proof] and [aligned fetch/DMA UVM replay][candidate-memory] | State which regions qualify as coherent, cacheable main memory. Verify that supported naturally aligned instruction reads cannot tear. |
-| Ziccrse | Candidate PMA ACT4, [proved bounded LR/SC progress through the composed RAM bus path and sampled Sv39 loops][lrsc-progress], plus DMA regression | Extend the progress argument through caches, translation and the execution environment for every qualifying region. Keep the RAM service and interference assumptions explicit. |
+| Ziccrse | Candidate PMA ACT4, [proved bounded LR/SC progress through the composed RAM bus path][lrsc-progress], [per-page Bare/Sv39 loop sweep][qualification-followup], and DMA regression | Extend the progress argument through caches, translation and the execution environment for every qualifying region. Keep the RAM service and interference assumptions explicit. |
 | Ziccamoa | Candidate PMA ACT4, [host and guest alias tests with all nine AMOs at both widths][candidate-memory] and [RAM arbiter/Zaamo serialization proof with DMA][control-proof] | Check each required AMO width and operation across the complete memory path and every qualifying region and master. |
-| Zicclsm | Related ACT4 and directed cross-page tests | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
+| Zicclsm | ACT4, directed cross-page cases, [whole-aperture page sweep and symbolic byte lanes][qualification-followup] | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
 | Za64rs | Candidate PMA ACT4, [local invalidation proof][control-proof], and [setup/consumption in the composed path with word-lane, adjacent-write and overlap tests][lrsc-progress] | Retain the tested eight-byte footprint through all qualifying paths. Keep constrained LR/SC eventual success separate. |
 | Zihintpause | Candidate matched scalar ACT4 including the pause hint | Retain legal, no-result execution. No throttling effect is required for this implementation. |
 | Zic64b | Candidate 64-byte build configuration and Linux CBO check | Check all applicable cache geometries, alignment and matching CBO size declarations. |
@@ -75,11 +75,11 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux checks one zeroed 64-byte block. [CBO/DMA replay][candidate-memory] checks all bytes and adjacent guards in M/HS/VS | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | [Scalar form inventory and pipeline comparisons][pipeline-acceptance], [public frontend redirects through retirement][redirect-timing], and [inductive EX, MEM/retirement and multiply checks][control-proof] | Qualify still-uncovered execution and frontend states before advertising Zkt. Distinguish sampled end-to-end behavior from a CPU-wide guarantee. |
+| Zkt | [Scalar form inventory and pipeline comparisons][pipeline-acceptance], rerun of [public frontend redirects through retirement][redirect-timing], and [inductive EX, MEM/retirement and multiply checks][control-proof] | Qualify still-uncovered execution and frontend states before advertising Zkt. Distinguish sampled end-to-end behavior from a CPU-wide guarantee. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
-| Zvkt | [88,704 sampled timing pairs across all 22 SEW/LMUL geometries, per RAM model][candidate-memory], plus an [inductive arithmetic scheduler check][control-proof] | The matrix samples operand data and restart states. Close the end-to-end control argument outside the scheduler abstraction before advertising Zvkt. |
+| Zvkt | [88,704 sampled timing pairs across all 22 SEW/LMUL geometries, per RAM model][candidate-memory], [inductive arithmetic scheduler check][control-proof], and [symbolic completion-to-MEM/WB handoff][qualification-followup] | The scheduler, handoff and retirement checks have separate boundaries. Close the end-to-end control argument, including register-file integration, before advertising Zvkt. |
 | Zihintntl | Candidate matched eight ACT4 hint cases | Retain legal execution without requiring a particular cache policy. |
 | Zicond | Candidate ACT4 and timing tests cover both conditional-zero encodings | Retain checks for dependencies and full-width operands. |
 | Zimop | All 40 applicable cases pass on the candidate | Retain zero-result and legal decode checks. |
@@ -201,7 +201,14 @@ The follow-up replay used the same 3,224 ELFs byte for byte, with the
 original Sail inputs, boot ROM and simulator build flags. It recorded
 **3,223 passes, one test-reported failure and zero not run**. Only
 `H_hcsr_access-00` changed from fail to pass. The VS WFI result remains
-a raw failure and no reference or WFI policy was changed.
+a raw failure and no reference or WFI policy was changed. The
+[upstream test plan][wfi-testplan] allows bounded completion as an
+alternative to the specified trap. Its pinned test binary still checks
+one Sail-derived signature. A [separate architectural check][qualification-followup]
+accepts either allowed outcome and rejects wrong exceptions, wrong fault
+values and missing completion. [Upstream test-plan tracking][wfi-tracking]
+also identifies the need to accept the legal outcomes. The local check
+does not replace the upstream verdict or record a waiver.
 
 The independent
 `make test-rv64-hedeleg EXPERIMENTAL_RVA23_DISCOVERY=1` regression checks
@@ -240,6 +247,9 @@ ordering or forward-progress case.
    Keep unsupported features out of software discovery until their acceptance
    checks justify advertising them.
 
+[qualification-followup]: TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix
+[wfi-testplan]: https://github.com/riscv/riscv-arch-test/blob/8885b81f0ec407feed6e17ec17da5f8728429357/testplans/priv/InterruptsS.yaml
+[wfi-tracking]: https://github.com/riscv/riscv-arch-test/issues/2511
 [rva23-spec]: https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html
 [rva23-act]: https://github.com/riscv/riscv-arch-test/blob/8885b81f0ec407feed6e17ec17da5f8728429357/docs/RVA23Cert.md
 [h-delegation]: https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-privileged.pdf#page=138

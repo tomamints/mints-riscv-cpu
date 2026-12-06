@@ -233,6 +233,89 @@ def scalar_retire():
     return RETIRE_PATH + "\n".join([f"assign {line}" for line in assigns] + fifo + ["endmodule"])
 
 
+def vector_handoff():
+    src = (ROOT / "src/core.sv").read_text()
+
+    def assignment(name, source=src):
+        matches = re.findall(rf"\b{re.escape(name)}\s*=\s*([^;]+);", source)
+        if len(matches) != 1:
+            raise ValueError(f"Expected one live vector handoff assignment for {name}")
+        return matches[0]
+
+    vector = src[src.index("wire mems_vector_valid"):src.index("vector_intunit vint")]
+    names = (
+        "mems_valid", "mems_vector_valid", "mems_vector_commit", "mems_vector_wait",
+        "memq_rready", "wbq_wvalid",
+    )
+    assigns = [f"assign {name} = {assignment(name, vector if name == 'mems_vector_wait' else src)};"
+               for name in names]
+    payload = assignment("wbq_wdata.csr_rdata")
+    payload = once(payload, "`ifdef SVCPU_EXPERIMENTAL_VECTOR_INT", "")
+    payload = once(payload, "`endif", "")
+    return """module vector_handoff_path (
+    input corectrl::InstCtrl mems_ctrl,
+    input logic memq_rvalid, vector_done, wbq_wready, csru_raise_trap, memu_stall,
+    input logic mems_translation_flush_wait, mems_fence_wait, mems_fp_iter_wait, mems_wrs_wait,
+    input logic [63:0] vector_scalar_result, csru_rdata,
+    output logic mems_vector_valid, mems_vector_commit, mems_vector_wait,
+    output logic memq_rready, wbq_wvalid, output logic [63:0] payload
+);
+    import corectrl::*;
+    logic mems_valid;
+""" + "\n".join(assigns) + f"\nassign payload = {payload};\nendmodule\n"
+
+
+def scalar_ram_lanes():
+    src = (ROOT / "src/memunit.sv").read_text()
+
+    def exact(pattern):
+        values = re.findall(pattern, src, re.S)
+        if len(values) != 1:
+            raise ValueError(f"Expected one live scalar RAM lane point: {pattern}")
+        return values[0]
+
+    funcs = [exact(rf"function automatic [^;]+\b{name}\s*\([^;]+;.*?endfunction")
+             for name in ("access_size_bytes", "byte_mask", "extract_load_data", "split_store_second_wdata")]
+    first_data = exact(r"req_wdata\s*<=\s*(rs2\s*<<[^;]+);")
+    crossing = exact(r"req_crosses_word\s*<=\s*(!ctrl\.is_amo\s*&&[^;]+);")
+    first_mask = exact(r"(if\s*\(!ctrl\.is_amo\s*&&[^;]+req_wmask\s*<=\s*[^;]+;\s*end else begin\s*req_wmask\s*<=\s*[^;]+;\s*end)")
+    second_data = exact(r"membus\.wdata\s*=\s*(req_wen\s*\?\s*split_store_second_wdata[^;]+);")
+    second_mask = exact(r"membus\.wmask\s*=\s*(req_wen\s*\?\s*byte_mask[^;]+);")
+    substitutions = {
+        "rs2": "store_data", "addr[2:0]": "offset", "ctrl.funct3": "funct3",
+        "ctrl.is_amo": "1'b0", "req_wmask": "mask[7:0]", "req_wen": "crosses",
+        "req_rs2": "store_data", "req_offset": "offset", "req_size": "size",
+    }
+
+    def subst(expr):
+        for old, new in substitutions.items():
+            expr = re.sub(rf"(?<![\w.]){re.escape(old)}(?!\w)", lambda _: new, expr)
+        return expr
+
+    return """import eei::*;
+module scalar_ram_lanes_path (
+    input logic [2:0] offset, funct3,
+    input UIntX store_data,
+    input logic [127:0] ram_data,
+    output UIntX load_data, store_first, store_second,
+    output logic [15:0] mask,
+    output logic crosses
+);
+    logic [3:0] size;
+""" + "\n".join(funcs) + f"""
+    assign size = access_size_bytes(funct3[1:0]);
+    assign crosses = {subst(crossing)};
+    assign store_first = {subst(first_data)};
+    assign store_second = {subst(second_data)};
+    assign mask[15:8] = {subst(second_mask)};
+    always_comb begin
+        {subst(first_mask).replace('<=', '=')}
+    end
+    assign load_data = extract_load_data(ram_data, offset, funct3);
+endmodule
+"""
+
+
 def aligned_fetch():
     src = (ROOT / "src/inst_fetcher.sv").read_text()
     rvc = (ROOT / "src/rvc_converter.sv").read_text()
@@ -407,7 +490,7 @@ def lower(args, top, observed, inputs):
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
     if top in ("lrsc_progress_contract", "discovery_ram_map_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
-    if top in ("vector_timing_contract", "scalar_issue_contract"):
+    if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
         # for sv2v's package-function type lookup.
@@ -444,8 +527,12 @@ def run_check(args, name, command, markers=(), timeout=180):
         raise SystemExit(f"{name} did not finish as expected; see {log}")
 
 
-def run_sat(args, top, name, sat, marker):
-    prep = f"read_verilog -formal -noautowire design.v; prep -top {top} -flatten; async2sync; opt; "
+def run_sat(args, top, name, sat, marker, *, map_memory=False):
+    prep = f"read_verilog -formal -noautowire design.v; prep -top {top} -flatten; async2sync; "
+    if map_memory:
+        # Yosys may lower the live byte-mask case table to a small ROM.
+        prep += "memory_map; "
+    prep += "opt; "
     run_check(args, name, [args.yosys, "-p", prep + sat], (marker,))
 
 
@@ -473,6 +560,22 @@ def prove_lrsc_progress(args, top, cover_bound):
 def prove(args, top, witness, bound):
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
+        return
+    if top == "scalar_ram_lanes_contract":
+        run_sat(args, top, "lanes", "sat -verify -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS", map_memory=True)
+        for name in ("saw_split", "saw_signed", "saw_single"):
+            run_sat(args, top, f"cover-{name}", f"sat -falsify -set-def-inputs -prove {name} 0 -show {name}",
+                    "model found: FAIL", map_memory=True)
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; symbolic byte lanes with three covers")
+        return
+    if top == "vector_handoff_contract":
+        run_sat(args, top, "handoff", "sat -verify -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS")
+        for name in ("saw_wait", "saw_hold", "saw_commit", "saw_trap"):
+            run_sat(args, top, f"cover-{name}", f"sat -falsify -set-def-inputs -prove {name} 0 -show {name}",
+                    "model found: FAIL")
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; symbolic handoff with four covers")
         return
     if top == "discovery_ram_map_contract":
         run_sat(args, top, "map", "sat -verify -set-def-inputs -prove invariant 1",
@@ -524,7 +627,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "scalar-issue", "scalar-retire", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -537,10 +640,14 @@ def main():
         config = ("ram_arbiter_contract", arbiter, ("src/eei.sv",), "saw_both_masters", 8)
     elif args.design == "vector":
         config = ("vector_timing_contract", vector, ("src/eei.sv", "src/corectrl.sv"), "saw_mul_completion", 74)
+    elif args.design == "vector-handoff":
+        config = ("vector_handoff_contract", vector_handoff, ("src/eei.sv", "src/corectrl.sv"), None, 0)
     elif args.design == "scalar-issue":
         config = ("scalar_issue_contract", scalar_issue, ("src/eei.sv", "src/corectrl.sv"), "saw_execution", 76)
     elif args.design == "scalar-retire":
         config = ("scalar_retire_contract", scalar_retire, ("src/fifo.sv",), "saw_control_and_retire", 14)
+    elif args.design == "ram-lanes":
+        config = ("scalar_ram_lanes_contract", scalar_ram_lanes, ("src/eei.sv",), None, 0)
     elif args.design == "aligned-fetch":
         config = ("aligned_fetch_contract", aligned_fetch, (), None, 0)
     elif args.design == "ram-map":

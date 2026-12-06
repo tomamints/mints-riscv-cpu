@@ -584,6 +584,19 @@ test-rv64-hedeleg: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-hedeleg --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-hedeleg -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+# Check both architecturally permitted VS WFI outcomes without changing ACT4.
+.PHONY: test-rv64-vs-wfi-outcome
+test-rv64-vs-wfi-outcome: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome
+	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_vs_wfi_outcome.S \
+		-o $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome/outcome.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome/outcome.elf $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome/outcome.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome/outcome.bin > $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome/outcome.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vs-wfi-outcome -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: build-rv64-sv39-leaf-tests test-rv64-sv39-leaf
 build-rv64-sv39-leaf-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-sv39-leaf
@@ -1045,6 +1058,24 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-pma-windows --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-pma-windows -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+# Sample every scratch page in the fixed 128 MiB discovery RAM, including
+# each adjacent cross-page access. The first four pages hold test state.
+PMA_APERTURE_TIMEOUT ?= 1200
+.PHONY: test-rv64-pma-aperture
+test-rv64-pma-aperture: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	grep -Eq '(^| )-DSVCPU_RAM_SIZE_BYTES=134217728( |$$)' $(dir $(SIM))sim.cfg
+	mkdir -p $(TEST_BUILD_DIR)/rv64-pma-aperture
+	set -e; for mode in 0 1; do \
+		elf=$(TEST_BUILD_DIR)/rv64-pma-aperture/mode-$$mode.elf; \
+		$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld -DPMA_SV39=$$mode tb/sw/directed/rv64_pma_aperture.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-pma-aperture --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-pma-aperture -t $(PMA_APERTURE_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: build-rv64-guest-pma-tests test-rv64-guest-pma
 build-rv64-guest-pma-tests:

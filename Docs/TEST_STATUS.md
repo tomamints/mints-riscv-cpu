@@ -2889,6 +2889,59 @@ python3 tools/check-rva23-linux-evidence.py DISCOVERY_SIM \
   --standalone STANDALONE_RUN_DIR --supm SUPM_RUN_DIR --kvm KVM_RUN_DIR
 ```
 
+#### RVA23 qualification after the hedeleg fix
+
+The CPU source for the following replays is `cccfbb5`. The
+normal discovery build has no external-interrupt injector. The IRQ
+build that ran the frozen ACT4 corpus and the seed-89 RAM-shim build
+are separate executables. The session archives their hashes and the
+build flags. The unmodified ACT4 result remains **3,223/3,224**.
+
+- **VS WFI** — the new architectural fixture passes with normal and
+  delayed RAM on the DUT. The same fixture independently passes on
+  Sail 0.16 with the original policy (zero virtual-instruction
+  traps) and with the diagnostic wait policy (four traps at the
+  expected guest instruction). The fixture accepts only retirement or
+  the correctly reported exception, then requires the guest to
+  resume. This is separate from the signature-matching ACT4 result.
+- **Timing** — the scalar redirect replay matches 2,048 operand
+  pairs on each RAM model. The vector matrix matches **88,704/88,704**
+  pairs across its 22 geometries on both builds. The live
+  `vector-handoff` proof adds the completion-to-MEM/WB boundary to
+  the earlier scheduler and retirement checks. Arbitrary result data
+  cannot change wait, handoff or commit under common controls. Covers
+  reach busy, blocked completion, commit and trap suppression. The
+  checker rejects removal of the MEM-ready gate in generated RTL.
+- **PMA** — the `ram-lanes` proof checks every alignment offset and
+  scalar width on the live store masks, store data and load assembly.
+  Its covers reach a split, a signed load and a last-lane byte, and
+  removal of a split write mask is rejected. The aperture fixture
+  separately samples **32,764 scratch pages** and **32,763 adjacent
+  4 KiB boundaries**, skipping the initial four pages for its own
+  code, mailbox and page tables. Both Bare and Sv39 (2 MiB leaves) pass
+  on the normal discovery build and pinned Spike. Each sampled page
+  checks aligned instruction fetch, both 32-bit lanes and 64-bit
+  AMO/LR-SC, and adjacent-page doubleword data and guards.
+- **Supervisor 1.13/Sha** — the normal executable passes the 17
+  directed Make targets (88/88 cases) for delegation, state-enable, trap values,
+  timers, HPM, two-stage translation and the companion memory tests.
+  The original IRQ-enabled ACT4 results stay tied to that binary.
+
+These results do not cover all pipeline states, every possible
+main-memory access sequence, or prove LR/SC progress through all
+complete-core paths under every permitted interference schedule. No
+profile, ISA-discovery or physical-board claim is changed.
+
+```sh
+make test-rv64-vs-wfi-outcome test-rv64-pma-aperture \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+python3 tools/act4/check_vs_wfi_outcomes.py VS_WFI_ELF PINNED_SAIL_JSON OUTPUT_DIR
+python3 tools/prove-discovery-controls.py lower vector-handoff build/control-proof/vector-handoff
+python3 tools/prove-discovery-controls.py prove vector-handoff build/control-proof/vector-handoff
+python3 tools/prove-discovery-controls.py lower ram-lanes build/control-proof/ram-lanes
+python3 tools/prove-discovery-controls.py prove ram-lanes build/control-proof/ram-lanes
+```
+
 ### Upstream hypervisor interrupt tests
 
 The [Damo `Hypervisor_Interrupts` suite](https://github.com/XUANTIE-RV/damo-rv-priv-ats/tree/3d7b83b79799f57f812da13b2a21b055e79b6c27/Hypervisor_Interrupts)
