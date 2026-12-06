@@ -2805,10 +2805,24 @@ full-core architectural outcome checks, not a proof that the store
 buffer was occupied at every LR or that all possible schedules make
 progress.
 
+An additional replay of the 16 delayed HS/VS cases checks each of the
+three pairs at the RAM interface (**48/48 pairs**). The trace checker
+requires one predecessor store, the LR read, one SC write with the
+correct byte mask, and final readback, in order. It checks the handoff
+and response on both sides of the latency shim. This verifies the
+observed transactions under those schedules, not arbitrary cache states.
+
 ```sh
 make test-rv64-pma-windows test-rv64-guest-pma \
   EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
 ```
+
+To check a trace for `PMA_TEST_BASE=0x80040000`, run the fixture on the
+discovery simulator built with `RAM_LATENCY_SHIM=1` and include
+`+RAM_SHIM_TRACE0_LO=400c0 +RAM_SHIM_TRACE0_HI=400e7` in the simulator
+arguments. Pass that run's stdout log to
+`python3 tools/check_lrsc_store_trace.py LOG 0x80040000`. Use byte offsets
+from `0x80000000` for the trace bounds, even for the VS fixture.
 
 #### Candidate vector timing and memory-path acceptance
 
