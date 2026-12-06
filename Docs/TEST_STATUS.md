@@ -2912,6 +2912,10 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   cannot change wait, handoff or commit under common controls. Covers
   reach busy, blocked completion, commit and trap suppression. The
   checker rejects removal of the MEM-ready gate in generated RTL.
+  The live `scalar-ex-redirect` proof also checks that canonical
+  arithmetic opcode groups cannot generate an EX redirect as a
+  function of the ALU result. It admits an older MEM redirect and
+  covers an actual control instruction taking the redirect path.
 - **PMA** — the `ram-lanes` proof checks every alignment offset and
   scalar width on the live store masks, store data and load assembly.
   Its covers reach a split, a signed load and a last-lane byte, and
@@ -2926,6 +2930,11 @@ build flags. The unmodified ACT4 result remains **3,223/3,224**.
   directed Make targets (88/88 cases) for delegation, state-enable, trap values,
   timers, HPM, two-stage translation and the companion memory tests.
   The original IRQ-enabled ACT4 results stay tied to that binary.
+- **Linux** — the rebuilt normal executable reaches `RVV-TEST-PASS`
+  after the standalone RVV workload, context and signal checks. It
+  also passes **61/61** upstream Supm userspace tests with no skips.
+  These are new boots, not results inherited from the previous
+  executable.
 
 These results do not cover all pipeline states, every possible
 main-memory access sequence, or prove LR/SC progress through all
@@ -2936,6 +2945,8 @@ profile, ISA-discovery or physical-board claim is changed.
 make test-rv64-vs-wfi-outcome test-rv64-pma-aperture \
   EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
 python3 tools/act4/check_vs_wfi_outcomes.py VS_WFI_ELF PINNED_SAIL_JSON OUTPUT_DIR
+python3 tools/prove-discovery-controls.py lower scalar-ex-redirect build/control-proof/scalar-ex-redirect
+python3 tools/prove-discovery-controls.py prove scalar-ex-redirect build/control-proof/scalar-ex-redirect
 python3 tools/prove-discovery-controls.py lower vector-handoff build/control-proof/vector-handoff
 python3 tools/prove-discovery-controls.py prove vector-handoff build/control-proof/vector-handoff
 python3 tools/prove-discovery-controls.py lower ram-lanes build/control-proof/ram-lanes

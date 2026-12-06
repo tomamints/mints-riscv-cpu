@@ -316,6 +316,37 @@ endmodule
 """
 
 
+def scalar_ex_redirect():
+    src = (ROOT / "src/core.sv").read_text()
+    names = (
+        "ex_early_jalr_pc_next", "ex_early_jalr_misaligned", "ex_early_branch_pc_next",
+        "ex_early_branch_taken", "ex_early_branch_misaligned", "ex_early_branch_prediction_correct",
+        "ex_early_jalr_prediction_correct", "ex_early_jal_redirect", "ex_early_jalr_redirect",
+        "ex_early_branch_redirect", "control_hazard",
+    )
+    assigns = []
+    for name in names:
+        live = re.findall(rf"\bassign\s+{name}\s*=[^;]+;", src)
+        if len(live) != 1:
+            raise ValueError(f"Expected one live EX redirect assignment for {name}")
+        assigns.append(live[0].replace("exq_rdata.expt.valid", "exs_inst_expt"))
+    return """import eei::*;
+import corectrl::*;
+module scalar_ex_redirect_path (
+    input Inst exs_inst_bits,
+    input InstCtrl exs_ctrl,
+    input logic exs_inst_expt, exs_valid, exq_rready, mem_control_hazard,
+    input Addr exs_pc, exs_imm, exs_predicted_next_pc, exs_alu_result,
+    input logic exs_predicted_taken, exs_brunit_take,
+    output logic control_hazard
+);
+    Addr ex_early_jalr_pc_next, ex_early_branch_pc_next;
+    logic ex_early_jalr_misaligned, ex_early_branch_taken, ex_early_branch_misaligned;
+    logic ex_early_branch_prediction_correct, ex_early_jalr_prediction_correct;
+    logic ex_early_jal_redirect, ex_early_jalr_redirect, ex_early_branch_redirect;
+""" + "\n".join(assigns) + "\nendmodule\n"
+
+
 def aligned_fetch():
     src = (ROOT / "src/inst_fetcher.sv").read_text()
     rvc = (ROOT / "src/rvc_converter.sv").read_text()
@@ -490,7 +521,8 @@ def lower(args, top, observed, inputs):
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
     if top in ("lrsc_progress_contract", "discovery_ram_map_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
-    if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract"):
+    if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
+               "scalar_ex_redirect_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
         # for sv2v's package-function type lookup.
@@ -498,6 +530,10 @@ def lower(args, top, observed, inputs):
         source = (ROOT / "src/corectrl.sv").read_text()
         corectrl.write_text(once(source, "package corectrl;", "package corectrl;\nimport eei::*;"))
         source_files[source_files.index(str(ROOT / "src/corectrl.sv"))] = str(corectrl)
+    if top == "scalar_ex_redirect_contract":
+        flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in
+                  ("RV64GC", "FP_STATE", "FP_ARITH", "ZFA", "ZFHMIN", "BITMANIP", "MOP", "CMO",
+                   "ZICBOM", "ZICBOZ", "H_VMEM", "H_VS_SV39", "H_G_SV39X4", "SVINVAL")]
     result = subprocess.run(
         [args.sv2v, "--top", top, *flags, *source_files, str(obs_path),
          str(ROOT / "tb" / "formal" / (top + ".sv"))],
@@ -560,6 +596,14 @@ def prove_lrsc_progress(args, top, cover_bound):
 def prove(args, top, witness, bound):
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
+        return
+    if top == "scalar_ex_redirect_contract":
+        run_sat(args, top, "redirect", "sat -verify -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS", map_memory=True)
+        for name in ("saw_ordinary", "saw_older", "saw_control"):
+            run_sat(args, top, f"cover-{name}", f"sat -falsify -set-def-inputs -prove {name} 0 -show {name}",
+                    "model found: FAIL", map_memory=True)
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; arithmetic EX redirect cut with three covers")
         return
     if top == "scalar_ram_lanes_contract":
         run_sat(args, top, "lanes", "sat -verify -set-def-inputs -prove invariant 1",
@@ -627,7 +671,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -644,6 +688,9 @@ def main():
         config = ("vector_handoff_contract", vector_handoff, ("src/eei.sv", "src/corectrl.sv"), None, 0)
     elif args.design == "scalar-issue":
         config = ("scalar_issue_contract", scalar_issue, ("src/eei.sv", "src/corectrl.sv"), "saw_execution", 76)
+    elif args.design == "scalar-ex-redirect":
+        config = ("scalar_ex_redirect_contract", scalar_ex_redirect,
+                  ("src/eei.sv", "src/corectrl.sv", "src/inst_decoder.sv"), None, 0)
     elif args.design == "scalar-retire":
         config = ("scalar_retire_contract", scalar_retire, ("src/fifo.sv",), "saw_control_and_retire", 14)
     elif args.design == "ram-lanes":
