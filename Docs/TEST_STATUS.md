@@ -2686,7 +2686,7 @@ symbolic where noted below.
 | --- | --- | --- |
 | `multiply` | Actual scalar multiply wrapper and iterative multiplier match an independent completion countdown for arbitrary operands and request timing, including requests while busy. | Multiplication including W operations, not division or retirement. |
 | `scalar-issue` | With the same public decode, dependency, trap and downstream inputs, changing operands cannot change EX issue/handoff, hazard or MDU control timing. | The extracted EX control does not cover fetch, redirects, result-dependent behavior outside EX or the full path to retirement. |
-| `scalar-retire` | The live MEM/WB FIFO instantiations, MEM handoff controls and integer retirement gate match a two-slot scoreboard. Independent integer payloads do not change acceptance or retirement timing. The witness observes stall, flush, suppressed trap retirement and later retirement. | The two runs share arbitrary upstream offers, MEM stalls and trap/flush controls. Their production generation, FP writeback, memory responses and frontend are outside this proof. |
+| `scalar-retire` | The live MEM/WB FIFOs, MEM handoff, integer retirement and architectural GPR write control match a two-slot scoreboard. Independent integer payloads do not change acceptance, retirement, GPR write timing or the selected destination. The witness reaches stall, flush, suppressed trap retirement and a GPR write with differing data. | The two runs share arbitrary upstream offers, decoded write/destination metadata, MEM stalls and trap/flush controls. Their production generation, FP writeback, memory responses and frontend are outside this proof. |
 | `vector` | Within the modeled arithmetic classes, changing data operands cannot change lane/element progress, illegal/done timing, iterative lane-multiply timing, or the vector-register write events and destinations. | The actual scheduler, multiplier, and register-write control paths are used with abstract read snapshots. Division, compression, iterative FP, load/store, stored result bits and CPU-level retirement are outside this proof. |
 | `arbiter` | CPU-priority RAM arbitration preserves accepted address, data and byte mask, allows one transaction in flight and returns each response only to its recorded owner, even as offers and hold change. | A local request/response contract, not cache coherence or RAM response progress. |
 | `zaamo` | Between an accepted CPU Zaamo read and its corresponding write, the directly composed CPU atomic unit and RAM arbiter never accept a DMA write to the same eight-byte beat. The CPU write is to that beat. | Aligned RAM AMOs only. The proof does not verify their arithmetic, all SoC ordering, or eventual completion. |
@@ -2845,6 +2845,38 @@ the next block. The updated HS and VS fixtures pass **24/24** across
 normal RAM and the two delay schedules, and all eight ELFs also pass on
 pinned Spike. This exercises the compressed-instruction and block
 crossing paths without assuming all execution schedules were covered.
+
+##### Cold two-stage LR/SC translation
+
+`guest-walk-progress` proves progress in the live nested Sv39/Sv39x4
+walker and both child page-table walkers. It proves a finite rank
+decreases at every step except while waiting for a memory request or
+response, and that the walker cannot return directly to idle without
+reporting completion. The model allows symbolic PTEs and errors, one
+outstanding PTE read and arbitrary memory backpressure. At most 15 PTE
+requests are accepted for a walk. The proof assumes no walk cancellation
+and eventual service at the walker's memory interface. This is not an
+end-to-end proof of arbitration, translation correctness, or SC success.
+
+The `lrsc_wlo`, `lrsc_whi` and `lrsc_d` variants of the Sv39x4 suite
+then check a constrained LR/SC pair through two cold 4 KiB translations.
+The trace checker confirms the **15 PTE reads for LR and 15 for SC**,
+in order, at the expected VS and G-stage addresses in each of the six
+normal/delayed runs. These cases run both word lanes and the doubleword
+width. The full suite passes **18/18** on normal RAM and again under
+the seed-177 delay schedule. All three new ELFs pass on pinned Spike.
+
+```sh
+python3 tools/prove-discovery-controls.py lower guest-walk-progress build/control-proof/guest-walk-progress
+python3 tools/prove-discovery-controls.py prove guest-walk-progress build/control-proof/guest-walk-progress
+make test-rv64-h-g-sv39x4 EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 \
+  DCACHE_STORE_BUFFER_DEPTH=8 TEST_ARGS='--sim-arg +TRACE_SV39 --sim-arg +TRACE_RETIRE'
+```
+
+Pass the simulator trace and `riscv64-unknown-elf-nm` output for the
+same ELF to `tools/check_nested_lrsc.py`. Use `--width 4` for either
+word fixture, add `--offset 4` for `lrsc_whi`, or use `--width 8` for
+the doubleword fixture.
 
 ```sh
 make test-rv64-pma-windows test-rv64-guest-pma \
@@ -3156,6 +3188,15 @@ test device and is not present in the Linux or default configuration.
 | Translation | Svade, HFENCE/HINVAL, single-stage and guest two-stage PBMT in directed cases | The DUT uses fault-on-clear A/D rather than Svadu. PBMT does not change which physical addresses the platform maps. |
 | Counters and timers | [Guest HPM filters and interrupt priority](#guest-performance-counters), virtual timer gating and injection have directed tests | Full PMU virtualization and all interrupt combinations are not established |
 | Vector discovery | Experimental Linux DT discovery and vector operation tests | The earlier integration build does not advertise V in `misa`. The opt-in discovery candidate does, and vector and timing coverage is still scoped |
+
+The discovery `test-rv64-s64-csr-contract` additionally returns from HS
+to U twice, with `SPIE` set and cleared in turn. It checks the saved
+`SPP`, `SPIE` and `SIE` fields on each U-mode ECALL and verifies that the
+subsequent HS ECALL reaches M with the expected saved mode. The same ELF
+passes in the normal and seed-177 delayed discovery simulators and in
+the pinned Sail 0.16 profile. The tested Spike configuration does not
+match this fixture's writable HPM precondition and exits before the
+return checks.
 
 ### Instruction encodings in supervisor trap values
 

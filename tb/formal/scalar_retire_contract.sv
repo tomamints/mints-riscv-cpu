@@ -10,9 +10,10 @@ module scalar_retire_contract (
     input logic [63:0] payload_a, payload_b,
     output logic invariant, saw_control_and_retire
 );
-    wire [1:0] ex_ready, mem_valid, mem_pop, wb_valid, retired, wb_trap;
+    wire [1:0] ex_ready, mem_valid, mem_pop, wb_valid, retired, wb_trap, gpr_write;
     wire [1:0][7:0] wb_tag;
     wire [1:0][63:0] wb_payload;
+    wire [1:0][4:0] gpr_target;
     for (genvar i = 0; i < 2; i++) begin : replica
         scalar_retire_path dut (
             .clk(clk), .rst(rst), .memq_wvalid(offer), .mem_control_hazard(mem_control_hazard),
@@ -23,7 +24,8 @@ module scalar_retire_contract (
             .tag(tag), .payload(i == 0 ? payload_a : payload_b),
             .memq_wready(ex_ready[i]), .memq_rvalid(mem_valid[i]), .memq_rready(mem_pop[i]),
             .wbq_rvalid(wb_valid[i]), .architectural_retire(retired[i]),
-            .wb_tag(wb_tag[i]), .wb_trap(wb_trap[i]), .wb_payload(wb_payload[i])
+            .wb_tag(wb_tag[i]), .wb_trap(wb_trap[i]), .wb_payload(wb_payload[i]),
+            .wb_gpr_write(gpr_write[i]), .wb_gpr_target(gpr_target[i])
         );
     end
 
@@ -35,6 +37,8 @@ module scalar_retire_contract (
                     mems_fp_iter_wait || mems_wrs_wait || mems_vector_wait;
     wire enqueue = offer && (!mem_full || !hold_mem);
     wire forward = mem_full && !hold_mem;
+    wire expected_write = wb_full && !expect_trap && expected_tag[5] && expected_tag[4:0] != 0;
+    wire [4:0] expected_target = expected_write ? expected_tag[4:0] : 0;
     always_ff @(posedge clk or negedge rst)
         if (!rst) saw_reset <= 1'b1;
     always_ff @(posedge clk or negedge rst) begin
@@ -64,7 +68,7 @@ module scalar_retire_contract (
             if (mem_full && hold_mem) saw_hold <= 1;
             if (mem_full && hold_mem && mem_control_hazard) saw_flush <= 1;
             if (wb_full && expect_trap) saw_wb_trap <= 1;
-            if (wb_full && !expect_trap && wb_payload[0] != wb_payload[1]) saw_retire <= 1;
+            if ((&gpr_write) && wb_payload[0] != wb_payload[1]) saw_retire <= 1;
         end
     end
 
@@ -72,6 +76,7 @@ module scalar_retire_contract (
         ex_ready == {2{!mem_full || !hold_mem}} && mem_valid == {2{mem_full}} &&
         mem_pop == {2{!hold_mem}} && wb_valid == {2{wb_full}} &&
         retired == {2{wb_full && !expect_trap}} &&
+        gpr_write == {2{expected_write}} && gpr_target == {2{expected_target}} &&
         (!wb_full || ({wb_tag[0], wb_trap[0]} == {expected_tag, expect_trap} &&
                       {wb_tag[1], wb_trap[1]} == {expected_tag, expect_trap}))
     );

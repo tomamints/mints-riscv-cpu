@@ -222,7 +222,9 @@ module scalar_retire_path (
     input logic [63:0] payload,
     output logic memq_wready, memq_rvalid, memq_rready, wbq_rvalid, architectural_retire, wb_trap,
     output logic [7:0] wb_tag,
-    output logic [63:0] wb_payload
+    output logic [63:0] wb_payload,
+    output logic wb_gpr_write,
+    output logic [4:0] wb_gpr_target
 );
     typedef struct packed {
         logic [7:0] tag;
@@ -231,6 +233,11 @@ module scalar_retire_path (
     } packet_t;
     packet_t memq_wdata, memq_rdata, wbq_wdata, wbq_rdata;
     logic wbq_wready, wbq_wvalid, wbq_rready;
+    logic wbs_valid;
+    struct packed { logic rwb_en; } wbs_ctrl;
+    logic [4:0] wbs_rd_addr;
+    wire [31:0] wbs_inst_bits = {20'd0, wb_tag[4:0], 7'd0};
+    assign wbs_ctrl.rwb_en = wb_tag[5];
     assign memq_wdata = {tag, payload, 1'b0};
     assign wbq_wdata.tag = memq_rdata.tag;
     assign wb_tag = wbq_rdata.tag;
@@ -255,6 +262,11 @@ def scalar_retire():
     # This is the integer data copy only, not the optional FP result path.
     assigns.append(exact(r"(?m)^\s*(wbq_wdata\.alu_result\s*=\s*memq_rdata\.alu_result;)", data[1]))
     assigns.append(exact(r"\bassign architectural_retire\s*=[^;]+;", "architectural retirement").removeprefix("assign "))
+    for name in ("wbs_valid", "wbs_rd_addr"):
+        assigns.append(exact(rf"\bassign ({name}\s*=[^;]+;)", name))
+    gpr_write, gpr_target = exact(r"\bif\s*\(([^\n]+)\)\s*begin\s*regfile\[([^]]+)\]\s*<=\s*wbs_wb_data;",
+                                  "architectural register-file write")
+    assigns += [f"wb_gpr_write = {gpr_write};", f"wb_gpr_target = wb_gpr_write ? {gpr_target} : 5'd0;"]
     fifo = []
     for width, name in (("memq_type", "ex_mem_fifo"), ("wbq_type", "mem_wbq_fifo")):
         found = exact(rf"\bfifo#\(\s*\.DATA_WIDTH\(\$bits\({width}\)\)[^(]+"
@@ -584,6 +596,47 @@ def dcache_atomic():
     )
 
 
+def guest_walk_progress():
+    ptw = observe_module(
+        (ROOT / "src/sv39_ptw.sv").read_text(), "sv39_ptw #(", "output logic perf_state_done",
+        """    output logic [1:0] observed_level,
+    output logic [3:0] observed_work,
+    output logic observed_legal""",
+        """
+    assign observed_level = level;
+    assign observed_legal = level <= 2 && state inside {Idle, Req, WaitResp, Check, Done} &&
+                            mem_outstanding == (state == WaitResp);
+    assign observed_work = (state == Req) ? 4'(level * 3 + 3) :
+                           (state == WaitResp) ? 4'(level * 3 + 2) :
+                           (state == Check) ? 4'(level * 3 + 1) : 4'd0;
+""",
+    )
+    guest = (ROOT / "rtl/mmu/guest_address_walk.sv").read_text()
+    for child in ("vs", "g"):
+        start = guest.index(f" {child}_walk (")
+        end = guest.index("\n    );", start)
+        original = guest[start:end]
+        changed = once(original, ".perf_state_req(), .perf_state_wait_resp(), .perf_state_check(), .perf_state_done()",
+                       f".perf_state_req({child}_req), .perf_state_wait_resp({child}_wait), "
+                       f".perf_state_check({child}_check), .perf_state_done(), "
+                       f".observed_level({child}_level), .observed_work({child}_work), .observed_legal({child}_legal)")
+        guest = guest[:start] + changed + guest[end:]
+    declarations = """
+    logic [1:0] vs_level, g_level;
+    logic [3:0] vs_work, g_work;
+    logic vs_req, vs_wait, vs_check, vs_legal, g_req, g_wait, g_check, g_legal;
+"""
+    guest = once(guest, "    State state;", "    State state;\n" + declarations)
+    guest = observe_module(
+        guest, "guest_address_walk (", "input logic [MEMBUS_DATA_WIDTH-1:0] mem_rdata",
+        """    output logic observed_legal, observed_wait,
+    output logic [6:0] observed_work,
+    output logic [4:0] observed_reads_left""",
+        (ROOT / "tb/formal/guest_walk_progress_observer.svh").read_text(),
+    )
+    return ptw + "\n" + guest
+
+
 def lower(args, top, observed, inputs):
     obs_path = args.out / "observed.sv"
     obs_path.write_text(observed())
@@ -603,10 +656,13 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
-    if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract"):
+    if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
+               "guest_walk_progress_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
     if top == "dcache_atomic_contract":
         flags += ["-DSVCPU_EXPERIMENTAL_SVPBMT=1", "-DSVCPU_EXPERIMENTAL_ZICBOM=1"]
+    if top == "guest_walk_progress_contract":
+        flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in ("H_VMEM", "SVPBMT", "SVNAPOT")]
     if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
                "scalar_ex_redirect_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
@@ -684,6 +740,22 @@ def prove_lrsc_progress(args, top, cover_bound):
 
 
 def prove(args, top, witness, bound):
+    if top == "guest_walk_progress_contract":
+        events = ("saw_wait", "saw_success", "saw_fault")
+        run_sat(args, top, "reset-base",
+                "sat -verify -seq 5 -set-def-inputs -prove invariant 1",
+                "SAT proof finished - no model found: SUCCESS", omit_outputs=events)
+        # With defined inputs, the reset base checks four-state lowering.
+        # The inductive step ranges over arbitrary *binary* hardware states.
+        run_sat(args, top, "rank-induction",
+                "sat -verify -tempinduct -seq 2 -maxsteps 6 -prove invariant 1",
+                "Induction step proven: SUCCESS", omit_outputs=events)
+        for event in events:
+            run_sat(args, top, f"cover-{event}",
+                    f"sat -falsify -seq 24 -set-def-inputs -prove {event} 0 -show {event}",
+                    "model found: FAIL", omit_outputs=("invariant", *(x for x in events if x != event)))
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; nested walk progress rank and three covers")
+        return
     if top == "dcache_atomic_contract":
         covers = ("saw_full_drain", "saw_held_atomic", "saw_reply")
         run_sat(args, top, "transition",
@@ -784,7 +856,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "guest-walk-progress"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -818,6 +890,8 @@ def main():
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
+    elif args.design == "guest-walk-progress":
+        config = ("guest_walk_progress_contract", guest_walk_progress, ("src/eei.sv",), None, 0)
     else:
         config = ("lrsc_progress_contract", lrsc_progress, ("src/eei.sv",), None, 32)
     top, observed, inputs, witness, bound = config

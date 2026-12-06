@@ -2,6 +2,16 @@
 .option norvc
 .option norelax
 
+#if defined(TEST_lrsc_wlo) || defined(TEST_lrsc_whi) || defined(TEST_lrsc_d)
+#define TEST_lrsc
+.equ LRSC_INITIAL, 0x8000000080001234
+#if defined(TEST_lrsc_whi)
+.equ LRSC_FINAL, 0x8000000180001234
+#else
+.equ LRSC_FINAL, 0x8000000080001235
+#endif
+#endif
+
 /* Reuse the repair-and-retry case to verify HINVAL with its ordering pair. */
 #if defined(TEST_retry_hinval)
 #define TEST_retry
@@ -196,6 +206,9 @@ host:
 #elif defined(TEST_split_fetch)
     li t0, VS_CODE + 4094
 #endif
+#if defined(TEST_lrsc_whi)
+    addi a1, a1, 4
+#endif
 #if defined(TEST_vs_fault)
     csrwi htval, 7              /* An ordinary VS-stage fault clears this. */
 #endif
@@ -236,6 +249,18 @@ after_retry:
     expect t0, VS_DATA
     csrr t0, htval
     expect t0, 0
+#elif defined(TEST_lrsc)
+    expect t0, 10
+    csrr t0, sepc
+    la t1, lrsc_done_ecall
+    la t2, guest_payload
+    sub t1, t1, t2
+    li t2, VS_CODE
+    add t1, t1, t2
+    bne t0, t1, fail
+    la t0, page_data
+    ld t1, 0(t0)
+    expect t1, LRSC_FINAL
 #elif defined(TEST_nested) || defined(TEST_g_only) || defined(TEST_retry)
     expect t0, 10
     expect s2, 0x1234
@@ -403,6 +428,32 @@ guest_trap:
     j fail
 #elif defined(TEST_store_fault)
     sd a2, 0(a1)
+#elif defined(TEST_lrsc)
+    /* The first guest data access is LR, with both stages using 4 KiB
+       leaves. An ordinary load must not prefill the read translation. */
+    li a3, 32
+    .option push
+    .option rvc
+lrsc_first:
+#if defined(TEST_lrsc_d)
+    lr.d.aq t0, (a1)
+#else
+    lr.w.aq t0, (a1)
+#endif
+    c.addi t0, 1
+#if defined(TEST_lrsc_d)
+    sc.d.rl a5, t0, (a1)
+#else
+    sc.w.rl a5, t0, (a1)
+#endif
+    c.beqz a5, lrsc_done_ecall
+    c.addi a3, -1
+    c.bnez a3, lrsc_first
+    .option pop
+lrsc_exhausted:
+    ecall                     /* The HS handler rejects this PC. */
+    j lrsc_exhausted
+lrsc_done_ecall:
 #else
     ld s2, 0(a1)
     sd a2, 0(a1)
@@ -413,7 +464,11 @@ guest_trap:
 #endif
 
 .balign 4096
+#if defined(TEST_lrsc)
+page_data: .dword LRSC_INITIAL
+#else
 page_data: .dword 0x1234
+#endif
 #if defined(TEST_cached_vs_remap)
 .balign 4096
 page_alt: .dword 0x6478

@@ -65,7 +65,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicntr | Candidate matched ACT4 core (2/2 Zicntr) and directed instret checks | Check cycle, time and instret returns and access rules across the supported privilege levels. |
 | Zihpm | Candidate HPM counter permission and guest filtering tests | Check the advertised counter bank, event selectors and firmware/OS discovery against the actual implementation. |
 | Ziccif | Candidate PMA ACT4, [single-fetch-beat selector proof][control-proof] and [aligned fetch/DMA UVM replay][candidate-memory] | State which regions qualify as coherent, cacheable main memory. Verify that supported naturally aligned instruction reads cannot tear. |
-| Ziccrse | Candidate PMA ACT4, [D-cache drain/bypass and RAM-bus progress proofs, plus HS/VS compressed-loop and store ordering tests][lrsc-progress], [per-page Bare/Sv39 loop sweep][qualification-followup], and DMA regression | Connect the local cache and RAM-bus results to translation and full-core progress. Keep the RAM service and interference assumptions explicit. |
+| Ziccrse | Candidate PMA ACT4, [D-cache drain/bypass and RAM-bus progress proofs][lrsc-progress], [nested walker progress and two cold 4 KiB walks within one LR/SC pair][cold-lrsc], [per-page Bare/Sv39 loop sweep][qualification-followup], and DMA regression | Complete the full-core progress argument across translation and memory arbitration. Keep the RAM service and interference assumptions explicit. |
 | Ziccamoa | Candidate PMA ACT4, [host and guest alias tests with all nine AMOs at both widths][candidate-memory] and [RAM arbiter/Zaamo serialization proof with DMA][control-proof] | Check each required AMO width and operation across the complete memory path and every qualifying region and master. |
 | Zicclsm | ACT4, directed cross-page cases, [whole-aperture page sweep and symbolic byte lanes][qualification-followup] | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
 | Za64rs | Candidate PMA ACT4, [local invalidation proof][control-proof], and [setup/consumption in the composed path with word-lane, adjacent-write and overlap tests][lrsc-progress] | Retain the tested eight-byte footprint through all qualifying paths. Keep constrained LR/SC eventual success separate. |
@@ -75,7 +75,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Zicbop | Candidate matched the three ACT4 prefetch hint cases | Retain legal execution even when the hints are ignored. |
 | Zicboz | Candidate Linux checks one zeroed 64-byte block. [CBO/DMA replay][candidate-memory] checks all bytes and adjacent guards in M/HS/VS | Check M/HS/VS permission coverage and the effects on adjacent memory across the qualifying regions. |
 | Zfhmin | Matched candidate scalar ACT4, excluding only full Zfh/Zvfh requirements | Replay half-precision transfer and conversion cases with FP exceptions, rounding, and NaN-boxing rules enabled. |
-| Zkt | [Scalar form inventory and pipeline comparisons][pipeline-acceptance], rerun of [public frontend redirects through retirement][redirect-timing], and [inductive EX, MEM/retirement and multiply checks][control-proof], plus the [live arithmetic redirect proof][qualification-followup] | Qualify still-uncovered execution and frontend states before advertising Zkt. Distinguish sampled end-to-end behavior from a CPU-wide guarantee. |
+| Zkt | [Scalar form inventory and pipeline comparisons][pipeline-acceptance], rerun of [public frontend redirects through retirement][redirect-timing], and [inductive EX, MEM/retirement, multiply and GPR write-control checks][control-proof], plus the [live arithmetic redirect proof][qualification-followup] | Qualify still-uncovered execution and frontend states before advertising Zkt. Distinguish sampled end-to-end behavior from a CPU-wide guarantee. |
 | V | Candidate full-V ACT4 fixture 2,301/2,301 and Linux RVV workload | Audit uncovered legal encodings, VLEN/ELEN, mask and tail policy, memory restart, and OS/guest context transitions. |
 | Zvfhmin | Candidate full-V fixture includes the binary16 vector subset | Check the required widen/narrow conversions and FP state under the candidate vector configuration. |
 | Zvbb | Candidate full-V fixture includes all four tested element widths | Match instruction and operand-form coverage to the full requirement, including widening and masking. |
@@ -120,7 +120,7 @@ contention.
 | Requirement | Existing evidence | Acceptance check |
 | --- | --- | --- |
 | Zifencei | Candidate ACT4 and [posted-store ordering at all 16 word offsets, with hit/miss and delayed RAM][qualification] | Retain the bus-trace ordering check across changes to the store buffer and memory path. |
-| Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha cases and [54/54 additional Supervisor/exception cases][supervisor-act4] | Audit the complete 1.13 supervisor behavior against a feature-matched reference before updating the advertised version. |
+| Ss1p13 | Candidate IRQ build passes 93/93 selected Supervisor 1.13/Sha cases and [54/54 additional Supervisor/exception cases][supervisor-act4]. [HS trap-entry and return checks](TEST_STATUS.md#supervisor-113-scope) independently exercise the interrupt-enable stack. | Audit the remaining applicable 1.13 behavior before updating the advertised version. |
 | Svbare | [Repeated Bare/Sv39 transitions select the expected data and instruction locations without changing tables][trap-modes] | Keep the functional transition tests with the supported translation modes. |
 | Sv39 | Candidate nested translation probes and Linux. [All three Sv39 leaf sizes][leaf-sizes] pass HS fetch/load plus 4 KiB and 2 MiB remaps | Broaden the cross-product of legal permissions, fault classes and maintenance paths in HS and VS. |
 | Svade | Supervisor ACT4, plus [13 matched HS/VS/G cases including implicit page-table reads][supervisor-contracts] | Retain the no-hardware-update and software-retry checks when adding other page modes or backends. |
@@ -283,6 +283,7 @@ ordering or forward-progress case.
 [candidate-replay]: TEST_STATUS.md#candidate-acceptance-replay
 [leaf-sizes]: TEST_STATUS.md#sv39-leaf-sizes-and-translation-maintenance
 [lrsc-progress]: TEST_STATUS.md#constrained-lrsc-progress-across-the-simulation-ram-path
+[cold-lrsc]: TEST_STATUS.md#cold-two-stage-lrsc-translation
 [kvm-boot]: TEST_STATUS.md#full-kvm-guest-boot-on-the-discovery-candidate
 [pmp-boundary]: TEST_STATUS.md#pmp-boundary-results-and-disposition
 

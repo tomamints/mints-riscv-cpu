@@ -7,6 +7,9 @@
 .equ HCOUNTEREN, 0x606
 .equ HGATP, 0x680
 .equ COUNTERS, 0x78 /* Four nonconstant HPM counters in the discovery build. */
+.equ SIE, 1 << 1
+.equ SPIE, 1 << 5
+.equ SPP, 1 << 8
 
 .macro check reg, value
     li t6, \value
@@ -116,11 +119,15 @@ supervisor:
     csrw stvec, t0
     la t0, user_ecall
     csrw sepc, t0
-    li t0, 0x100
+    li t0, SPP | SPIE | SIE
     csrc sstatus, t0
+    li t0, SPIE
+    csrs sstatus, t0
     sret
 
 user_ecall:
+    ecall
+user_ecall_again:
     ecall
     j fail
 
@@ -130,17 +137,35 @@ supervisor_trap:
     check t0, 8
     csrr t0, stval
     check t0, 0
+    /* Observe what the trap actually saved. The first SRET restores
+     * SIE=1, the second SRET below restores SIE=0. Both return to U. */
+    csrr t2, sstatus
+    andi t2, t2, (SPP | SPIE | SIE)
     csrr t0, sepc
+    bnez s0, supervisor_second_entry
     la t1, user_ecall
     bne t0, t1, fail
+    check t2, SPIE
     li s0, 1
+    li t0, SPIE
+    csrc sstatus, t0
+    la t0, user_ecall_again
+    csrw sepc, t0
+    sret
+
+supervisor_second_entry:
+    check s0, 1
+    la t1, user_ecall_again
+    bne t0, t1, fail
+    check t2, 0
+    li s0, 2
 supervisor_ecall:
     ecall
     j fail
 
 .balign 4
 machine_trap:
-    check s0, 1
+    check s0, 2
     csrr t0, mcause
     check t0, 9
     csrr t0, mtval
@@ -148,6 +173,10 @@ machine_trap:
     csrr t0, mepc
     la t1, supervisor_ecall
     bne t0, t1, fail
+    csrr t0, mstatus
+    li t1, (1 << 39) | (3 << 11)
+    and t0, t0, t1
+    check t0, (1 << 11)
     li t1, 1
     j report
 fail:
