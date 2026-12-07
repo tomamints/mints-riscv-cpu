@@ -26,7 +26,8 @@
                 observed_reads_left = g_for_pte ? lower_vs_reads + 5'd4 : 5'd3;
             end
             WaitG: begin
-                observed_legal = observed_legal && g_active && (g_for_pte ? vs_req : vs_ready);
+                observed_legal = observed_legal && g_active && (g_for_pte ? vs_req : vs_ready) &&
+                                 g_latched_mxr == (req_hs_mxr && !g_for_pte);
                 observed_work = (g_for_pte ? vs_stage_base + 7'd3 : 7'd1) + 7'(g_work);
                 observed_reads_left = (g_for_pte ? lower_vs_reads + 5'd1 : 5'd0) + g_reads;
             end
@@ -44,3 +45,7 @@
         endcase
     end
     assign observed_wait = (state == WaitG && g_wait) || (state == VSPteWait && !pte_pma_error);
+
+    // Cover both uses of the G-stage child with the host control asserted.
+    assign observed_implicit_mxr = state == WaitG && g_for_pte && req_hs_mxr && !g_latched_mxr;
+    assign observed_explicit_mxr = state == WaitG && !g_for_pte && req_hs_mxr && g_latched_mxr;

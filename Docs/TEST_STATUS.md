@@ -2737,6 +2737,38 @@ response owner in the generated arbiter checker. The combination
 strengthens the evidence without establishing complete Zkt, Zvkt,
 platform PMAs or RVA23S64 conformance.
 
+##### Connected timing-control checks
+
+The `scalar-pipeline` miter uses the live decoder for ordinary
+RV64 arithmetic, integer multiply (not divide), the actual issue
+and dependency controls, the EX redirect classifier, and all three
+pipeline FIFOs through the retirement and GPR write controls.
+The 64-bit operands and results in the two paths are independent.
+Induction checks their control schedules match. Covers reach an
+occupied queue under a MEM hold, retirement with different integer
+results, and acceptance of two multiplies with different operands.
+Multiplier completion timing is also checked by the separate
+multiplier leaf and scalar-issue proofs.
+
+The `vector-pipeline` miter connects the live vector scheduler and
+MEM completion logic to the three actual one-slot pipeline FIFOs.
+Two copies see the same instructions, public configuration, mask
+control, pipeline waits and redirects, but independent operand,
+register-read and datapath-result values. Induction checks identical
+admission, completion, retirement and integer write control. Covers
+reach a filled upstream queue under a vector wait, an occupied
+pipeline cleared by a MEM redirect, and simultaneous retirement
+with different scalar results. These are control results. They do
+not include I-cache, branch-predictor evolution or the concrete
+vector register array.
+
+```sh
+for design in scalar-pipeline vector-pipeline; do
+  python3 tools/prove-discovery-controls.py lower "$design" "build/control-proof/$design"
+  python3 tools/prove-discovery-controls.py prove "$design" "build/control-proof/$design"
+done
+```
+
 #### Constrained LR/SC progress across the simulation RAM path
 
 The `lrsc-progress` harness uses the production atomic unit, the I/D
@@ -2878,6 +2910,29 @@ normal RAM and the two delay schedules, and all eight ELFs also pass on
 pinned Spike. This exercises the compressed-instruction and block
 crossing paths without assuming all execution schedules were covered.
 
+##### Page-table reads through the write-through D-cache
+
+`dcache-ptw-read` checks transitions on the live 512-line D-cache with
+eight posted-store entries and eight refill beats. A blocked page-table
+read drains older buffered writes in order at urgent priority. A hit
+returns the sampled cache word. A refill starts at the requested word,
+responds once on that critical word, and completes the seven remaining
+beats. Ordered reads take the uncached path and keep the address stable
+through backpressure. The proof checks each transition for arbitrary
+in-scope register state, with arrays modeled as independent snapshots
+and no cache invalidation or reset mid-request. Covers reach a drain,
+hit, refill and uncached reply.
+
+The read, refill and queue arguments still assume service at the data
+interface. Together with the separate RAM-service and nested-walker
+checks they narrow the remaining integration work, but do not prove
+every constrained LR/SC loop under all qualifying schedules.
+
+```sh
+python3 tools/prove-discovery-controls.py lower dcache-ptw-read build/control-proof/dcache-ptw-read
+python3 tools/prove-discovery-controls.py prove dcache-ptw-read build/control-proof/dcache-ptw-read
+```
+
 ##### Cold two-stage LR/SC translation
 
 `guest-walk-progress` proves progress in the live nested Sv39/Sv39x4
@@ -2886,7 +2941,9 @@ decreases at every step except while waiting for a memory request or
 response, and that the walker cannot return directly to idle without
 reporting completion. The model allows symbolic PTEs and errors, one
 outstanding PTE read and arbitrary memory backpressure. At most 15 PTE
-requests are accepted for a walk. The proof assumes no walk cancellation
+requests are accepted for a walk. It also checks that the G-stage
+walker samples MXR for explicit access only, and reaches both the explicit and implicit
+states with the HS control set. The proof assumes no walk cancellation
 and eventual service at the walker's memory interface. This is not an
 end-to-end proof of arbitration, translation correctness, or SC success.
 
@@ -3254,9 +3311,11 @@ test device and is not present in the Linux or default configuration.
 The discovery `test-rv64-s64-csr-contract` additionally returns from HS
 to U twice, with `SPIE` set and cleared in turn. It checks the saved
 `SPP`, `SPIE` and `SIE` fields on each U-mode ECALL and verifies that the
-subsequent HS ECALL reaches M with the expected saved mode. The same ELF
-passes in the normal and seed-177 delayed discovery simulators and in
-the pinned Sail 0.16 profile. The tested Spike configuration does not
+subsequent HS ECALL reaches M with the expected saved mode. It sets
+MPRV before returning from M to HS and checks it cleared. The portable
+ELF and an ACLINT MSIP companion pass in the normal and seed-177
+delayed discovery simulators. The portable ELF also passes in the
+pinned Sail 0.16 profile. The tested Spike configuration does not
 match this fixture's writable HPM precondition and exits before the
 return checks.
 
@@ -3268,9 +3327,32 @@ Bare and active. A separate guest guard test confirms that HS can
 read and write `vsatp` while machine TVM is set. Both replay suites
 pass on normal and seed-177 delayed RAM. All four translation-mode
 ELFs also pass on pinned Sail. The tests distinguish the
-guest's `satp` alias from the direct HS `vsatp` access.
+guest's `satp` alias from the direct HS `vsatp` access. The G-stage
+case writes both low PPN bits of `hgatp` as one, checks they read
+back zero, and checks instruction and data translation through the
+aligned root.
 [Supervisor satp rules](https://docs.riscv.org/reference/isa/priv/supervisor.html#_supervisor_address_translation_and_protection_satp_register)
 and [hypervisor vsatp rules](https://docs.riscv.org/reference/isa/priv/hypervisor.html#_virtual_supervisor_address_translation_and_protection_vsatp_register).
+
+#### Privileged 1.13 delta review
+
+| Item | Applicability and evidence |
+|---|---|
+| Fixed XLEN and B/V discovery | The candidate is RV64 at all supported privilege levels. `priv_xlen` checks the fixed widths. The candidate advertises the implemented B and V extensions. |
+| Trap codes and delegation | The separate 1.13 reference suite and `hedeleg` fixture cover CSR readback, including the allocated software-check and hardware-error delegation bits. This does not claim the optional features that generate those exceptions. |
+| PBMTE and A/D | Live PBMTE synchronization has directed cases for both translation stages. The candidate uses mandatory Svade fault-on-clear A/D. Svadu and its hardware A/D updates are not claimed. |
+| Misaligned atomicity granule | This is not required by the RVA23S64 profile. The qualifying scalar misaligned-access cases are covered separately under Zicclsm. No stronger atomicity claim is made. |
+| HPM, timers and MSIP | The 1.13/Sha tests and guest HPM/Sstc fixtures cover selected pending, priority and delegation behaviors. The ACLINT MSIP fixture verifies that only bit zero is writable and readable in a 32-bit access. The optional Shlcofideleg extension and exhaustive interrupt concurrency are not claimed. |
+| MXR | The G-stage child receives MXR when translating an explicit access, but not for an implicit VS page-table read. The live nested-walker contract verifies the sampled control at that interface. |
+| PBMT I/O ordering and the rest of H | The existing memory-path and directed privilege probes are scoped evidence. This review does not exhaust all legal instruction, cause, permission and ordering combinations. |
+
+The ISA and profile requirements are distinct from the raw ACT4 result.
+The fixed MXR qualification reuses the frozen inputs, but the CPU
+executable changes. Earlier Linux/KVM results therefore remain evidence
+for the previous RTL, not the fixed executable.
+[Privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html),
+[RVA23 v1.0](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
+and [MXR clarification](https://github.com/riscv/riscv-isa-manual/pull/1543).
 
 ### Instruction encodings in supervisor trap values
 

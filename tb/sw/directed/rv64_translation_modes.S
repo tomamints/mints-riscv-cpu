@@ -150,7 +150,10 @@ hs_entry:
 next_guest_probe:
     andi t0, s3, 1
     beqz t0, g_bare
-    csrw hgatp, s8
+    /* Sv39x4 consumes a 16 KiB root. Bits 1:0 of its PPN are
+     * read-only zero, including when software writes both as one. */
+    ori t0, s8, 3
+    csrw hgatp, t0
     csrr t1, hgatp
     bne t1, s8, fail
     li s4, G_VALUE

@@ -744,14 +744,20 @@ test-rv64-sha-stateen: $(SIM) bootrom-build build-rv64-sha-stateen-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sha-stateen --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-sha-stateen -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-.PHONY: test-rv64-s64-csr-contract
-test-rv64-s64-csr-contract: $(SIM) bootrom-build
-	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+.PHONY: build-rv64-s64-csr-contract-tests test-rv64-s64-csr-contract
+build-rv64-s64-csr-contract-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-s64-csr-contract
-	$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
-		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_s64_csr_contract.S -o $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf
-	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.bin
-	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.bin > $(TEST_BUILD_DIR)/rv64-s64-csr-contract/contract.elf.bin.hex
+	set -e; for name in contract platform-msip; do \
+		defs=; if test "$$name" = platform-msip; then defs=-DTEST_PLATFORM_MSIP; fi; \
+		elf=$(TEST_BUILD_DIR)/rv64-s64-csr-contract/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-T tb/sw/directed/rv64_arch.ld $$defs tb/sw/directed/rv64_s64_csr_contract.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-s64-csr-contract: $(SIM) bootrom-build build-rv64-s64-csr-contract-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-s64-csr-contract --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-s64-csr-contract -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 

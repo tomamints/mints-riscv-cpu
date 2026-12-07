@@ -8,7 +8,7 @@ module guest_walk_progress_contract (
     input Addr va,
     input PmpAccessType access_type,
     input UIntX memory_pte,
-    output logic invariant, saw_wait, saw_success, saw_fault
+    output logic invariant, saw_wait, saw_success, saw_fault, saw_implicit_mxr, saw_explicit_mxr
 );
     logic rst = 0;
     always_ff @(posedge clk) rst <= 1;
@@ -31,7 +31,8 @@ module guest_walk_progress_contract (
         .mem_valid(mem_valid), .mem_addr(mem_addr), .mem_ready(mem_ready),
         .mem_rvalid(mem_rvalid), .mem_error(mem_error), .mem_rdata(memory_pte),
         .observed_legal(legal), .observed_wait(waiting), .observed_work(work_left),
-        .observed_reads_left(reads_left)
+        .observed_reads_left(reads_left), .observed_implicit_mxr(saw_implicit_mxr),
+        .observed_explicit_mxr(saw_explicit_mxr)
     );
 
     logic seen_hold, pending_progress, paused, nested;

@@ -307,6 +307,59 @@ def vector_handoff():
 """ + "\n".join(assigns) + f"\nassign payload = {payload};\nendmodule\n"
 
 
+def scalar_pipeline():
+    src = (ROOT / "src/core.sv").read_text()
+    body = (ROOT / "tb/formal/scalar_pipeline_path.svh").read_text()
+    found = re.findall(r"\bfifo#\(\s*\.DATA_WIDTH\(\$bits\(exq_type\)\)[^(]+"
+                       r"\(1\)\s*\)id_ex_fifo\s*\([^;]+;", src)
+    if len(found) != 1:
+        raise ValueError("Expected one live scalar ID/EX FIFO")
+    fifo = once(found[0], "$bits(exq_type)", "$bits(instruction_packet)")
+    live = [fifo]
+    for name in ("i_membus.rready", "exq_wvalid"):
+        found = re.findall(rf"(?m)^\s*({re.escape(name)}\s*=[^;]+;)", src)
+        if len(found) != 1:
+            raise ValueError(f"Expected one live scalar fetch assignment for {name}")
+        live.append("assign " + found[0].replace("i_membus.", "fetch_"))
+    retire = once(scalar_retire(), "output logic [7:0] wb_tag,",
+                  "output logic [7:0] wb_tag, mem_tag,")
+    retire = once(retire, "assign wb_tag = wbq_rdata.tag;",
+                  "assign wb_tag = wbq_rdata.tag;\n    assign mem_tag = memq_rdata.tag;")
+    return "\n".join((scalar_issue(), scalar_ex_redirect(), retire, once(body, "LIVE_SCALAR_FIFO", "\n".join(live))))
+
+
+def vector_pipeline():
+    src = (ROOT / "src/core.sv").read_text()
+    shell = (ROOT / "tb/formal/vector_pipeline_path.svh").read_text()
+    live = []
+    for name in ("i_membus.rready", "exq_wvalid", "exq_rready", "memq_wvalid", "wbq_rready",
+                 "wbq_wdata.raise_trap", "architectural_retire", "wbs_rd_addr"):
+        found = re.findall(rf"(?m)^\s*(?:assign\s+)?({re.escape(name)}\s*=[^;]+;)", src)
+        if len(found) != 1:
+            raise ValueError(f"Expected one live vector pipeline assignment for {name}")
+        live.append("assign " + found[0].replace("i_membus.", "fetch_"))
+    live_control = vector_handoff()
+    for name, width in (("id_ex_fifo", "exq_type"), ("ex_mem_fifo", "memq_type"),
+                        ("mem_wbq_fifo", "wbq_type")):
+        found = re.findall(rf"\bfifo#\(\s*\.DATA_WIDTH\(\$bits\({width}\)\)[^(]+"
+                           rf"\(1\)\s*\){name}\s*\([^;]+;", src)
+        if len(found) != 1:
+            raise ValueError(f"Expected one live vector pipeline FIFO for {name}")
+        live.append(once(found[0], f"$bits({width})",
+                         "$bits(wb_packet)" if name == "mem_wbq_fifo" else "$bits(Inst)"))
+    writes = re.findall(r"\bif\s*\(([^\n]+)\)\s*begin\s*regfile\[([^]]+)\]\s*<=\s*wbs_wb_data;", src)
+    if len(writes) != 1 or writes[0][1] != "wbs_rd_addr":
+        raise ValueError("Vector pipeline GPR write point changed")
+    live.append(f"assign gpr_write = {writes[0][0]};")
+    checks = (ROOT / "tb/formal/vector_timing_contract.sv").read_text()
+    scope = re.findall(r"wire eligible = decoded inside \{[^}]+\};", checks)
+    if len(scope) != 1:
+        raise ValueError("Vector timing scope changed")
+    shell = once(shell, "LIVE_VECTOR_SCOPE", scope[0])
+    shell = once(shell, "LIVE_FIFO_CONTROL", "\n".join(live))
+    return vector() + "\n" + live_control + "\n" + shell
+
+
 def scalar_ram_lanes():
     src = (ROOT / "src/memunit.sv").read_text()
 
@@ -596,7 +649,7 @@ def sim_ram_service():
                           "    input logic [DATA_WIDTH-1:0] array_data", "")
 
 
-def dcache_atomic():
+def dcache_storage_cut():
     src = (ROOT / "rtl/cache/dcache.sv").read_text()
     # Remove simulator-only assertions before sv2v lowering. A change to
     # their boundaries must be reviewed rather than silently ignored.
@@ -639,14 +692,27 @@ def dcache_atomic():
 """, src)
     if count != 1:
         raise ValueError("D-cache data storage changed")
+    return src
+
+
+def dcache_observer(name, declarations):
     return observe_module(
-        src, "dcache #(", "output logic flush_busy",
+        dcache_storage_cut(), "dcache #(", "output logic flush_busy",
         """    input logic [7:0] cut_flags,
     input logic [3:0][63:0] cut_tags,
     input logic [2:0][63:0] cut_data,
-    output logic invariant, saw_full_drain, saw_held_atomic, saw_reply""",
-        (ROOT / "tb/formal/dcache_atomic_observer.svh").read_text(),
+""" + declarations,
+        (ROOT / "tb/formal" / (name + "_observer.svh")).read_text(),
     )
+
+
+def dcache_atomic():
+    return dcache_observer("dcache_atomic", "    output logic invariant, saw_full_drain, saw_held_atomic, saw_reply")
+
+
+def dcache_ptw_read():
+    return dcache_observer("dcache_ptw_read",
+                           "    output logic invariant, saw_drain, saw_hit, saw_miss, saw_uncached")
 
 
 def guest_walk_progress():
@@ -654,8 +720,9 @@ def guest_walk_progress():
         (ROOT / "src/sv39_ptw.sv").read_text(), "sv39_ptw #(", "output logic perf_state_done",
         """    output logic [1:0] observed_level,
     output logic [3:0] observed_work,
-    output logic observed_legal""",
+    output logic observed_legal, observed_mxr""",
         """
+    assign observed_mxr = req_mxr;
     assign observed_level = level;
     assign observed_legal = level <= 2 && state inside {Idle, Req, WaitResp, Check, Done} &&
                             mem_outstanding == (state == WaitResp);
@@ -672,19 +739,21 @@ def guest_walk_progress():
         changed = once(original, ".perf_state_req(), .perf_state_wait_resp(), .perf_state_check(), .perf_state_done()",
                        f".perf_state_req({child}_req), .perf_state_wait_resp({child}_wait), "
                        f".perf_state_check({child}_check), .perf_state_done(), "
-                       f".observed_level({child}_level), .observed_work({child}_work), .observed_legal({child}_legal)")
+                       f".observed_level({child}_level), .observed_work({child}_work), .observed_legal({child}_legal), "
+                       + (".observed_mxr(g_latched_mxr)" if child == "g" else ".observed_mxr()"))
         guest = guest[:start] + changed + guest[end:]
     declarations = """
     logic [1:0] vs_level, g_level;
     logic [3:0] vs_work, g_work;
-    logic vs_req, vs_wait, vs_check, vs_legal, g_req, g_wait, g_check, g_legal;
+    logic vs_req, vs_wait, vs_check, vs_legal, g_req, g_wait, g_check, g_legal, g_latched_mxr;
 """
     guest = once(guest, "    State state;", "    State state;\n" + declarations)
     guest = observe_module(
         guest, "guest_address_walk (", "input logic [MEMBUS_DATA_WIDTH-1:0] mem_rdata",
         """    output logic observed_legal, observed_wait,
     output logic [6:0] observed_work,
-    output logic [4:0] observed_reads_left""",
+    output logic [4:0] observed_reads_left,
+    output logic observed_implicit_mxr, observed_explicit_mxr""",
         (ROOT / "tb/formal/guest_walk_progress_observer.svh").read_text(),
     )
     return ptw + "\n" + guest
@@ -695,7 +764,7 @@ def lower(args, top, observed, inputs):
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
     if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract",
-               "dcache_atomic_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
+               "dcache_atomic_contract", "dcache_ptw_read_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
         interfaces = ["membus_if.sv"]
         if top not in ("ram_arbiter_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
             interfaces.append("core_data_if.sv")
@@ -710,14 +779,15 @@ def lower(args, top, observed, inputs):
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
     if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
-               "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
+               "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract",
+               "dcache_ptw_read_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
-    if top == "dcache_atomic_contract":
+    if top in ("dcache_atomic_contract", "dcache_ptw_read_contract"):
         flags += ["-DSVCPU_EXPERIMENTAL_SVPBMT=1", "-DSVCPU_EXPERIMENTAL_ZICBOM=1"]
     if top == "guest_walk_progress_contract":
         flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in ("H_VMEM", "SVPBMT", "SVNAPOT")]
     if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
-               "scalar_ex_redirect_contract"):
+               "vector_pipeline_contract", "scalar_pipeline_contract", "scalar_ex_redirect_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
         # for sv2v's package-function type lookup.
@@ -725,7 +795,7 @@ def lower(args, top, observed, inputs):
         source = (ROOT / "src/corectrl.sv").read_text()
         corectrl.write_text(once(source, "package corectrl;", "package corectrl;\nimport eei::*;"))
         source_files[source_files.index(str(ROOT / "src/corectrl.sv"))] = str(corectrl)
-    if top == "scalar_ex_redirect_contract":
+    if top in ("scalar_ex_redirect_contract", "scalar_pipeline_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in
                   ("RV64GC", "FP_STATE", "FP_ARITH", "ZFA", "ZFHMIN", "BITMANIP", "MOP", "CMO",
                    "ZICBOM", "ZICBOZ", "H_VMEM", "H_VS_SV39", "H_G_SV39X4", "SVINVAL")]
@@ -813,6 +883,29 @@ def prove_urgent_ram_service(args, top):
 
 
 def prove(args, top, witness, bound):
+    if top == "scalar_pipeline_contract":
+        covers = ("saw_backpressure", "saw_distinct_retire", "saw_multiply")
+        run_sat(args, top, "induction",
+                "sat -verify -tempinduct -seq 2 -maxsteps 7 -prove invariant 1",
+                "Induction step proven: SUCCESS", omit_outputs=covers)
+        for event in covers:
+            settings = "-set opcode 41091763" if event == "saw_multiply" else "-set opcode 7537331"
+            run_sat(args, top, f"cover-{event}",
+                    f"sat -falsify -seq 10 {settings} -set-def-inputs -prove {event} 0 -show {event}",
+                    "model found: FAIL", omit_outputs=("invariant", *(x for x in covers if x != event)))
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; scalar issue and retire across live queues")
+        return
+    if top == "vector_pipeline_contract":
+        covers = ("saw_backpressure", "saw_distinct_retire", "saw_flush")
+        run_sat(args, top, "induction",
+                "sat -verify -tempinduct -seq 2 -maxsteps 7 -prove invariant 1",
+                "Induction step proven: SUCCESS", omit_outputs=covers)
+        for event in covers:
+            run_sat(args, top, f"cover-{event}",
+                    f"sat -falsify -seq 9 -set-def-inputs -prove {event} 0 -show {event}",
+                    "model found: FAIL", omit_outputs=("invariant", *(x for x in covers if x != event)))
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; vector schedule through live pipeline queues")
+        return
     if top == "sim_ram_service_contract":
         events = ("saw_read", "saw_write")
         run_sat(args, top, "base",
@@ -831,7 +924,7 @@ def prove(args, top, witness, bound):
         prove_urgent_ram_service(args, top)
         return
     if top == "guest_walk_progress_contract":
-        events = ("saw_wait", "saw_success", "saw_fault")
+        events = ("saw_wait", "saw_success", "saw_fault", "saw_implicit_mxr", "saw_explicit_mxr")
         run_sat(args, top, "reset-base",
                 "sat -verify -seq 5 -set-def-inputs -prove invariant 1",
                 "SAT proof finished - no model found: SUCCESS", omit_outputs=events)
@@ -844,10 +937,11 @@ def prove(args, top, witness, bound):
             run_sat(args, top, f"cover-{event}",
                     f"sat -falsify -seq 24 -set-def-inputs -prove {event} 0 -show {event}",
                     "model found: FAIL", omit_outputs=("invariant", *(x for x in events if x != event)))
-        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; nested walk progress rank and three covers")
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; nested walk progress, MXR scope and five covers")
         return
-    if top == "dcache_atomic_contract":
-        covers = ("saw_full_drain", "saw_held_atomic", "saw_reply")
+    if top in ("dcache_atomic_contract", "dcache_ptw_read_contract"):
+        covers = (("saw_full_drain", "saw_held_atomic", "saw_reply") if top == "dcache_atomic_contract" else
+                  ("saw_drain", "saw_hit", "saw_miss", "saw_uncached"))
         run_sat(args, top, "transition",
                 "sat -verify -seq 2 -set rst 1 -set-init-def -set-def-inputs -prove invariant 1 -prove-skip 1",
                 "SAT proof finished - no model found: SUCCESS", map_memory=True, omit_outputs=covers)
@@ -857,7 +951,7 @@ def prove(args, top, witness, bound):
                     f"sat -falsify -seq 14 -set rst 1 -set-at 1 rst 0 -set-def-inputs -prove {event} 0 "
                     f"-prove-skip 1 -show {event} -show rst",
                     "model found: FAIL", map_memory=True, omit_outputs=omitted)
-        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; arbitrary-state transition and three covers")
+        print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; arbitrary-state transition and {len(covers)} covers")
         return
     if top == "lrsc_progress_contract":
         prove_lrsc_progress(args, top, bound)
@@ -946,7 +1040,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "dcache-ptw-read", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -959,10 +1053,16 @@ def main():
         config = ("ram_arbiter_contract", arbiter, ("src/eei.sv",), "saw_both_masters", 8)
     elif args.design == "vector":
         config = ("vector_timing_contract", vector, ("src/eei.sv", "src/corectrl.sv"), "saw_mul_completion", 74)
+    elif args.design == "vector-pipeline":
+        config = ("vector_pipeline_contract", vector_pipeline,
+                  ("src/eei.sv", "src/corectrl.sv", "src/fifo.sv"), None, 0)
     elif args.design == "vector-handoff":
         config = ("vector_handoff_contract", vector_handoff, ("src/eei.sv", "src/corectrl.sv"), None, 0)
     elif args.design == "scalar-issue":
         config = ("scalar_issue_contract", scalar_issue, ("src/eei.sv", "src/corectrl.sv"), "saw_execution", 76)
+    elif args.design == "scalar-pipeline":
+        config = ("scalar_pipeline_contract", scalar_pipeline,
+                  ("src/eei.sv", "src/corectrl.sv", "src/fifo.sv", "src/inst_decoder.sv"), None, 0)
     elif args.design == "scalar-ex-redirect":
         config = ("scalar_ex_redirect_contract", scalar_ex_redirect,
                   ("src/eei.sv", "src/corectrl.sv", "src/inst_decoder.sv"), None, 0)
@@ -980,6 +1080,8 @@ def main():
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
+    elif args.design == "dcache-ptw-read":
+        config = ("dcache_ptw_read_contract", dcache_ptw_read, ("src/eei.sv",), None, 0)
     elif args.design == "sim-ram-service":
         config = ("sim_ram_service_contract", sim_ram_service, ("src/eei.sv",), None, 0)
     elif args.design == "urgent-ram-service":

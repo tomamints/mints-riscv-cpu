@@ -122,8 +122,9 @@ module guest_address_walk (
         .perf_state_req(), .perf_state_wait_resp(), .perf_state_check(), .perf_state_done()
     );
 
-    // Even a supervisor guest needs a G-stage PTE with U=1. An implied
-    // VS PTE read checks G load permission, not the original access type.
+    // Even a supervisor guest needs a G-stage PTE with U=1. Implicit
+    // VS page-table reads use G load permissions without MXR.
+    wire g_mxr = !g_for_pte && req_hs_mxr;
     sv39_ptw #(.SV39X4(1'b1)) g_walk (
         .clk(clk), .rst(rst), .flush(flush), .start(g_start), .ready(g_ready),
         .va(g_va), .access_type(g_for_pte ? PMP_ACCESS_READ : req_access), .priv_mode(U), .satp(req_hgatp),
@@ -133,7 +134,7 @@ module guest_address_walk (
 `else
         .leaf_pte(),
 `endif
-        .sum(1'b0), .mxr(req_hs_mxr), .done(g_done), .fault(g_fault),
+        .sum(1'b0), .mxr(g_mxr), .done(g_done), .fault(g_fault),
         .fault_detail(g_fault_detail), .pa(g_pa), .fault_cause(g_fault_cause), .fault_value(),
         .leaf_valid(), .leaf_level(),
         .mem_valid(g_mem_valid), .mem_addr(g_mem_addr), .mem_ready(mem_ready && g_mem_valid),

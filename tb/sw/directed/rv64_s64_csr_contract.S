@@ -37,6 +37,22 @@ _start:
     csrw medeleg, t0
     csrw mie, zero
     csrw satp, zero
+#ifdef TEST_PLATFORM_MSIP
+    /* The single-hart ACLINT MSIP implements bit 0 of this word. */
+    li t3, 0x02000000
+    sw zero, 0(t3)
+    li t0, -2
+    sw t0, 0(t3)
+    lwu t1, 0(t3)
+    check t1, 0
+    li t0, -1
+    sw t0, 0(t3)
+    lwu t1, 0(t3)
+    check t1, 1
+    sw zero, 0(t3)
+    lwu t1, 0(t3)
+    check t1, 0
+#endif
     li t0, COUNTERS
     csrw mcounteren, t0
     csrw mcountinhibit, t0
@@ -49,7 +65,7 @@ _start:
     csrw mepc, t0
     li t0, 0x1800
     csrc mstatus, t0
-    li t0, 0x800
+    li t0, (1 << 17) | (1 << 11) /* MRET must clear MPRV on return to HS. */
     csrs mstatus, t0
     mret
 
@@ -174,7 +190,7 @@ machine_trap:
     la t1, supervisor_ecall
     bne t0, t1, fail
     csrr t0, mstatus
-    li t1, (1 << 39) | (3 << 11)
+    li t1, (1 << 39) | (1 << 17) | (3 << 11)
     and t0, t0, t1
     check t0, (1 << 11)
     li t1, 1
