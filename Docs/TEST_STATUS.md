@@ -3353,9 +3353,11 @@ and [hypervisor vsatp rules](https://docs.riscv.org/reference/isa/priv/hyperviso
 | PBMT I/O ordering and the rest of H | The existing memory-path and directed privilege probes are scoped evidence. This review does not exhaust all legal instruction, cause, permission and ordering combinations. |
 
 The ISA and profile requirements are distinct from the raw ACT4 result.
-The fixed MXR qualification reuses the frozen inputs, but the CPU
-executable changes. Earlier Linux/KVM results therefore remain evidence
-for the previous RTL, not the fixed executable.
+After the MXR change, a rebuild with the same discovery configuration
+replayed all 3,224 pinned ACT4 ELFs. Their SHA-256 hashes and verdicts
+matched the prior run case by case: 3,223 pass and the same VS WFI case
+fails. No test was skipped or relabeled. Earlier Linux/KVM results
+remain evidence for the previous RTL, not the fixed executable.
 [Privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html),
 [RVA23 v1.0](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 and [MXR clarification](https://github.com/riscv/riscv-isa-manual/pull/1543).
