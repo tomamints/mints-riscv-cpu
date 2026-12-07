@@ -876,7 +876,7 @@ def lower(args, top, observed, inputs):
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
     if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract", "lrsc_retry_contract",
-               "dcache_atomic_contract", "dcache_ptw_read_contract", "translated_atomic_cache_contract",
+               "lrsc_repeated_retry_contract", "dcache_atomic_contract", "dcache_ptw_read_contract", "translated_atomic_cache_contract",
                "urgent_ram_service_contract", "sim_ram_service_contract"):
         interfaces = ["membus_if.sv"]
         if top not in ("ram_arbiter_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
@@ -891,7 +891,8 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
-    if top in ("lrsc_progress_contract", "lrsc_retry_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
+    if top in ("lrsc_progress_contract", "lrsc_retry_contract", "lrsc_repeated_retry_contract",
+               "discovery_ram_map_contract", "dcache_atomic_contract",
                "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract",
                "dcache_ptw_read_contract", "translated_atomic_cache_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
@@ -1055,7 +1056,7 @@ def prove(args, top, witness, bound):
     if top == "vector_register_chain_contract":
         prove_vector_register_chain(args, top)
         return
-    if top == "lrsc_retry_contract":
+    if top in ("lrsc_retry_contract", "lrsc_repeated_retry_contract"):
         prove_lrsc_retry(args, top)
         return
     if top == "translated_atomic_cache_contract":
@@ -1218,7 +1219,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "vector-register-chain", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "lrsc-retry", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "vector-register-chain", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "lrsc-retry", "lrsc-repeated-retry", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -1259,8 +1260,9 @@ def main():
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
     elif args.design == "lrsc":
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
-    elif args.design == "lrsc-retry":
-        config = ("lrsc_retry_contract", lrsc_progress, ("src/eei.sv",), None, 0)
+    elif args.design in ("lrsc-retry", "lrsc-repeated-retry"):
+        top = args.design.replace("-", "_") + "_contract"
+        config = (top, lrsc_progress, ("src/eei.sv",), None, 0)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
     elif args.design == "translated-atomic-cache":

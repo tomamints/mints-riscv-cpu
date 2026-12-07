@@ -2891,6 +2891,21 @@ first success with observed contention and stalls. The harness does
 not prove forward progress under unlimited overlapping DMA, include
 the CPU pipeline or page walker, or cover every constrained program.
 
+The additional `lrsc-repeated-retry` inductive check allows the DMA
+overlap decision on every LR reply. With the same bounded service and
+per-attempt DMA window, every overlapping attempt returns a failed SC
+with no CPU write, and the first attempt without overlap succeeds with
+one write at the checked address and byte mask. It checks control and
+bus order, not data values. The cover reaches two failed attempts and
+then success while also seeing fetches, non-overlapping DMA and wait
+states. Another cover reaches the no-overlap first attempt. Progress
+still depends on an attempt without overlap.
+
+```sh
+python3 tools/prove-discovery-controls.py lower lrsc-repeated-retry build/control-proof/lrsc-repeated-retry
+python3 tools/prove-discovery-controls.py prove lrsc-repeated-retry build/control-proof/lrsc-repeated-retry
+```
+
 A separate full-CPU test starts a finite DMA burst before an actual
 16-instruction constrained loop. The loop cannot pass unless it retries
 a failed SC and preserves the other word lane. The six fixtures cross

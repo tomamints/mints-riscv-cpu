@@ -257,8 +257,10 @@ ordering or forward-progress case.
    separate [proofs][lrsc-progress]. A [composed MemUnit/D-cache proof][translated-atomic-cache]
    connects the PTE and atomic request and reply paths under bounded backend
    service. [Finite DMA interference checks](TEST_STATUS.md#recovery-after-a-finite-overlapping-dma-write)
-   add a proved bus retry and full-CPU Bare and guest trace checks.
-   Neither establishes progress for every compliant loop or schedule.
+   add proved single- and repeated-overlap bus retry and full-CPU
+   Bare and guest trace checks. The first interference-free attempt
+   succeeds under the bus harness service assumptions. This is not an
+   end-to-end proof for every compliant loop or schedule.
    Close the Zkt/Zvkt timing argument across the applicable frontend,
    execution and writeback controls. The connected scalar and vector
    proofs span ID admission through retirement under shared external
