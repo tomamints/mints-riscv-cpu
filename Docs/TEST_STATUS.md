@@ -880,7 +880,7 @@ They do not add ISA claims to the default device tree.
 | Zicbom | In the write-through D-cache, drain posted writes before acknowledging clean, flush or invalidate. Flush and invalidate discard the addressed cached line. A RAM-to-RAM DMA test checks that stores reach RAM and that a CPU load after invalidation sees the new RAM value. |
 | Sstc | S-mode can program a delegated timer interrupt through `stimecmp` rather than an M-mode call. Tests cover STCE and TM controls, legacy software-managed STIP, and compare-driven interrupt delivery and clearing. |
 | Svinval | SINVAL.VMA uses a full, ordered local invalidation. The two ordering instructions do not trap in S-mode just because TVM is set. No batching speedup or guest instruction support is claimed. |
-| Svnapot | Sv39 accepts the 64 KiB NAPOT leaf encoding and substitutes the page number for the requested 4 KiB slice. Other NAPOT leaf encodings fault. No reduction in TLB entry use is claimed. |
+| Svnapot | Sv39 accepts the 64 KiB NAPOT leaf encoding and substitutes the page number for the requested 4 KiB slice. Other NAPOT leaf encodings fault. A [separate test](#svnapot-contiguous-range-and-remap) exercises all 16 slices in HS, VS and G-stage translation. No reduction in TLB entry use is claimed. |
 | Zawrs | A live LR reservation can stall execution. Directed checks cover no-reservation completion, the short timeout, masked wakeup and enabled timer interrupt delivery, DMA writing the reserved word, and the TW trap in U-mode. This does not establish Za64rs or general multicore LR/SC progress. |
 | Ssnpm (without H) | U-mode data addresses support both 7- and 16-bit pointer masking. The directed test covers Bare, Sv39 sign extension, MPRV and MXR. The Linux userspace interface is tested separately with the [Supm fixture](#experimental-linux-supm-userspace). |
 
@@ -3373,6 +3373,35 @@ back zero, and checks instruction and data translation through the
 aligned root.
 [Supervisor satp rules](https://docs.riscv.org/reference/isa/priv/supervisor.html#_supervisor_address_translation_and_protection_satp_register)
 and [hypervisor vsatp rules](https://docs.riscv.org/reference/isa/priv/hypervisor.html#_virtual_supervisor_address_translation_and_protection_vsatp_register).
+
+#### Svnapot contiguous range and remap
+
+Six fixtures cover three translation stages and two scopes of
+maintenance. HS and VS use `SFENCE.VMA`; VS runs with active Sv39x4.
+The G-stage fixture runs a guest with VS-stage Bare. A machine handler
+changes the G-stage table using `HFENCE.GVMA`. For each stage, one
+fixture invalidates the whole address space and the other issues a
+targeted fence for each of the sixteen 4 KiB slices.
+
+The fixture warms the old 64 KiB mapping, invalidates all sixteen PTEs
+and fences the range, installs a new aligned 64 KiB backing block, then
+fences again. It reads distinct data at both ends of each slice, fetches
+a function with a page-specific return value, and stores a marker.
+Physical readback in M mode verifies all 32 markers across the two
+backing blocks. This tests the functional remap, not a TLB hit-rate,
+partial-overlap maintenance or simultaneous multi-hart operation.
+
+All six ELFs pass on the post-MXR normal simulator and with seed-177
+delayed RAM. The same ELFs pass Sail 0.16 with the pinned discovery
+configuration. The reference run stops at the fixture's `halt` symbol
+and checks that the `tohost` trace contains exactly one write of 1.
+The frozen ACT4 suite separately checks malformed encodings and remains
+unchanged. See the [Svnapot 1.0 rules](https://docs.riscv.org/reference/isa/v20240411/priv/svnapot.html).
+
+```sh
+make test-rv64-svnapot EXPERIMENTAL_RVA23_DISCOVERY=1 \
+  DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
 
 #### Privileged 1.13 delta review
 

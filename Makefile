@@ -611,6 +611,25 @@ test-rv64-sv39-leaf: $(SIM) bootrom-build build-rv64-sv39-leaf-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-sv39-leaf --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-sv39-leaf -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-svnapot-tests test-rv64-svnapot
+build-rv64-svnapot-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-svnapot
+	set -e; for stage in 0 1 2; do \
+		for addr in 0 1; do \
+			elf=$(TEST_BUILD_DIR)/rv64-svnapot/stage-$$stage-address-fence-$$addr.elf; \
+			$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+				-DTEST_STAGE=$$stage -DTEST_PER_ADDRESS=$$addr -T tb/sw/directed/rv64_arch.ld \
+				tb/sw/directed/rv64_svnapot_range.S -o "$$elf"; \
+			$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+			$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+		done; \
+	done
+
+test-rv64-svnapot: $(SIM) bootrom-build build-rv64-svnapot-tests
+	test "$(EXPERIMENTAL_SVNAPOT):$(EXPERIMENTAL_H_G_SV39X4):$(RAM_BACKEND)" = 1:1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-svnapot --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-svnapot -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 # VS-stage paging fixtures with G-stage Bare.
 .PHONY: build-rv64-h-vs-sv39-tests
 build-rv64-h-vs-sv39-tests:
