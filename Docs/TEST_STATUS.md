@@ -2054,6 +2054,16 @@ and checks that `hip.VSTIP` remains set until the last source is cleared.
 All three pass on the post-MXR discovery build with normal RAM and again
 with seed-177 delayed RAM. The identical ELFs pass pinned Sail 0.16.
 This does not cover every interrupt ordering or offset change in flight.
+The three additional `-hs` variants deliver an active guest compare
+interrupt to HS when `hideleg.VSTI` is clear and the host enables it
+through `hie`, leaving guest SIE clear. The host observes interrupt
+cause 6 and checks the guest resume PC and recorded prior privilege.
+The delegated variants still deliver cause 5 to VS. In a seventh
+case, an HS software interrupt and a guest virtual timer interrupt
+are pending together on guest entry. HS handles the software
+interrupt (cause 1) before the virtual timer interrupt (cause 6).
+All seven pass on normal RAM, seed-177 delayed RAM and pinned Sail
+0.16. This is one priority pairing, not a complete interrupt matrix.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
@@ -2781,6 +2791,48 @@ for design in scalar-pipeline vector-pipeline; do
 done
 ```
 
+##### Live register producer/consumer timing
+
+The separate register-chain replay exercises the full simulator, with
+the actual scalar and vector register files and forwarding logic.
+The scalar chain feeds signed multiply-high into add, rotate, XOR and
+compressed add. The vector chain feeds masked add into multiply,
+subtract and XOR at SEW 8, 16, 32 and 64. A compare changes `v0`, which
+a subsequent merge consumes as data. This distinguishes the public
+`v0.t` execution mask from an explicit mask data operand. Readback
+also checks that seeded masked and tail lanes remain undisturbed.
+
+For each RAM model, **160 scalar** and **768 vector** instruction
+pairs have matching instruction and retirement traces when only the
+input bytes differ. Each target has matching accepted ID, EX and MEM
+events, including multiply accept/complete or vector completion as
+applicable. Values from each chain match the independent fixture
+calculation and agree with Sail 0.16. Sail is used for architectural
+values, not as a timing model. The cases do not establish timing for
+every instruction sequence, control schedule or physical target.
+
+```sh
+bash tools/replay-discovery-register-timing.sh NORMAL_SIM SHIM_SIM BOOTROM_HEX OUTPUT_DIR
+```
+
+Pass the pinned discovery `sail.json` as a fifth argument to enable
+the Sail value check. Set `SAIL_RISCV_SIM` if needed.
+
+A separate inductive miter uses two copies of the live integer vector
+unit and the candidate decoder. It restricts the instruction sequence
+to move, masked add, compare, merge and extract at SEW 32, LMUL 1 and
+VL 3. It keeps five full register rows, asserts actual accesses stay
+inside that projection and omits unrelated ALU cases. With independent
+symbolic input operands and shared completion acceptance, the proof
+checks completion, internal state and element-index timing. A cover
+reaches different extracted values after completion backpressure. The
+miter does not prove numerical results or cover the rest of the CPU.
+
+```sh
+python3 tools/prove-discovery-controls.py lower vector-register-chain build/control-proof/vector-register-chain
+python3 tools/prove-discovery-controls.py prove vector-register-chain build/control-proof/vector-register-chain
+```
+
 #### Constrained LR/SC progress across the simulation RAM path
 
 The `lrsc-progress` harness uses the production atomic unit, the I/D
@@ -3473,8 +3525,12 @@ WFI fixture also passes on the post-MXR executable and on pinned Sail
 under both modeled wait policies. This does not change the ACT4 result.
 Fresh standalone Linux RVV replay and all 61 Linux Supm userspace cases
 pass on the post-MXR normal executable and again on the separately
-identified `-O3` simulator build. The earlier completed KVM guest run
-belongs to the previous RTL.
+identified `-O3` simulator build. Both builds also complete the
+post-MXR KVM guest Linux/BusyBox replay, including host API and
+vector-state checks. The normal and `-O3` replays record distinct
+simulator executables, and their simulator and firmware SHA-256
+checks pass. The results remain separate from the IRQ build used for
+ACT4.
 [Privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html),
 [RVA23 v1.0](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 and [MXR clarification](https://github.com/riscv/riscv-isa-manual/pull/1543).

@@ -773,15 +773,21 @@ test-rv64-cbo-dma: $(SIM) bootrom-build build-rv64-cbo-dma-tests
 .PHONY: build-rv64-h-sstc-tests test-rv64-h-sstc
 build-rv64-h-sstc-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-sstc
-	set -e; for name in vstimer carry32 wrap64; do \
-		delta=0x100000; case $$name in carry32) delta=0xffffffff;; wrap64) delta=-1;; esac; \
+	set -e; for name in vstimer carry32 wrap64 vstimer-hs carry32-hs wrap64-hs; do \
+		delta=0x100000; case $$name in carry32*) delta=0xffffffff;; wrap64*) delta=-1;; esac; \
+		host=0; case $$name in *-hs) host=1;; esac; \
 		elf=$(TEST_BUILD_DIR)/rv64-h-sstc/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-			-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) -DTEST_TIME_DELTA=$$delta \
+			-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) -DTEST_TIME_DELTA=$$delta -DTEST_VSTI_TO_HS=$$host \
 			-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_sstc.S -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 	done
+	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+		-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) -T tb/sw/directed/rv64_arch.ld \
+		tb/sw/directed/rv64_h_sstc_priority.S -o $(TEST_BUILD_DIR)/rv64-h-sstc/priority-hs.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-sstc/priority-hs.elf $(TEST_BUILD_DIR)/rv64-h-sstc/priority-hs.elf.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-sstc/priority-hs.elf.bin > $(TEST_BUILD_DIR)/rv64-h-sstc/priority-hs.elf.bin.hex
 
 test-rv64-h-sstc: $(SIM) bootrom-build build-rv64-h-sstc-tests
 	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_SSTC)" = 1:1

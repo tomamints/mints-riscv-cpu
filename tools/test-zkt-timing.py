@@ -11,6 +11,8 @@ from fractions import Fraction
 from itertools import zip_longest
 
 from ram_shim_evidence import check_schedule
+from register_chain_timing import SCALAR as SCALAR_CHAIN, VECTOR as VECTOR_CHAIN
+from register_chain_timing import chain_program, check_chain_results, sail_register_writes
 from timing_stage_evidence import check_public_redirects, check_stages, parse_stages
 from zvkt_vector_scope import check_vector_forms
 from zkt_scalar_scope import SCALAR_ZKT, EXTRA_SCALAR, validate_scalar_scope
@@ -275,11 +277,11 @@ def program(ops, varied, vector_int, sew, iterations, *, adjust_wide=True, lmul=
     return "\n".join(lines) + "\n"
 
 
-def run(args, ops, name, varied, *, adjust_wide=True):
+def run(args, ops, name, varied, *, adjust_wide=True, source=None):
     base = args.output / name
     asm, elf, binary, mem, log = (base.with_suffix(s)
                                   for s in (".S", ".elf", ".bin", ".hex", ".log"))
-    asm.write_text(program(ops, varied, args.vector_int, args.vector_sew, args.iterations,
+    asm.write_text(source if source is not None else program(ops, varied, args.vector_int, args.vector_sew, args.iterations,
                            adjust_wide=adjust_wide, lmul=args.vector_lmul, vl=args.vector_vl,
                            tail=args.vector_tail, mask=args.vector_mask, seed=args.operand_seed,
                            mask_bits=(0x3333333333333333 if args.vector_supplement or args.vector_inactive_only or args.vector_restart
@@ -299,7 +301,7 @@ def run(args, ops, name, varied, *, adjust_wide=True):
     subprocess.run([args.prefix + "objcopy", "-O", "binary", elf, binary], check=True)
     names = subprocess.check_output([args.prefix + "nm", elf], text=True)
     symbols = {sym: int(pc, 16) for pc, _, sym in map(str.split, names.splitlines())
-               if sym == "tohost" or sym.startswith(("check_", "result_", "inactive_", "public_branch_"))}
+               if sym == "tohost" or sym.startswith(("check_", "result_", "inactive_", "public_branch_", "guard_"))}
     with mem.open("w") as out:
         subprocess.run(["python3", "tools/bin2hex.py", "8", binary], stdout=out, check=True)
     sim_args = ["+TRACE_RETIRE"]
@@ -414,9 +416,13 @@ def main():
     parser.add_argument("simulator")
     parser.add_argument("rom")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--sail-config", type=Path, help="also check register-chain values using this Sail config")
+    parser.add_argument("--sail", default="sail_riscv_sim")
     parser.add_argument("--prefix", default="riscv64-unknown-elf-")
     parser.add_argument("--bitmanip", action="store_true")
     parser.add_argument("--stages", action="store_true", help="also require accepted ID, EX and MEM event timestamps")
+    parser.add_argument("--register-chain", action="store_true",
+                        help="compare adjacent producers and consumers using the live register file")
     parser.add_argument("--scalar-dependencies", action="store_true", help="consume each scalar result through a dependent pair")
     parser.add_argument("--scalar-registers", choices=("distinct", "source1", "source2", "discard"),
                         default="distinct", help="sample scalar rd aliases; compressed forms retain their legal operands")
@@ -442,6 +448,8 @@ def main():
                         metavar="16..64")
     parser.add_argument("--sim-arg", action="append", default=[])
     args = parser.parse_args()
+    if args.sail_config is not None and not args.register_chain:
+        parser.error("--sail-config requires --register-chain")
     min_vl = 1 if args.vector_geometry else 2
     if args.vector_vl is not None and (not args.vector_int or
             not min_vl <= args.vector_vl <= 128 * args.vector_lmul // args.vector_sew):
@@ -472,8 +480,20 @@ def main():
             not args.vector_int or args.vector_vl is None or args.vector_geometry or
             args.vector_supplement or args.vector_inactive_only or args.vector_restart):
         parser.error("explicit v0 data probe needs fixed VL and no other vector probe mode")
+    if args.register_chain:
+        if not args.stages or args.scalar_dependencies or args.scalar_redirects or args.scalar_max_shifts or \
+                args.scalar_registers != "distinct" or args.vector_supplement or args.vector_geometry or \
+                args.vector_restart or args.vector_inactive_only or args.vector_mask_data or \
+                args.vector_vl is not None or args.vector_tail != "tu" or args.vector_mask != "mu":
+            parser.error("--register-chain requires --stages and has its own dependency and control conditions")
+        if args.vector_int and vlmax < 4:
+            parser.error("--register-chain needs at least four vector elements")
+        if not args.vector_int and not args.bitmanip:
+            parser.error("the scalar register chain needs --bitmanip")
     args.output.mkdir(parents=True, exist_ok=True)
-    if args.vector_mask_data:
+    if args.register_chain:
+        ops = VECTOR_CHAIN if args.vector_int else SCALAR_CHAIN
+    elif args.vector_mask_data:
         ops = VECTOR_MASK_DATA
     elif args.vector_inactive_only:
         suffix = ",v0.t" if args.vector_inactive_only == "mask" else ""
@@ -492,8 +512,32 @@ def main():
         selected = sum(len(group) for key, group in SCALAR_ZKT.items() if key != "Zbb" or args.bitmanip)
         print(f"ZKT_SCOPE: {selected} applicable mnemonics and {len(EXTRA_SCALAR)} supplemental forms")
         ops = [scalar_encoding(op, args.scalar_registers, args.scalar_max_shifts) for op in ops]
-    symbols, fixed, first_stages = run(args, ops, "fixed", False)
-    varied_symbols, varied, second_stages = run(args, ops, "varied", True)
+    def replay(name, changed):
+        source = None
+        if args.register_chain:
+            data = operands(changed, args.iterations, args.operand_seed)
+            source = chain_program(args.vector_int, args.vector_sew, data, lmul=args.vector_lmul)
+        observed = run(args, ops, name, changed, source=source)
+        if args.register_chain:
+            check_chain_results(args.vector_int, args.vector_sew, data, observed[0], observed[1])
+            if args.sail_config is not None:
+                log = args.output / f"{name}.sail.log"
+                with log.open("w") as out:
+                    result = subprocess.run(
+                        [args.sail, "--config", args.sail_config, "--trace-instr", "--trace-gpr",
+                         "--inst-limit", str(args.iterations * 80 + 300), args.output / f"{name}.elf"],
+                        stdout=out, stderr=subprocess.STDOUT, timeout=30,
+                    )
+                lines = log.read_text().splitlines()
+                if result.returncode or "SUCCESS" not in lines:
+                    raise SystemExit(f"No Sail pass marker in {log}")
+                check_chain_results(args.vector_int, args.vector_sew, data, observed[0], sail_register_writes(lines))
+        return observed
+
+    symbols, fixed, first_stages = replay("fixed", False)
+    varied_symbols, varied, second_stages = replay("varied", True)
+    if args.sail_config is not None:
+        print("SAIL_REGISTER_CHAIN_PASS: both architectural value streams matched")
     check_trace(ops, args.iterations, args.vector_int, symbols, fixed, varied_symbols, varied,
                 inactive_only=bool(args.vector_inactive_only))
     if args.stages:
@@ -511,14 +555,15 @@ def main():
             raise SystemExit(str(exc))
         print(f"PUBLIC_REDIRECT_TIMING_PASS: {branches} branch outcomes, {redirects} redirects, "
               f"{frontend} matched frontend events")
-    label = ("ZVKT_MASK_DATA_TIMING_PASS" if args.vector_mask_data else
+    label = (("ZVKT_REGISTER_CHAIN_PASS" if args.vector_int else "ZKT_REGISTER_CHAIN_PASS") if args.register_chain else
+             "ZVKT_MASK_DATA_TIMING_PASS" if args.vector_mask_data else
              "ZVKT_INACTIVE_TIMING_PASS" if args.vector_inactive_only else
              "ZVKT_RESTART_TIMING_PASS" if args.vector_restart else
              "ZVKT_GEOMETRY_TIMING_PASS" if args.vector_geometry else
              "ZVKT_SLICE_TIMING_PASS" if args.vector_int else "ZKT_TIMING_PASS")
     print(f"{label}: {len(ops)} encodings × {args.iterations} pairs, "
           f"{len(fixed)} identical retirement timestamps")
-    if (args.vector_int and not args.vector_supplement and not args.vector_geometry and args.vector_sew == 8 and
+    if (args.vector_int and not args.register_chain and not args.vector_supplement and not args.vector_geometry and args.vector_sew == 8 and
             args.vector_lmul == 4 and args.vector_vl is None and
             args.vector_tail == "tu" and args.vector_mask == "mu"):
         compare_widening_timing(args)

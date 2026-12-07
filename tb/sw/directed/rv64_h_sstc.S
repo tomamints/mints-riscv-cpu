@@ -44,7 +44,11 @@ _start:
     csrw htimedelta, t0
     li t0, VSTIP
     csrw mideleg, t0
+#if TEST_VSTI_TO_HS
+    csrw hideleg, zero
+#else
     csrw hideleg, t0
+#endif
     li t0, (1 << 22) | (1 << 10)
     csrw medeleg, t0
     li t0, 1 << 11
@@ -55,6 +59,13 @@ _start:
     mret
 
 host:
+#if TEST_VSTI_TO_HS
+    li t1, VSTIP
+    csrs hie, t1
+    csrr t0, hie
+    and t0, t0, t1
+    expect t0, VSTIP
+#endif
     la t0, host_trap
     csrw stvec, t0
     la t0, guest_irq
@@ -81,9 +92,11 @@ guest:
     li t0, 0x0123456789abcdef
     sd t0, 0(sp)
     li s2, 0
+#if !TEST_VSTI_TO_HS
     li t0, 32
     csrs sie, t0
     csrsi sstatus, 2
+#endif
     rdtime s3
     bltu s3, s1, fail
     addi t0, s3, 1024
@@ -100,11 +113,18 @@ guest_wait:
     expect t0, 0x0123456789abcdef
     csrr t0, sstatus
     andi t0, t0, 2
+#if TEST_VSTI_TO_HS
+    expect t0, 0
+#else
     expect t0, 2
+#endif
     ecall
     j fail
 
 guest_irq:
+#if TEST_VSTI_TO_HS
+    j fail
+#endif
     addi sp, sp, -16
     sd ra, 8(sp)
     csrr t0, sepc
@@ -124,6 +144,10 @@ guest_irq:
 
 host_trap:
     csrr t0, scause
+#if TEST_VSTI_TO_HS
+    li t1, ((1 << 63) | 6)
+    beq t0, t1, host_timer
+#endif
     li t1, 2
     beq s0, t1, done
     expect t0, 22
@@ -139,6 +163,29 @@ counter_gate:
     csrwi hcounteren, 2
     li s0, 2
     sret
+
+#if TEST_VSTI_TO_HS
+host_timer:
+    /* Without hideleg.VSTI, the pending timer preempts VS even
+       though guest SIE is zero. The host sees cause 6, not cause 5. */
+    expect s0, 2
+    expect s2, 0
+    csrr t0, sepc
+    la t1, guest_wait
+    bne t0, t1, fail
+    csrr t0, hstatus
+    andi t0, t0, 0x180
+    expect t0, 0x180
+    csrr t0, stval
+    expect t0, 0
+    li t0, -1
+    csrw VSTIMECMP, t0
+1:  csrr t0, hip
+    andi t0, t0, VSTIP
+    bnez t0, 1b
+    addi s2, s2, 1
+    sret
+#endif
 
 done:
     expect t0, 10

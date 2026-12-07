@@ -92,6 +92,19 @@ class FormalLoweringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "request mux"):
                 PROOFS["lrsc_progress"]()
 
+    def test_live_vector_register_chain_keeps_operand_and_write_logic(self):
+        lowered = PROOFS["vector_register_chain"]()
+        for kept in (
+            "VINT_MOV: elem_result = rhs;",
+            "VINT_ADD: elem_result = add_result;",
+            "VINT_MERGE: elem_result = select_mask ? rhs : lhs;",
+            "logic [VECTOR_VLEN-1:0] vregs [6];",
+            "vregs[formal_reg(5'(vd))][element] <= mask_result;",
+            "formal_reg(5'(vs2 + source_register_offset))",
+            "VINT_ADD: observed_register_route = known_src && known_rhs && known_dst;",
+        ):
+            self.assertIn(kept, lowered)
+
     def test_translated_atomic_cache_uses_live_owner_logic(self):
         lowered = PROOFS["translated_atomic_cache"]()
         for retained in (

@@ -328,6 +328,72 @@ def scalar_pipeline():
     return "\n".join((scalar_issue(), scalar_ex_redirect(), retire, once(body, "LIVE_SCALAR_FIFO", "\n".join(live))))
 
 
+def vector_register_chain():
+    src = (ROOT / "rtl/vector/vector_intunit.sv").read_text()
+    # The fixture asserts that the actual decoder selects only these five
+    # operations. Omit pure data ALU cases outside that set before Yosys
+    # expands loops such as bit scans. Keep the register array, every
+    # write site, mask compare, scheduler and operand routing intact.
+    start = src.index("\tlogic [XLEN-1:0] elem_result;")
+    end = src.index("\n\twire src_mask_left", start)
+    original = src[start:end]
+    kept = []
+    for opcode in ("VINT_MOV", "VINT_ADD", "VINT_MERGE"):
+        cases = re.findall(rf"(?m)^\s*[^:;\n]*\b{opcode}\b[^:;\n]*: elem_result = ([^;]+);$", original)
+        if len(cases) != 1:
+            raise ValueError(f"Expected one live ALU expression for {opcode}")
+        kept.append(f"{opcode}: elem_result = {cases[0]};")
+    src = src[:start] + "\n".join((
+        "    logic [XLEN-1:0] elem_result;",
+        "    always_comb case (op)",
+        *kept,
+        "      default: elem_result = '0;",
+        "    endcase",
+    )) + "\n" + src[end:]
+    # The fixed e32,m1 sequence uses physical v0/v8/v16/v24/v28.
+    # Keep all 128 bits and the live writes of those five registers.
+    # Route any other address to an extra slot, and check the addresses
+    # of actual operand/write accesses separately in the harness.
+    src = once(src, "logic [VECTOR_VLEN-1:0] vregs [32];",
+               "logic [VECTOR_VLEN-1:0] vregs [6];")
+    src = once(src, "for (int r = 0; r < 32; r++) vregs[r] <= '0;", "FORMAL_REGISTER_RESET")
+    src, count = re.subn(r"\bvregs\[([^]\n]+)\]", r"vregs[formal_reg(5'(\1))]", src)
+    if count < 12:
+        raise ValueError("Expected the live vector register accesses")
+    src = once(src, "FORMAL_REGISTER_RESET", "for (int r = 0; r < 6; r++) vregs[r] <= '0;")
+    return observe_module(
+        src, "vector_intunit (", "output UIntX scalar_result",
+        """    output logic [2:0] observed_state,
+    output logic [6:0] observed_element,
+    output logic observed_register_route""",
+        """
+    function automatic logic [2:0] formal_reg(input logic [4:0] address);
+        case (address)
+            0: return 0;
+            8: return 1;
+            16: return 2;
+            24: return 3;
+            28: return 4;
+            default: return 5;
+        endcase
+    endfunction
+    assign observed_state = state;
+    assign observed_element = element;
+    wire known_src = formal_reg(5'(vs2 + source_register_offset)) != 5;
+    wire known_rhs = formal_reg(5'(vs1 + rhs_register_offset)) != 5;
+    wire known_dst = formal_reg(write_reg) != 5;
+    always_comb case (op)
+        VINT_MOV: observed_register_route = known_dst;
+        VINT_ADD: observed_register_route = known_src && known_rhs && known_dst;
+        VINT_MASK_CMP: observed_register_route = known_src && formal_reg(vd) != 5;
+        VINT_MERGE: observed_register_route = known_src && known_dst;
+        VINT_EXTRACT: observed_register_route = formal_reg(vs2) != 5;
+        default: observed_register_route = 0;
+    endcase
+""",
+    )
+
+
 def vector_pipeline():
     src = (ROOT / "src/core.sv").read_text()
     shell = (ROOT / "tb/formal/vector_pipeline_path.svh").read_text()
@@ -837,7 +903,7 @@ def lower(args, top, observed, inputs):
         flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in ("H_VMEM", "SVPBMT", "SVNAPOT")]
     if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
                "vector_pipeline_contract", "scalar_pipeline_contract", "scalar_ex_redirect_contract",
-               "translated_atomic_cache_contract"):
+               "translated_atomic_cache_contract", "vector_register_chain_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
         # for sv2v's package-function type lookup.
@@ -933,7 +999,7 @@ def prove_urgent_ram_service(args, top):
 
 
 
-def transport_lower_aig(args, top, port, other_outputs, name):
+def transport_lower_aig(args, top, port, other_outputs, name, *, timeout=180):
     lower_aig = (
         f"read_verilog -formal -noautowire design.v; hierarchy -top {top}; "
         f"delete -output {' '.join(f'{top}/o:{p}' for p in other_outputs)}; "
@@ -942,14 +1008,15 @@ def transport_lower_aig(args, top, port, other_outputs, name):
         "async2sync; memory_map; opt -full; techmap; opt -full; "
         f"abc -g AND; dffunmap; aigmap; opt_clean; write_aiger -zinit -symbols {name}.aig"
     )
-    run_check(args, name + "-aig", [args.yosys, "-p", lower_aig])
+    run_check(args, name + "-aig", [args.yosys, "-p", lower_aig], timeout=timeout)
 
 
 def transport_cover(args, top, covers, frame_limit):
     for event in covers:
         others = ("bad", *(x for x in covers if x != event))
         label = "cover-" + event
-        transport_lower_aig(args, top, event, others, label)
+        transport_lower_aig(args, top, event, others, label,
+                            timeout=420 if top == "vector_register_chain_contract" else 180)
         run_check(args, label, [args.abc, "-c", f"read_aiger {label}.aig; bmc3 -F {frame_limit} -T 90"],
                   ("Output 0 of miter", "was asserted in frame"), timeout=100)
 
@@ -975,7 +1042,19 @@ def prove_translated_atomic_cache(args, top):
     print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; composed PTE and atomic transport")
 
 
+def prove_vector_register_chain(args, top):
+    covers = ("saw_distinct_held_completion",)
+    transport_lower_aig(args, top, "bad", covers, "register-chain", timeout=420)
+    run_check(args, "register-chain", [args.abc, "-c", "read_aiger register-chain.aig; pdr -v -T 540"],
+              ("Verification of invariant with", "Property proved."), timeout=570)
+    transport_cover(args, top, covers, 55)
+    print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; live register timing and distinct-result cover")
+
+
 def prove(args, top, witness, bound):
+    if top == "vector_register_chain_contract":
+        prove_vector_register_chain(args, top)
+        return
     if top == "lrsc_retry_contract":
         prove_lrsc_retry(args, top)
         return
@@ -1139,7 +1218,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "lrsc-retry", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "vector-register-chain", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "lrsc-retry", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -1155,6 +1234,9 @@ def main():
     elif args.design == "vector-pipeline":
         config = ("vector_pipeline_contract", vector_pipeline,
                   ("src/eei.sv", "src/corectrl.sv", "src/fifo.sv"), None, 0)
+    elif args.design == "vector-register-chain":
+        config = ("vector_register_chain_contract", vector_register_chain,
+                  ("src/eei.sv", "src/corectrl.sv", "src/muldivunit.sv"), None, 0)
     elif args.design == "vector-handoff":
         config = ("vector_handoff_contract", vector_handoff, ("src/eei.sv", "src/corectrl.sv"), None, 0)
     elif args.design == "scalar-issue":

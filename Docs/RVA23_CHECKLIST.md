@@ -131,7 +131,7 @@ contention.
 | Svpbmt | Candidate matched ACT4 ([6/6][priv-act4]) and [two-stage PBMT controls, including live M/HS PBMTE changes and synchronized retry](TEST_STATUS.md#guest-svpbmt-in-two-stage-translation) | Retain the effective-type, fault and maintenance tests. Keep page-selected types separate from physical region declarations. |
 | Svinval | Candidate matched ACT4 ([6/6][priv-act4]) and guest invalidation regressions. [HS superpage remap][leaf-sizes] uses the ordered sequence | Verify ordering and invalidation effects across the supported stages and modes not yet exercised. |
 | Svnapot | Candidate matched ACT4 ([7/7][priv-act4]), including reserved-PTE checks. [Full-range 64 KiB remaps](TEST_STATUS.md#svnapot-contiguous-range-and-remap) match Sail for all 16 slices across HS, VS and G-stage. | Retain all-slice fetch, load, store and maintenance checks when changing the page walker or TLB. |
-| Sstc | Candidate [directed timer checks](TEST_STATUS.md#experimental-h-with-svinval-and-sstc), including virtual-time carry and wrap checked against Sail, plus selected ACT4 on the IRQ build | Audit remaining concurrent compare, delegation and pending-clear cases in HS and VS. |
+| Sstc | Candidate [directed timer checks](TEST_STATUS.md#experimental-h-with-svinval-and-sstc), including virtual-time carry and wrap, HS/VS routes and host software IRQ priority over a pending guest timer, checked against Sail, plus selected ACT4 on the IRQ build | Retain dual-source pending-clear and the checked routes and priority case. Audit other simultaneous interrupt conditions. |
 | Sscofpmf | Candidate matched ACT4 ([26/26][priv-act4]) and directed mode/overflow-priority checks | Replay overflow handling, mode filtering, visibility and delivery with the full exposed counter bank. |
 | Ssnpm | Candidate matched ACT4 ([52/52][priv-act4]) after restoring cache-management guest fault classification | Retain cases for both `senvcfg` and `henvcfg`; keep the separate Linux userspace check. |
 | Ssu64xl | Matched ACT4, directed privilege-width check and 64-bit Linux userspace | Verify UXL=64 and legal WARL readback with the candidate configuration. |
@@ -141,7 +141,7 @@ contention.
 
 | Component | Existing evidence | Acceptance check |
 | --- | --- | --- |
-| H | Candidate guest translation, memory access and trap tests; [full KVM guest boot and BusyBox pass][kvm-boot] | Verify the remaining H architectural cases independently of Linux. |
+| H | Candidate guest translation, memory access and trap tests; [both post-MXR builds passed the full KVM guest BusyBox replay][post-mxr-replay] | Verify the remaining H architectural cases independently of Linux. |
 | Ssstateen | [Matched all four banks, open HS/VS access and separate M/H gate denials][supervisor-contracts], plus the IRQ-build ACT4 subset | Retain the implemented-state mask and bank tests when adding optional state. |
 | Shcounterenw | [Independent write/set/clear on each of the candidate's four nonconstant HPM enable bits][pipeline-acceptance] | Keep the writable-bit checks synchronized with the exposed counter set and retain the guest permission tests. |
 | Shvstvala | VS/VU illegal encodings, [exact delegated VS page-fault addresses][supervisor-contracts] and [VS/VU access-fault and misaligned-atomic addresses][trap-modes] | Retain guest trap-value and host-bank independence checks. Audit additional trap causes as the candidate exposes them. |
@@ -237,9 +237,9 @@ ordering or forward-progress case.
 
 1. **Freeze the release configuration.** Qualify the single-hart opt-in
    simulator. Record the source revision, build flags, executable and
-   firmware hashes, and reference inputs. Keep the normal build that
-   passed [Linux/RVV, Supm and the KVM guest][qualification-followup]
-   separate from the matching ACT4 build with the IRQ fixture enabled.
+   firmware hashes, and reference inputs. Both post-MXR simulator builds
+   pass [Linux/RVV, Supm and the KVM guest][post-mxr-replay]. Keep these
+   results separate from the matching ACT4 build with the IRQ fixture.
    Repeat affected checks after RTL changes. The DE0-CV and default
    simulator builds are not part of this claim.
 2. **Resolve the ACT4 disposition.** The pinned raw result is
@@ -262,8 +262,11 @@ ordering or forward-progress case.
    Close the Zkt/Zvkt timing argument across the applicable frontend,
    execution and writeback controls. The connected scalar and vector
    proofs span ID admission through retirement under shared external
-   stalls and redirects. The explicit vector carry/borrow/merge operand is checked
-   separately from public execution masking.
+   stalls and redirects. A separate [full-CPU timing replay][live-register-timing]
+   exercises adjacent register producers and consumers, including a
+   vector comparison writing `v0` for a data-dependent merge. The
+   replay is sampled evidence. An inductive miter complements it for
+   one live-register vector sequence, not the full CPU.
    Audit Supervisor 1.13 and all Sha components against the implemented CSR, trap, interrupt and translation behavior,
    with directed tests for applicable cases missing from the selected suites.
 4. **Publish a bounded claim only after those checks close.** Update the
@@ -272,6 +275,8 @@ ordering or forward-progress case.
    manifest with the release. Distinguish project validation evidence from
    any separate RISC-V certification result.
 
+[live-register-timing]: TEST_STATUS.md#live-register-producerconsumer-timing
+[post-mxr-replay]: TEST_STATUS.md#privileged-113-delta-review
 [translated-atomic-cache]: TEST_STATUS.md#cold-two-stage-lrsc-translation
 [qualification-followup]: TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix
 [wfi-testplan]: https://github.com/riscv/riscv-arch-test/blob/8885b81f0ec407feed6e17ec17da5f8728429357/testplans/priv/InterruptsS.yaml

@@ -103,9 +103,9 @@ integration flags, default build or validated DE0-CV profile.
 The latest [qualification replay](TEST_STATUS.md#privileged-113-delta-review)
 records **3,223/3,224** pinned upstream ACT4 cases with none unrun on
 the IRQ test build. The raw VS WFI failure remains recorded. The matching
-normal build passed Linux/RVV and all 61 Supm userspace tests. The
-[completed Linux KVM guest boot](TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix)
-through BusyBox applies to the earlier post-`hedeleg` build.
+normal and separately identified `-O3` builds both passed Linux/RVV, all
+61 Supm userspace tests and the
+[KVM guest BusyBox replay](TEST_STATUS.md#privileged-113-delta-review).
 Separate [timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
 cover 22 vector geometries, guest RAM atomics and software-managed CPU/DMA
 buffer handoff. These results do not establish general PMA, Zkt/Zvkt or
