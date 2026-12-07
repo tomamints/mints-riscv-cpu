@@ -2,6 +2,9 @@
 .option norvc
 .option norelax
 
+#ifdef TEST_lrsc_long
+#define TEST_lrsc_posted
+#endif
 #ifdef TEST_lrsc_posted
 #define TEST_lrsc_d
 #endif
@@ -476,6 +479,23 @@ lrsc_first:
     lr.w.aq t0, (a1)
 #endif
     c.addi t0, 1
+#ifdef TEST_lrsc_long
+    /* Eleven intervening instructions. LR, SC and the three retry
+       instructions bring the complete retry loop to exactly sixteen. */
+    .option push
+    .option norvc
+    .rept 5
+    addi t0, t0, 0
+    .endr
+    .option pop
+    .rept 5
+    c.nop
+    .endr
+    .if (. - lrsc_first) != 36
+    .error "unexpected maximum-length LR/SC sequence encoding"
+    .endif
+#endif
+sc_first:
 #if defined(TEST_lrsc_d)
     sc.d.rl a5, t0, (a1)
 #else

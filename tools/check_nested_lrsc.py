@@ -17,8 +17,9 @@ SYMBOLS = frozenset("VS_CODE VS_DATA GPA_DATA GPA_ROOT GPA_MID GPA_LEAF g_root g
                     "guest_payload lrsc_first".split())
 
 
-def read_symbols(text, *, posted=False):
+def read_symbols(text, *, posted=False, long_pair=False):
     expected = SYMBOLS | POSTED_SYMBOLS if posted else SYMBOLS
+    expected = expected | {'sc_first'} if long_pair else expected
     found = {}
     for line in text.splitlines():
         fields = line.split()
@@ -45,7 +46,7 @@ def expected_walk(symbols, offset):
     return expected + g_walk(symbols["GPA_DATA"] + offset)
 
 
-def check(log, symbols, width, offset, *, posted=False, require_delayed_drain=False):
+def check(log, symbols, width, offset, *, posted=False, long_pair=False, require_delayed_drain=False):
     if require_delayed_drain and not posted:
         raise ValueError("delayed drain check needs the posted fixture")
     va = symbols["VS_DATA"] + offset
@@ -54,8 +55,16 @@ def check(log, symbols, width, offset, *, posted=False, require_delayed_drain=Fa
     xlen = 2 if width == 4 else 3
     start = symbols["VS_CODE"]
     lr_pc = start + symbols["lrsc_first"] - symbols["guest_payload"]
-    # The one intervening instruction is the 16-bit C.ADDI in this fixture.
-    sc_pc = lr_pc + 6
+    # The short fixture has just C.ADDI. The long fixture crosses a cache
+    # block with eleven known instructions and a sixteen-instruction retry path.
+    sc_pc = start + symbols["sc_first"] - symbols["guest_payload"] if long_pair else lr_pc + 6
+    between_pcs = [lr_pc + 4]
+    if long_pair:
+        if not posted or width != 8 or sc_pc != lr_pc + 36 or lr_pc // 64 == sc_pc // 64:
+            raise ValueError("invalid maximum-length LR/SC geometry")
+        between_pcs += [lr_pc + 6 + 4 * i for i in range(5)]
+        between_pcs += [lr_pc + 26 + 2 * i for i in range(5)]
+    observed_between = []
     expected = expected_walk(symbols, offset)
     pending, counts = [], []
     active = False
@@ -99,7 +108,14 @@ def check(log, symbols, width, offset, *, posted=False, require_delayed_drain=Fa
         elif pc == start:
             active = True
             continue
-        if not active or pc not in (lr_pc, sc_pc):
+        if not active:
+            continue
+        if len(counts) == 1 and pc != sc_pc:
+            if valid:
+                raise ValueError("unexpected additional data access between LR and SC")
+            observed_between.append(pc)
+            continue
+        if pc not in (lr_pc, sc_pc):
             continue
         if (len(counts), pc) not in ((0, lr_pc), (1, sc_pc)):
             raise ValueError("unexpected LR/SC ordering in the first pair")
@@ -115,6 +131,8 @@ def check(log, symbols, width, offset, *, posted=False, require_delayed_drain=Fa
         counts.append(len(pending))
         pending.clear()
         if len(counts) == 2:
+            if observed_between != between_pcs:
+                raise ValueError("wrong sequence of retiring instructions between LR and SC")
             if posted and len(stores) != 8:
                 raise ValueError("expected eight posted scratch stores")
             if require_delayed_drain and (
@@ -132,18 +150,21 @@ def main():
     parser.add_argument("--width", type=int, choices=(4, 8), required=True)
     parser.add_argument("--offset", type=int, choices=(0, 4), default=0)
     parser.add_argument("--posted", action="store_true", help="expect the nested fixture with scratch stores")
+    parser.add_argument("--long-pair", action="store_true", help="expect the sixteen-instruction retry loop")
     parser.add_argument("--require-delayed-drain", action="store_true",
                         help="verify RAM shim write replies overlap the cold walk and precede LR retirement")
     args = parser.parse_args()
-    if args.require_delayed_drain and not args.posted:
-        parser.error("--require-delayed-drain needs --posted")
+    if (args.require_delayed_drain or args.long_pair) and not args.posted:
+        parser.error("--require-delayed-drain and --long-pair need --posted")
     try:
-        symbols = read_symbols(args.symbols.read_text(), posted=args.posted)
+        symbols = read_symbols(args.symbols.read_text(), posted=args.posted, long_pair=args.long_pair)
         lr, sc = check(args.log.read_text(), symbols, args.width, args.offset,
-                       posted=args.posted, require_delayed_drain=args.require_delayed_drain)
+                       posted=args.posted, long_pair=args.long_pair, require_delayed_drain=args.require_delayed_drain)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"NESTED-LRSC-TRACE-FAIL: {exc}\n")
     suffix = ", eight posted writes overlap the cold walk" if args.require_delayed_drain else ""
+    if args.long_pair:
+        suffix += ", eleven intervening instructions"
     print(f"NESTED-LRSC-TRACE-PASS: LR {lr} PTE reads, SC {sc} PTE reads{suffix}")
 
 

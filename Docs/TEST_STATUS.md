@@ -2964,8 +2964,14 @@ acknowledgements then arrive in order before LR retires. The handler
 checks the final SC value and all eight scratch words. The extended
 suite passes **19/19** on each RAM model, and the new ELF passes on
 pinned Sail. This exercises the cache, translation and RAM boundaries
-together under one schedule. It is not a proof that all legal
-constrained loops progress.
+together under one schedule. The `lrsc_long` variant also exercises a
+maximum-length, 16-instruction retry loop. It crosses a 64-byte
+instruction-cache block with eleven observed instructions between LR
+and SC. Both RAM models again show 15 PTE reads for each atomic
+instruction and a successful SC. The delayed run observes the same
+overlap with eight older stores, and the identical ELF passes pinned
+Sail. It is not a proof that all legal constrained loops progress.
+[Constrained LR/SC rules](https://docs.riscv.org/reference/isa/v20240411/unpriv/a-st-ext.html#_eventual_success_of_store_conditional_instructions).
 
 ```sh
 python3 tools/prove-discovery-controls.py lower guest-walk-progress build/control-proof/guest-walk-progress
@@ -2977,8 +2983,8 @@ make test-rv64-h-g-sv39x4 EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 \
 Pass the simulator trace and `riscv64-unknown-elf-nm` output for the
 same ELF to `tools/check_nested_lrsc.py`. Use `--width 4` for either
 word fixture, add `--offset 4` for `lrsc_whi`, or use `--width 8` for
-the doubleword fixture. For `lrsc_posted` add `--posted`. For the
-seed-177 delayed replay, also trace the physical byte offsets from
+the doubleword fixture. For `lrsc_posted` add `--posted`. For
+`lrsc_long` add `--posted --long-pair`. For the seed-177 delayed replay, also trace the physical byte offsets from
 `page_alt - 0x80000000` through that value plus 56 with
 `+RAM_SHIM_TRACE0_LO` and `+RAM_SHIM_TRACE0_HI`, and add
 `--require-delayed-drain` to the checker.
