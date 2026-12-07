@@ -2947,6 +2947,26 @@ python3 tools/prove-discovery-controls.py prove dcache-ptw-read build/control-pr
 
 ##### Cold two-stage LR/SC translation
 
+The `translated-atomic-cache` proof composes the live MemUnit and the
+512-line, 64-byte write-through D-cache. Starting from reset with one
+aligned LR.D or SC.D, it checks that an implicit PTE read and the later
+explicit atomic transaction cannot consume each other's responses. It
+checks the translated address, atomic operation and ordering bits, SC
+payload and byte enables, and delivery of the endpoint's reply once.
+The bounded service model accepts a held request by its fourth offer
+cycle and replies by its fourth pending cycle. Under those conditions
+the transaction completes before the harness's 92-live-cycle deadline.
+Reachability checks exercise a cacheable PTE miss followed by LR and an
+ordered noncacheable PTE read followed by SC, with backpressure in both.
+
+The scope excludes the page walker itself. The harness supplies one
+successful page-table read and a translation to the upper 64 MiB of
+the 128 MiB RAM aperture, with PMP permitting access. Cache-array
+reads are symbolic. This proves transport, not PTE interpretation,
+LR/SC reservation semantics, or eventual success for every constrained
+loop. The live walker, backend acceptance and store-buffer contention
+have separate checks.
+
 `guest-walk-progress` proves progress in the live nested Sv39/Sv39x4
 walker and both child page-table walkers. It proves a finite rank
 decreases at every step except while waiting for a memory request or
@@ -2986,6 +3006,8 @@ Sail. It is not a proof that all legal constrained loops progress.
 [Constrained LR/SC rules](https://docs.riscv.org/reference/isa/v20240411/unpriv/a-st-ext.html#_eventual_success_of_store_conditional_instructions).
 
 ```sh
+python3 tools/prove-discovery-controls.py lower translated-atomic-cache build/control-proof/translated-atomic-cache
+python3 tools/prove-discovery-controls.py prove translated-atomic-cache build/control-proof/translated-atomic-cache
 python3 tools/prove-discovery-controls.py lower guest-walk-progress build/control-proof/guest-walk-progress
 python3 tools/prove-discovery-controls.py prove guest-walk-progress build/control-proof/guest-walk-progress
 make test-rv64-h-g-sv39x4 EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 \
@@ -3368,8 +3390,13 @@ The ISA and profile requirements are distinct from the raw ACT4 result.
 After the MXR change, a rebuild with the same discovery configuration
 replayed all 3,224 pinned ACT4 ELFs. Their SHA-256 hashes and verdicts
 matched the prior run case by case: 3,223 pass and the same VS WFI case
-fails. No test was skipped or relabeled. Earlier Linux/KVM results
-remain evidence for the previous RTL, not the fixed executable.
+fails. No test was skipped or relabeled. The separate outcome-aware VS
+WFI fixture also passes on the post-MXR executable and on pinned Sail
+under both modeled wait policies. This does not change the ACT4 result.
+Fresh standalone Linux RVV replay and all 61 Linux Supm userspace cases
+pass on the post-MXR normal executable and again on the separately
+identified `-O3` simulator build. The earlier completed KVM guest run
+belongs to the previous RTL.
 [Privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html),
 [RVA23 v1.0](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 and [MXR clarification](https://github.com/riscv/riscv-isa-manual/pull/1543).

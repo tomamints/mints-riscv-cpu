@@ -92,6 +92,30 @@ class FormalLoweringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "request mux"):
                 PROOFS["lrsc_progress"]()
 
+    def test_translated_atomic_cache_uses_live_owner_logic(self):
+        lowered = PROOFS["translated_atomic_cache"]()
+        for retained in (
+            "assign test_ptw_rvalid = translation_mem_rvalid;",
+            "assign translation_mem_rvalid = membus.rvalid && mem_owner == MemOwnerTranslation;",
+            "assign data_mem_rvalid = membus.rvalid && mem_owner == MemOwnerData;",
+            "store_buffer_drain_urgent",
+        ):
+            self.assertIn(retained, lowered)
+        self.assertNotIn("data_translation translation (", lowered)
+
+    def test_translated_atomic_cache_rejects_unmapped_ptw_port(self):
+        original = Path.read_text
+
+        def changed(path, *args, **kwargs):
+            data = original(path, *args, **kwargs)
+            return (data.replace(".ptw_mem_rvalid(translation_mem_rvalid)",
+                                 ".ptw_mem_rvalid(wrapped(translation_mem_rvalid))")
+                    if path.name == "memunit.sv" else data)
+
+        with patch.object(Path, "read_text", changed):
+            with self.assertRaisesRegex(ValueError, "connection for ptw_mem_rvalid"):
+                PROOFS["translated_atomic_cache"]()
+
     def test_changed_production_hold_wiring_is_rejected(self):
         original = Path.read_text
 

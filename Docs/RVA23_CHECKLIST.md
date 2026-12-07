@@ -250,7 +250,10 @@ ordering or forward-progress case.
    qualifying RAM PMA and LR/SC progress argument through the cache and
    translation paths, including mappings and acceptance at each upstream cut. The normal
    RAM backend timing and urgent I/D/DMA RAM service now have
-   separate [proofs][lrsc-progress]. Close the Zkt/Zvkt timing argument across the applicable frontend,
+   separate [proofs][lrsc-progress]. A [composed MemUnit/D-cache proof][translated-atomic-cache]
+   connects the PTE and atomic request and reply paths under bounded backend
+   service. It does not establish reservation success or progress for all
+   compliant loops. Close the Zkt/Zvkt timing argument across the applicable frontend,
    execution and writeback controls. The connected scalar and vector
    proofs span ID admission through retirement under shared external
    stalls and redirects. The explicit vector carry/borrow/merge operand is checked
@@ -263,6 +266,7 @@ ordering or forward-progress case.
    manifest with the release. Distinguish project validation evidence from
    any separate RISC-V certification result.
 
+[translated-atomic-cache]: TEST_STATUS.md#cold-two-stage-lrsc-translation
 [qualification-followup]: TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix
 [wfi-testplan]: https://github.com/riscv/riscv-arch-test/blob/8885b81f0ec407feed6e17ec17da5f8728429357/testplans/priv/InterruptsS.yaml
 [wfi-tracking]: https://github.com/riscv/riscv-arch-test/issues/2511

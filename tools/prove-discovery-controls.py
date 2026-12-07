@@ -715,6 +715,52 @@ def dcache_ptw_read():
                            "    output logic invariant, saw_drain, saw_hit, saw_miss, saw_uncached")
 
 
+def translated_atomic_cache():
+    src = (ROOT / "src/memunit.sv").read_text()
+    match = re.findall(r"(?s)\bdata_translation translation \([^;]+;", src)
+    if len(match) != 1:
+        raise ValueError("Expected one live data translation instance")
+    wiring = match[0]
+
+    def connection(name, *, output=False):
+        expression = r"[^()\n]+" if output else r"[A-Za-z_]\w*"
+        found = re.findall(rf"\.{re.escape(name)}\(\s*({expression})\s*\)", wiring)
+        if len(found) != 1:
+            raise ValueError(f"Expected one live data translation connection for {name}")
+        return found[0]
+
+    # Replace only the address-translation engine. Preserve the unmodified
+    # MemUnit FSM, physical PMP/PMA check, arbitration and owner register.
+    inputs = {
+        "req_ready": "test_req_ready", "rsp_valid": "test_rsp_valid",
+        "rsp_pa": "test_pa", "rsp_pbmt": "PBMT_PMA",
+        "rsp_fault": "1'b0", "rsp_fault_detail": "SV39_FAULT_NONE",
+        "rsp_fault_cause": "CsrCause'(0)", "rsp_fault_value": "'0",
+        "rsp_fault_gpa_shift": "'0", "rsp_fault_inst": "'0",
+        "ptw_mem_valid": "test_ptw_offer", "ptw_mem_addr": "test_ptw_pa", "ptw_mem_pbmt": "test_ptw_pbmt",
+    }
+    outputs = {
+        "test_req_valid": "req_valid", "test_rsp_ready": "rsp_ready",
+        "test_ptw_ready": "ptw_mem_ready", "test_ptw_rvalid": "ptw_mem_rvalid", "test_ptw_rdata": "ptw_mem_rdata",
+    }
+    glue = [f"assign {connection(port)} = {signal};" for port, signal in inputs.items()]
+    glue += [f"assign {signal} = {connection(port, output=True)};" for signal, port in outputs.items()]
+    src = once(src, wiring, "\n    ".join(glue))
+    src = observe_module(src, "memunit (", "core_data_if.master membus",
+                         """    input logic test_req_ready, test_rsp_valid, test_ptw_offer,
+    input Addr test_pa, test_ptw_pa,
+    input Pbmt test_ptw_pbmt,
+    output logic test_req_valid, test_rsp_ready, test_ptw_ready, test_ptw_rvalid,
+    output UIntX test_ptw_rdata""", "")
+    # Use the same array-data cut as the separate D-cache proof.
+    # Store/fill counters, queue payload, priority and routing remain live.
+    cache = observe_module(dcache_storage_cut(), "dcache #(", "output logic flush_busy",
+                           """    input logic [7:0] cut_flags,
+    input logic [3:0][63:0] cut_tags,
+    input logic [2:0][63:0] cut_data""", "")
+    return src + "\n" + cache
+
+
 def guest_walk_progress():
     ptw = observe_module(
         (ROOT / "src/sv39_ptw.sv").read_text(), "sv39_ptw #(", "output logic perf_state_done",
@@ -764,7 +810,8 @@ def lower(args, top, observed, inputs):
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
     if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract",
-               "dcache_atomic_contract", "dcache_ptw_read_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
+               "dcache_atomic_contract", "dcache_ptw_read_contract", "translated_atomic_cache_contract",
+               "urgent_ram_service_contract", "sim_ram_service_contract"):
         interfaces = ["membus_if.sv"]
         if top not in ("ram_arbiter_contract", "urgent_ram_service_contract", "sim_ram_service_contract"):
             interfaces.append("core_data_if.sv")
@@ -780,14 +827,17 @@ def lower(args, top, observed, inputs):
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
     if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
                "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract",
-               "dcache_ptw_read_contract"):
+               "dcache_ptw_read_contract", "translated_atomic_cache_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
-    if top in ("dcache_atomic_contract", "dcache_ptw_read_contract"):
+    if top in ("dcache_atomic_contract", "dcache_ptw_read_contract", "translated_atomic_cache_contract"):
         flags += ["-DSVCPU_EXPERIMENTAL_SVPBMT=1", "-DSVCPU_EXPERIMENTAL_ZICBOM=1"]
+    if top == "translated_atomic_cache_contract":
+        flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in ("H_G_SV39X4", "H_VMEM", "CMO", "ZICCLSM")]
     if top == "guest_walk_progress_contract":
         flags += [f"-DSVCPU_EXPERIMENTAL_{name}=1" for name in ("H_VMEM", "SVPBMT", "SVNAPOT")]
     if top in ("vector_timing_contract", "scalar_issue_contract", "vector_handoff_contract",
-               "vector_pipeline_contract", "scalar_pipeline_contract", "scalar_ex_redirect_contract"):
+               "vector_pipeline_contract", "scalar_pipeline_contract", "scalar_ex_redirect_contract",
+               "translated_atomic_cache_contract"):
         flags += [f"-DSVCPU_EXPERIMENTAL_VECTOR_{name}=1" for name in ("CFG", "INT", "LDST", "FP")]
         # Express the existing file-scope import inside the package as well
         # for sv2v's package-function type lookup.
@@ -882,7 +932,41 @@ def prove_urgent_ram_service(args, top):
     print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; inductive RAM service and both covers")
 
 
+
+def transport_lower_aig(args, top, port, other_outputs, name):
+    lower_aig = (
+        f"read_verilog -formal -noautowire design.v; hierarchy -top {top}; "
+        f"delete -output {' '.join(f'{top}/o:{p}' for p in other_outputs)}; "
+        "proc; flatten; "
+        f"select -assert-count 1 {top}/o:*; select -assert-count 1 {top}/o:{port}; "
+        "async2sync; memory_map; opt -full; techmap; opt -full; "
+        f"abc -g AND; dffunmap; aigmap; opt_clean; write_aiger -zinit -symbols {name}.aig"
+    )
+    run_check(args, name + "-aig", [args.yosys, "-p", lower_aig])
+
+
+def cover_translated_atomic_cache(args, top):
+    covers = ("saw_cached_lr", "saw_ordered_sc")
+    for event in covers:
+        others = ("bad", *(x for x in covers if x != event))
+        label = "cover-" + event
+        transport_lower_aig(args, top, event, others, label)
+        run_check(args, label, [args.abc, "-c", f"read_aiger {label}.aig; bmc3 -F 30 -T 90"],
+                  ("Output 0 of miter", "was asserted in frame"), timeout=100)
+
+
+def prove_translated_atomic_cache(args, top):
+    transport_lower_aig(args, top, "bad", ("saw_cached_lr", "saw_ordered_sc"), "transport")
+    run_check(args, "transport", [args.abc, "-c", "read_aiger transport.aig; pdr -v -T 540"],
+              ("Verification of invariant with", "Property proved."), timeout=570)
+    cover_translated_atomic_cache(args, top)
+    print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; composed PTE and atomic transport")
+
+
 def prove(args, top, witness, bound):
+    if top == "translated_atomic_cache_contract":
+        prove_translated_atomic_cache(args, top)
+        return
     if top == "scalar_pipeline_contract":
         covers = ("saw_backpressure", "saw_distinct_retire", "saw_multiply")
         run_sat(args, top, "induction",
@@ -1040,7 +1124,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "dcache-ptw-read", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -1080,6 +1164,9 @@ def main():
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
+    elif args.design == "translated-atomic-cache":
+        config = ("translated_atomic_cache_contract", translated_atomic_cache,
+                  ("src/eei.sv", "src/corectrl.sv", "src/pmp_checker.sv"), None, 0)
     elif args.design == "dcache-ptw-read":
         config = ("dcache_ptw_read_contract", dcache_ptw_read, ("src/eei.sv",), None, 0)
     elif args.design == "sim-ram-service":
