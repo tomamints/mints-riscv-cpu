@@ -2049,6 +2049,8 @@ The latter two cover carry across the low 32 bits and addition modulo
 2^64. The VS `time` read must lie between two HS physical-time reads
 after applying the same offset. Each ELF also exercises compare-driven
 VS interrupt delivery and the hypervisor counter and environment gates.
+It also clears the compare and software-injection sources in both orders
+and checks that `hip.VSTIP` remains set until the last source is cleared.
 All three pass on the post-MXR discovery build with normal RAM and again
 with seed-177 delayed RAM. The identical ELFs pass pinned Sail 0.16.
 This does not cover every interrupt ordering or offset change in flight.

@@ -167,7 +167,44 @@ done:
     csrr t0, hip
     andi t0, t0, VSTIP
     bne t0, t1, fail
+    /* Observe the hardware source first, with no injection masking it. */
     csrc hvip, t1
+7:  csrr t0, hip
+    andi t0, t0, VSTIP
+    bnez t0, 7b
+    csrw VSTIMECMP, zero
+8:  csrr t0, hip
+    andi t0, t0, VSTIP
+    beqz t0, 8b
+    /* With both sources set, moving compare into the future must not
+       undo the injection. Clearing the last source must lower HIP. */
+    csrs hvip, t1
+    li t0, -1
+    csrw VSTIMECMP, t0
+    csrr t0, hip
+    andi t0, t0, VSTIP
+    bne t0, t1, fail
+    csrc hvip, t1
+4:  csrr t0, hip
+    andi t0, t0, VSTIP
+    bnez t0, 4b
+
+    /* In the opposite order, removing injection must leave the live
+       compare interrupt pending. */
+    csrw VSTIMECMP, zero
+5:  csrr t0, hip
+    andi t0, t0, VSTIP
+    beqz t0, 5b
+    csrs hvip, t1
+    csrc hvip, t1
+    csrr t0, hip
+    andi t0, t0, VSTIP
+    bne t0, t1, fail
+    li t0, -1
+    csrw VSTIMECMP, t0
+6:  csrr t0, hip
+    andi t0, t0, VSTIP
+    bnez t0, 6b
     li a0, 1
     j report
 
