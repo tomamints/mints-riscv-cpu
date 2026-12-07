@@ -809,7 +809,7 @@ def lower(args, top, observed, inputs):
     obs_path = args.out / "observed.sv"
     obs_path.write_text(observed())
     source_files = [str(ROOT / f) for f in inputs]
-    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract",
+    if top in ("ram_arbiter_contract", "zaamo_bus_contract", "lrsc_reservation_contract", "lrsc_progress_contract", "lrsc_retry_contract",
                "dcache_atomic_contract", "dcache_ptw_read_contract", "translated_atomic_cache_contract",
                "urgent_ram_service_contract", "sim_ram_service_contract"):
         interfaces = ["membus_if.sv"]
@@ -825,7 +825,7 @@ def lower(args, top, observed, inputs):
             interface.write_text(re.sub(r",(?=\s*\);)", "", source) + "\n")
             source_files.append(str(interface))
     flags = ["-DSYNTHESIS=1", "-DSVCPU_CACHE_BLOCK_BYTES=64", "-DSVCPU_EXPERIMENTAL_ZAWRS=1"]
-    if top in ("lrsc_progress_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
+    if top in ("lrsc_progress_contract", "lrsc_retry_contract", "discovery_ram_map_contract", "dcache_atomic_contract",
                "guest_walk_progress_contract", "urgent_ram_service_contract", "sim_ram_service_contract",
                "dcache_ptw_read_contract", "translated_atomic_cache_contract"):
         flags += ["-DSVCPU_RAM_SIZE_BYTES=134217728"]
@@ -945,14 +945,26 @@ def transport_lower_aig(args, top, port, other_outputs, name):
     run_check(args, name + "-aig", [args.yosys, "-p", lower_aig])
 
 
-def cover_translated_atomic_cache(args, top):
-    covers = ("saw_cached_lr", "saw_ordered_sc")
+def transport_cover(args, top, covers, frame_limit):
     for event in covers:
         others = ("bad", *(x for x in covers if x != event))
         label = "cover-" + event
         transport_lower_aig(args, top, event, others, label)
-        run_check(args, label, [args.abc, "-c", f"read_aiger {label}.aig; bmc3 -F 30 -T 90"],
+        run_check(args, label, [args.abc, "-c", f"read_aiger {label}.aig; bmc3 -F {frame_limit} -T 90"],
                   ("Output 0 of miter", "was asserted in frame"), timeout=100)
+
+
+def cover_translated_atomic_cache(args, top):
+    transport_cover(args, top, ("saw_cached_lr", "saw_ordered_sc"), 30)
+
+
+def prove_lrsc_retry(args, top):
+    covers = ("saw_retry", "saw_first_try")
+    transport_lower_aig(args, top, "bad", covers, "retry")
+    run_check(args, "retry", [args.abc, "-c", "read_aiger retry.aig; pdr -v -T 540"],
+              ("Verification of invariant with", "Property proved."), timeout=570)
+    transport_cover(args, top, covers, 42)
+    print(f"DISCOVERY_CONTROL_PROOF_PASS: {top}; overlap failure, retry success and quiet control")
 
 
 def prove_translated_atomic_cache(args, top):
@@ -964,6 +976,9 @@ def prove_translated_atomic_cache(args, top):
 
 
 def prove(args, top, witness, bound):
+    if top == "lrsc_retry_contract":
+        prove_lrsc_retry(args, top)
+        return
     if top == "translated_atomic_cache_contract":
         prove_translated_atomic_cache(args, top)
         return
@@ -1124,7 +1139,7 @@ def prove(args, top, witness, bound):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("lower", "prove"))
-    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
+    parser.add_argument("design", choices=("multiply", "arbiter", "vector", "vector-handoff", "vector-pipeline", "scalar-issue", "scalar-retire", "scalar-ex-redirect", "scalar-pipeline", "ram-lanes", "aligned-fetch", "ram-map", "zaamo", "lrsc", "lrsc-progress", "lrsc-retry", "dcache-atomic", "dcache-ptw-read", "translated-atomic-cache", "guest-walk-progress", "urgent-ram-service", "sim-ram-service"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--sv2v", default="sv2v")
     parser.add_argument("--yosys", default="yosys")
@@ -1162,6 +1177,8 @@ def main():
         config = ("zaamo_bus_contract", zaamo, ("src/eei.sv",), "saw_protected_write", 10)
     elif args.design == "lrsc":
         config = ("lrsc_reservation_contract", lrsc, ("src/eei.sv",), "saw_preserve_and_clear", 12)
+    elif args.design == "lrsc-retry":
+        config = ("lrsc_retry_contract", lrsc_progress, ("src/eei.sv",), None, 0)
     elif args.design == "dcache-atomic":
         config = ("dcache_atomic_contract", dcache_atomic, ("src/eei.sv",), None, 0)
     elif args.design == "translated-atomic-cache":

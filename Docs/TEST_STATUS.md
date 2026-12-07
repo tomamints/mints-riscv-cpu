@@ -2817,6 +2817,55 @@ The generated AIG, invariant result and both cover logs stay in the
 output directory. In a negative control, shortening only the checker
 deadline to two clocks produced a reachable failure.
 
+##### Recovery after a finite overlapping DMA write
+
+The `lrsc-retry` proof uses the same live atomic unit, I/D response owner,
+MMIO RAM route and CPU/DMA arbiter. The checker allows one actual
+overlapping DMA write after the first LR reply. The first SC must then
+fail without issuing a RAM write. The next LR must observe the DMA
+value, and its SC must succeed with exactly one RAM write, preserving
+bytes outside the requested word. A control run without overlapping
+DMA must succeed on its first SC. Both paths leave the reservation
+cleared. The address is symbolic across all 128 MiB of main RAM,
+and the model admits a low or high word lane or a doubleword.
+
+The proof checks a per-phase deadline, not a measured latency. It
+assumes the four-cycle RAM acceptance and four-cycle response contract,
+no reset or reservation clear during the sequence, and a fixture
+window without new instruction offers while the single overlapping
+write is pending. Otherwise, fetches and non-overlapping DMA requests
+can contend. Positive covers reach high-lane retry and doubleword
+first success with observed contention and stalls. The harness does
+not prove forward progress under unlimited overlapping DMA, include
+the CPU pipeline or page walker, or cover every constrained program.
+
+A separate full-CPU test starts a finite DMA burst before an actual
+16-instruction constrained loop. The loop cannot pass unless it retries
+a failed SC and preserves the other word lane. The six fixtures cross
+doubleword, low word and high word with Bare and active VS plus
+Sv39x4 mappings. The guest uses a virtual alias and invalidates its VS
+translation before each attempt. Each fixture passes on the post-MXR
+normal simulator and again with seed-177 delayed RAM. The delayed RAM
+trace independently confirms the only target-beat write during the
+failed attempt was the DMA write. The retry reads that value and
+performs one CPU write at the correct physical address and mask.
+
+```sh
+python3 tools/prove-discovery-controls.py lower lrsc-retry build/control-proof/lrsc-retry
+python3 tools/prove-discovery-controls.py prove lrsc-retry build/control-proof/lrsc-retry
+make test-rv64-lrsc-dma-retry EXPERIMENTAL_RVA23_DISCOVERY=1 \
+  DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+For the write-trace check, build with `RAM_LATENCY_SHIM=1`, enable
+`+TRACE_RETIRE` and set `+RAM_SHIM_TRACE0_LO` and
+`+RAM_SHIM_TRACE0_HI` to the byte offsets of `dma_destination` and
+`dma_destination + 127` relative to `0x80000000`. Run
+`python3 tools/check_lrsc_dma_retry_trace.py WIDTH SYMBOLS TRACE`
+with the ELF's `nm -n` output. Use width 0 for doubleword, 1 for the
+low word and 2 for the high word. Add `--guest` for the VS alias.
+See the [architectural progress rule](https://docs.riscv.org/reference/isa/v20240411/unpriv/a-st-ext.html#_eventual_success_of_store_conditional_instructions).
+
 The `urgent-ram-service` proof checks the original I/D selector, response
 owner, MMIO RAM route and RAM arbiter. A held urgent data read or write
 offered anywhere in the symbolic RAM aperture receives its own reply

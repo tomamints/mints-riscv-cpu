@@ -647,6 +647,26 @@ test-rv64-ssccptr: $(SIM) bootrom-build build-rv64-ssccptr-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-ssccptr --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-ssccptr -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-lrsc-dma-retry-tests test-rv64-lrsc-dma-retry
+build-rv64-lrsc-dma-retry-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-lrsc-dma-retry
+	set -e; for guest in 0 1; do for width in 0 1 2; do \
+		elf=$(TEST_BUILD_DIR)/rv64-lrsc-dma-retry/guest-$$guest-width-$$width.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_GUEST=$$guest -DTEST_WIDTH=$$width -T tb/sw/directed/rv64_arch.ld \
+			tb/sw/directed/rv64_lrsc_dma_retry.S -o "$$elf"; \
+		set -- $$($(RISCV_PREFIX)nm -n "$$elf" | awk '$$3 ~ /^loop_(lr|end)$$/ {print $$1}'); \
+		test "$$#" = 2 && test "$$((0x$$2 - 0x$$1))" = 64 || \
+			{ echo "Expected sixteen linked instructions in $$elf"; exit 1; }; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done; done
+
+test-rv64-lrsc-dma-retry: $(SIM) bootrom-build build-rv64-lrsc-dma-retry-tests
+	test "$(EXPERIMENTAL_H_G_SV39X4):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-lrsc-dma-retry --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-lrsc-dma-retry -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 # VS-stage paging fixtures with G-stage Bare.
 .PHONY: build-rv64-h-vs-sv39-tests
 build-rv64-h-vs-sv39-tests:
