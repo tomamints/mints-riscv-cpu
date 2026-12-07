@@ -270,8 +270,10 @@ ordering or forward-progress case.
    stalls and redirects. A separate [full-CPU timing replay][live-register-timing]
    exercises adjacent register producers and consumers, including a
    vector comparison writing `v0` for a data-dependent merge. The
-   replay is sampled evidence. An inductive miter complements it for
-   one live-register vector sequence, not the full CPU.
+   replay is sampled evidence. The [public index edge
+   replay][public-index-edges] extends it for gather and slide.
+   An inductive miter complements the replay for one live-register
+   vector sequence, not the full CPU.
    Audit Supervisor 1.13 and all Sha components against the implemented CSR, trap, interrupt and translation behavior,
    with directed tests for applicable cases missing from the selected suites.
 4. **Publish a bounded claim only after those checks close.** Update the
@@ -282,6 +284,7 @@ ordering or forward-progress case.
 
 [vector-alignment]: TEST_STATUS.md#discovery-vector-element-alignment
 [guest-wfi-matrix]: TEST_STATUS.md#guest-wfi-controls-and-act4-disposition
+[public-index-edges]: TEST_STATUS.md#public-gather-and-slide-index-edges
 [live-register-timing]: TEST_STATUS.md#live-register-producerconsumer-timing
 [post-mxr-replay]: TEST_STATUS.md#privileged-113-delta-review
 [translated-atomic-cache]: TEST_STATUS.md#cold-two-stage-lrsc-translation

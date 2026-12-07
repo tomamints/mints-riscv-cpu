@@ -2833,6 +2833,22 @@ python3 tools/prove-discovery-controls.py lower vector-register-chain build/cont
 python3 tools/prove-discovery-controls.py prove vector-register-chain build/control-proof/vector-register-chain
 ```
 
+##### Public gather and slide index edges
+
+`replay-zvkt-matrix.py --public-edges` varies vector data while
+sharing public gather indices and slide offsets between both runs.
+It exercises in-range elements, the final valid index, out-of-range
+indices, and maximum encodable indices. Across 22 geometries, the
+vector-alignment candidate matches **3,328/3,328** target timing pairs
+per RAM model, including normal and seed-177 delayed RAM. The stage
+and register-chain timing replays pass on the same two builds. The
+result tests independence from data at these public indices, not
+independence from the indices themselves or all code paths.
+
+```sh
+python3 tools/replay-zvkt-matrix.py SIM BOOTROM OUTPUT_DIR --public-edges
+```
+
 #### Constrained LR/SC progress across the simulation RAM path
 
 The `lrsc-progress` harness uses the production atomic unit, the I/D
