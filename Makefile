@@ -630,6 +630,23 @@ test-rv64-svnapot: $(SIM) bootrom-build build-rv64-svnapot-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-svnapot --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-svnapot -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-ssccptr-tests test-rv64-ssccptr
+build-rv64-ssccptr-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-ssccptr
+	set -e; for rotation in 0 1 2; do \
+		elf=$(TEST_BUILD_DIR)/rv64-ssccptr/rotation-$$rotation.elf; \
+		$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_TABLE_ROTATION=$$rotation -T tb/sw/directed/rv64_arch.ld \
+			tb/sw/directed/rv64_ssccptr_tables.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-ssccptr: $(SIM) bootrom-build build-rv64-ssccptr-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-ssccptr --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-ssccptr -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 # VS-stage paging fixtures with G-stage Bare.
 .PHONY: build-rv64-h-vs-sv39-tests
 build-rv64-h-vs-sv39-tests:

@@ -83,7 +83,7 @@ for which a related facility exists but the profile guarantee is unproven.
 | Ssu64xl | Present | `sstatus.UXL` exposes 64-bit UXLEN, as used by the Linux userspace |
 | Sscounterenw | Present for tested counters | Directed checks cover `cycle`, `time`, and `instret` with HPM off and programmable-counter access with HPM on |
 | Ss1p13 | Audit | A separate [Supervisor 1.13 and Sha probe](TEST_STATUS.md#supervisor-113-scope) passes 93/93 selected ACT4 files with the reference modeling the same VMID width. The default target still declares supervisor 1.12 |
-| Svinval, Svnapot | Experimental | SINVAL.VMA uses the conservative full TLB flush path. Legal 64 KiB NAPOT leaves are installed one 4 KiB slice at a time. ACT4 checks translation, reserved PTEs and S-mode TVM behavior |
+| Svinval, Svnapot | Experimental | SINVAL.VMA uses the conservative full TLB flush path. [Svnapot tests](TEST_STATUS.md#svnapot-contiguous-range-and-remap) verify fetch, load, store and remap in all 16 slices of a 64 KiB region in HS, VS and G-stage. ACT4 also checks reserved PTEs |
 | Svpbmt | Experimental | Single-stage Sv39 carries PBMT through both TLBs. NC and I/O mappings bypass the caches, and I/O fetch waits for older operations. The integrated Svpbmt build passes 800/803 ACT4 cases. See [Svpbmt validation](TEST_STATUS.md#experimental-svpbmt) |
 | Sstc | Experimental | S-mode programs `stimecmp` directly, with STCE and TM gating. The legacy machine-managed timer path remains available when STCE is clear |
 | Sscofpmf | Experimental | Programmable counters support host/guest mode filters, sticky overflow, `scountovf`, and M/S overflow interrupt delivery. See [host counter tests](TEST_STATUS.md#experimental-hardware-performance-counters) and [guest counter tests](TEST_STATUS.md#guest-performance-counters) |
@@ -100,12 +100,13 @@ ties selected architectural advertisement and Linux DT capabilities to
 an explicit simulator configuration. It does not change the original
 integration flags, default build or validated DE0-CV profile.
 
-The latest [qualification replay](TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix)
-records **3,223/3,224** upstream ACT4 cases with no case left unrun on
+The latest [qualification replay](TEST_STATUS.md#privileged-113-delta-review)
+records **3,223/3,224** pinned upstream ACT4 cases with none unrun on
 the IRQ test build. The raw VS WFI failure remains recorded. The matching
-normal build passed Linux/RVV, all 61 Supm userspace tests and a full
-Linux KVM guest boot through the BusyBox test. Separate
-[timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
+normal build passed Linux/RVV and all 61 Supm userspace tests. The
+[completed Linux KVM guest boot](TEST_STATUS.md#rva23-qualification-after-the-hedeleg-fix)
+through BusyBox applies to the earlier post-`hedeleg` build.
+Separate [timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
 cover 22 vector geometries, guest RAM atomics and software-managed CPU/DMA
 buffer handoff. These results do not establish general PMA, Zkt/Zvkt or
 complete Supervisor 1.13/Sha behavior.

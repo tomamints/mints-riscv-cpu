@@ -3488,6 +3488,38 @@ upstream dependency of Za64rs, with no separate executable selected.
 ACT4_PROFILE=rv64pma bash tools/run-act4.sh
 ```
 
+#### Ssccptr at the edge of discovery RAM
+
+The candidate's qualifying cacheable main memory for this check is the
+128 MiB simulator RAM aperture, `0x80000000` through `0x87ffffff`.
+Three new Sv39 fixtures rotate the root, middle and leaf page tables
+through a low page, the midpoint and the last page of that RAM window.
+The translation reads the last PTE slot of each table, including
+the final eight-byte word of RAM when each level occupies the last
+page. The fixtures verify a load, instruction fetch and store through
+the same mapping, and read back the store at its physical destination.
+
+All three pass on the post-MXR discovery simulator with normal RAM and
+seed-177 delayed RAM. Sail 0.16 also agrees on all three identical ELFs.
+This checks boundary address and level selection, not every page-table
+location, and does not qualify MMIO or the FPGA memory map. See the
+[profile requirement](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html#_rva23s64_mandatory_extensions).
+
+```sh
+make test-rv64-ssccptr EXPERIMENTAL_RVA23_DISCOVERY=1 \
+  DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+For either the Svnapot or Ssccptr ELF set, replay the reference with the
+same generated `sail.json` used by the discovery certificate tests.
+The checker requires a single successful `tohost` write rather than
+inferring a pass from Sail's exit status.
+
+```sh
+python3 tools/act4/check_fixture_tohost.py PATH_TO_SAIL_JSON NEW_OUTPUT_DIR \
+  build/test/rv64-ssccptr/*.elf
+```
+
 The [independent-DMA UVM tests](#aligned-fetch-and-amo-with-an-independent-dma-agent)
 exercise selected concurrent cases outside that upstream fixture. Neither
 fixture proves LR/SC progress under all allowed contention, a general

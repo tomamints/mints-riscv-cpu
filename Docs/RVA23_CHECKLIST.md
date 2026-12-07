@@ -124,7 +124,7 @@ contention.
 | Svbare | [Repeated Bare/Sv39 transitions select the expected data and instruction locations without changing tables][trap-modes] | Keep the functional transition tests with the supported translation modes. |
 | Sv39 | Candidate nested translation probes and Linux. [All three Sv39 leaf sizes][leaf-sizes] pass HS fetch/load plus 4 KiB and 2 MiB remaps | Broaden the cross-product of legal permissions, fault classes and maintenance paths in HS and VS. |
 | Svade | Supervisor ACT4, plus [13 matched HS/VS/G cases including implicit page-table reads][supervisor-contracts] | Retain the no-hardware-update and software-retry checks when adding other page modes or backends. |
-| Ssccptr | ACT4 hardware walk case and sampled root page tables at four main-memory locations | Document the qualifying region contract and retain the multi-location checks. |
+| Ssccptr | ACT4 hardware-walk case and [Sv39 table-level rotation](TEST_STATUS.md#ssccptr-at-the-edge-of-discovery-ram), including the final word of the qualifying 128 MiB RAM window, matched Sail | Retain boundary and table-level checks when changing address decode or walk service. |
 | Sstvecd | Linux, direct-base readback, and [actual HS traps at a four-byte-aligned Direct vector that is not eight-byte-aligned][supervisor-contracts] | Retain the runtime trap and readback checks for the advertised address range. |
 | Sstvala | Candidate ACT4 and original instruction-value checks, [matched HS page faults][supervisor-contracts], and [HS/U access-fault and misaligned-atomic addresses][trap-modes] | Retain exact PC and value checks, and review newly exposed fault classes when platform capabilities change. |
 | Sscounterenw | Matched ACT4, existing mode-specific reads and [independent write/set/clear of all four nonconstant HPM enable bits][pipeline-acceptance] | Keep coverage synchronized with the candidate's exposed HPM slots. |
@@ -208,7 +208,11 @@ one Sail-derived signature. A [separate architectural check][qualification-follo
 accepts either allowed outcome and rejects wrong exceptions, wrong fault
 values and missing completion. [Upstream test-plan tracking][wfi-tracking]
 also identifies the need to accept the legal outcomes. The local check
-does not replace the upstream verdict or record a waiver.
+does not replace the upstream verdict or record a waiver. A later
+targeted `InterruptsS` replay at upstream revision `cbde3200e60f`
+with the original Sail model configuration still recorded the same case
+as the only failure (**25/26**, none unrun). This is a slice, not a new
+full certificate run.
 
 The independent
 `make test-rv64-hedeleg EXPERIMENTAL_RVA23_DISCOVERY=1` regression checks
