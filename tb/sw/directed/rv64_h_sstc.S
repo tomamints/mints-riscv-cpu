@@ -6,7 +6,10 @@
 .equ STIMECMP, 0x14d
 .equ VSTIMECMP, 0x24d
 .equ STCE, 1 << 63
-.equ DELTA, 0x100000
+#ifndef TEST_TIME_DELTA
+#define TEST_TIME_DELTA 0x100000
+#endif
+.equ DELTA, TEST_TIME_DELTA
 .equ VSTIP, 64
 
 .macro expect reg, val
@@ -39,8 +42,6 @@ _start:
     csrw hcounteren, zero
     li t0, DELTA
     csrw htimedelta, t0
-    rdtime s1
-    add s1, s1, t0
     li t0, VSTIP
     csrw mideleg, t0
     csrw hideleg, t0
@@ -64,6 +65,11 @@ host:
     csrs hstatus, t0
     li t0, 0x100
     csrs sstatus, t0
+    /* HS reads physical time. The guest's first permitted time
+       read must fall inside the host bracket after adding DELTA. */
+    li t0, DELTA
+    rdtime s1
+    add s1, s1, t0
     sret
 
 guest:
@@ -78,9 +84,9 @@ guest:
     li t0, 32
     csrs sie, t0
     csrsi sstatus, 2
-    rdtime t0
-    bltu t0, s1, fail
-    addi t0, t0, 1024
+    rdtime s3
+    bltu s3, s1, fail
+    addi t0, s3, 1024
     csrw STIMECMP, t0
 guest_wait:
     beqz s2, guest_wait   /* The compare, not hvip injection, wakes us. */
@@ -136,6 +142,10 @@ counter_gate:
 
 done:
     expect t0, 10
+    rdtime t0
+    li t1, DELTA
+    add t0, t0, t1
+    bltu t0, s3, fail
     csrr t0, VSTIMECMP
     expect t0, -1
     /* HIP is a live view, not the injection register. Modifying its

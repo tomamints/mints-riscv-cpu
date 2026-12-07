@@ -714,16 +714,21 @@ test-rv64-cbo-dma: $(SIM) bootrom-build build-rv64-cbo-dma-tests
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-cbo-dma --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-cbo-dma -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
-.PHONY: test-rv64-h-sstc
-test-rv64-h-sstc: $(SIM) bootrom-build
-	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_SSTC)" = 1:1
+.PHONY: build-rv64-h-sstc-tests test-rv64-h-sstc
+build-rv64-h-sstc-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-h-sstc
-	$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-		-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) \
-		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_sstc.S \
-		-o $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf
-	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.bin
-	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.bin > $(TEST_BUILD_DIR)/rv64-h-sstc/vstimer.elf.bin.hex
+	set -e; for name in vstimer carry32 wrap64; do \
+		delta=0x100000; case $$name in carry32) delta=0xffffffff;; wrap64) delta=-1;; esac; \
+		elf=$(TEST_BUILD_DIR)/rv64-h-sstc/$$name.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+			-DEXPECT_STATEEN=$(EXPERIMENTAL_SHA_STATEEN) -DTEST_TIME_DELTA=$$delta \
+			-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_h_sstc.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done
+
+test-rv64-h-sstc: $(SIM) bootrom-build build-rv64-h-sstc-tests
+	test "$(EXPERIMENTAL_H_BARE):$(EXPERIMENTAL_SSTC)" = 1:1
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-h-sstc --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-h-sstc -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 

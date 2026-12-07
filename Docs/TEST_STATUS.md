@@ -2043,6 +2043,16 @@ regressions also pass **15/15** with RAM response latency of 3–12 cycles
 and up to 7 cycles of request backpressure (seed 23). The separate
 default RV64 directed build passes **24/24**.
 
+The later RVA23 discovery replay also runs the virtual timer with
+`htimedelta` set to `0x100000`, `0xffffffff` and `0xffffffffffffffff`.
+The latter two cover carry across the low 32 bits and addition modulo
+2^64. The VS `time` read must lie between two HS physical-time reads
+after applying the same offset. Each ELF also exercises compare-driven
+VS interrupt delivery and the hypervisor counter and environment gates.
+All three pass on the post-MXR discovery build with normal RAM and again
+with seed-177 delayed RAM. The identical ELFs pass pinned Sail 0.16.
+This does not cover every interrupt ordering or offset change in flight.
+
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 \
   make -j4 test-rv64-h-bare test-rv64-h-vs-sv39 test-rv64-h-g-sv39x4 \
