@@ -61,6 +61,18 @@ class VectorMatrixTests(unittest.TestCase):
         self.assertFalse(MATRIX["explicit_mask"]("vadd.vv v24,v8,v16,v0.t"))
         self.assertTrue(MATRIX["explicit_mask"]("vadc.vvm v24,v8,v16,v0"))
 
+    def test_public_index_edges_are_independent_of_data(self):
+        shape = (8, Fraction(8))
+        cases = list(MATRIX["shape_cases"](*shape, True))
+        self.assertNotIn("vrgatherei16.vv", {case[0].split()[0] for case in cases})
+        fixed = MATRIX["program"](*shape, cases, False, True)
+        varied = MATRIX["program"](*shape, cases, True, True)
+        self.assertIn("li a1,0xffffffffffffffff", fixed)
+        self.assertIn("vl8re8.v v16,(s9)", fixed)
+        self.assertEqual(fixed.split("public_index:", 1)[1], varied.split("public_index:", 1)[1])
+        self.assertNotEqual(fixed.split("source_a:", 1)[1], varied.split("source_a:", 1)[1])
+        self.assertEqual(MATRIX["index_pattern"](128, 8), (0, 127, 128, 255, 64))
+
     def test_matrix_requires_matching_traces_and_both_witnesses(self):
         def decode(lines):
             return self.SYMBOLS, MATRIX["decode"](lines, self.SYMBOLS, 1)

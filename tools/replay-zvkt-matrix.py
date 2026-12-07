@@ -26,6 +26,8 @@ GEOMETRIES = tuple((sew, ratio) for sew in (8, 16, 32, 64)
                    if ratio * 64 >= sew)
 POLICY = tuple(product(("tu", "ta"), ("mu", "ma")))
 RESTART = {"vadd.vv", "vand.vv", "vmul.vv"}
+PUBLIC_INDEX_FORMS = {"vrgather.vv", "vrgather.vx", "vrgatherei16.vv",
+                      "vslideup.vx", "vslidedown.vx"}
 STAGE = re.compile(r"\[TIMING_STAGE\] kind=(\w+) cycle=(\d+) pc=([0-9a-f]+)")
 CASE_SYMBOL = re.compile(r"(?:case|witness)_\d+")
 SEED = 137
@@ -46,15 +48,15 @@ def geometry_label(sew, lmul):
     return f"e{sew}-m{lmul.numerator}" if lmul >= 1 else f"e{sew}-mf{lmul.denominator}"
 
 
-def shape_cases(sew, lmul):
+def shape_cases(sew, lmul, public_edges=False):
     vlmax = int(128 * lmul / sew)
     ops = VECTOR_OPS(sew) + VECTOR_OPS(sew, True)
     check_vector_forms(sew, ops)
     for vl, (tail, mask) in product(sorted({0, 1, vlmax // 2, vlmax}), POLICY):
         for op in ops:
-            if legal_for_group(op, sew, lmul):
+            if legal_for_group(op, sew, lmul) and (not public_edges or op.split()[0] in PUBLIC_INDEX_FORMS):
                 yield op, vl, tail, mask, 0
-        if vl > 1:
+        if not public_edges and vl > 1:
             for op in ops:
                 if op.split()[0] in RESTART:
                     yield op, vl, tail, mask, 1
@@ -70,7 +72,12 @@ def explicit_mask(op):
     return name.startswith(("vadc.", "vsbc.", "vmadc.", "vmsbc.", "vmerge.")) and name.endswith("m")
 
 
-def program(sew, lmul, cases, varied):
+def index_pattern(vlmax, eew):
+    limit = (1 << eew) - 1
+    return (0, vlmax - 1, vlmax, limit, vlmax // 2)
+
+
+def program(sew, lmul, cases, varied, public_edges=False):
     lines = [
         ".option norvc", ".option norelax", '.section .text.init,"ax"',
         ".globl _start", "_start:", "la t0,failed", "csrw mtvec,t0",
@@ -84,6 +91,9 @@ def program(sew, lmul, cases, varied):
         "witness_0:", "vmv.x.s t2,v8", "witness_1:", "vmv.x.s t2,v16",
         "ld s1,0(s5)", "li a0,1",
     ]
+    if public_edges:
+        lines += ["la s9,public_index", "la s10,public_index16"]
+    vlmax = int(128 * lmul / sew)
     mask_loaded = None
     old_config = None
     for i, (op, vl, tail, mask, start) in enumerate(cases):
@@ -98,13 +108,22 @@ def program(sew, lmul, cases, varied):
         name = op.split()[0]
         gather = name in ("vrgather.vv", "vrgatherei16.vv")
         if gather:
-            # The index register is public, independent of the data inputs.
-            # Use an entire aligned group, including e8/m8 and EI16.
-            lines += vtype(16, Fraction(8), 64, "tu", "mu")
-            if name == "vrgather.vv":
-                lines += vtype(sew, lmul, int(128 * lmul / sew), "tu", "mu")
-            lines += ["vmv.v.i v16,0"] + vtype(sew, lmul, vl, tail, mask)
+            # The index register is public and identical in the two runs.
+            if public_edges:
+                base = "s9" if name == "vrgather.vv" else "s10"
+                lines += [f"vl8re8.v v16,({base})"]
+            else:
+                lines += vtype(16, Fraction(8), 64, "tu", "mu")
+                if name == "vrgather.vv":
+                    lines += vtype(sew, lmul, vlmax, "tu", "mu")
+                lines += ["vmv.v.i v16,0"] + vtype(sew, lmul, vl, tail, mask)
             op = op.replace(",v4", ",v16")
+        elif public_edges and name in PUBLIC_INDEX_FORMS:
+            controls = index_pattern(vlmax, 64)
+            # Rotate across the matrix so that it exercises all five
+            # controls. The fixed and varied programs use the same ones.
+            control = controls[(i // 2) % len(controls)]
+            lines += [f"li a1,0x{control:016x}"]
         if name.startswith("vfslide"):
             lines += [f"fmv.{'w' if sew == 32 else 'd'}.x fa0,s1"]
         if start:
@@ -124,6 +143,14 @@ def program(sew, lmul, cases, varied):
         words = (0x5555555555555555 for _ in range(size)) if label == "mask" else (
             rng.getrandbits(64) if varied else 0 for _ in range(size))
         lines.extend(f".dword 0x{x:016x}" for x in words)
+    if public_edges:
+        for label, eew in (("public_index", sew), ("public_index16", 16)):
+            lines.append(label + ":")
+            values = index_pattern(vlmax, eew)
+            raw = b"".join(values[i % len(values)].to_bytes(eew // 8, "little")
+                           for i in range(1024 // eew))
+            lines.extend(f".dword 0x{int.from_bytes(raw[i:i + 8], 'little'):016x}"
+                         for i in range(0, len(raw), 8))
     lines += ['.section .tohost,"aw"', ".balign 8", ".globl tohost", "tohost: .dword 0"]
     return "\n".join(lines) + "\n"
 
@@ -213,14 +240,14 @@ def run_geometry(args, geometry):
     out = args.output / name
     out.mkdir(parents=True, exist_ok=True)
     result = []
-    cases = list(shape_cases(sew, lmul))
+    cases = list(shape_cases(sew, lmul, args.public_edges))
     (out / "cases.json").write_text(json.dumps(cases, indent=2) + "\n")
     for i in range(0, len(cases), args.batch_size):
         batch = cases[i:i + args.batch_size]
         sub = out / f"batch-{i:05d}"
         sub.mkdir(exist_ok=True)
         try:
-            traces = [take_trace(args.simulator, args.rom, args.prefix, program(sew, lmul, batch, varied),
+            traces = [take_trace(args.simulator, args.rom, args.prefix, program(sew, lmul, batch, varied, args.public_edges),
                                  sub, label, args.sim_arg, len(batch))
                       for varied, label in ((False, "fixed"), (True, "varied"))]
             check_pair(*traces)
@@ -248,6 +275,8 @@ def main():
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--batch-size", type=int, choices=range(250, 2001), default=1250, metavar="250..2000")
     parser.add_argument("--keep-logs", action="store_true")
+    parser.add_argument("--public-edges", action="store_true",
+                        help="check gather and slide timing at public boundary indices/offsets")
     args = parser.parse_args()
     available = {geometry_label(*g) for g in GEOMETRIES}
     if set(args.geometry) - available:

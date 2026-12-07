@@ -597,6 +597,23 @@ test-rv64-vs-wfi-outcome: $(SIM) bootrom-build
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vs-wfi-outcome --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vs-wfi-outcome -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
+.PHONY: build-rv64-wfi-guest-controls-tests test-rv64-wfi-guest-controls
+build-rv64-wfi-guest-controls-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-wfi-guest-controls
+	set -e; for vu in 0 1; do for tw in 0 1; do for vtw in 0 1; do \
+		elf=$(TEST_BUILD_DIR)/rv64-wfi-guest-controls/vu-$$vu-tw-$$tw-vtw-$$vtw.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_VU=$$vu -DTEST_TW=$$tw -DTEST_VTW=$$vtw -T tb/sw/directed/rv64_arch.ld \
+			tb/sw/directed/rv64_wfi_guest_controls.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done; done; done
+
+test-rv64-wfi-guest-controls: $(SIM) bootrom-build build-rv64-wfi-guest-controls-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-wfi-guest-controls --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-wfi-guest-controls -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
 .PHONY: build-rv64-sv39-leaf-tests test-rv64-sv39-leaf
 build-rv64-sv39-leaf-tests:
 	mkdir -p $(TEST_BUILD_DIR)/rv64-sv39-leaf
@@ -985,6 +1002,7 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 		elf=$(TEST_BUILD_DIR)/rv64-vector-ldst/$$name.elf; \
 		$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
 			-T tb/sw/directed/rv64_arch.ld -DTEST_$$test_name -DEXPECT_SVPBMT=$(EXPERIMENTAL_SVPBMT) \
+			-DEXPECT_VECTOR_MISALIGNED=$(EXPERIMENTAL_RVA23_DISCOVERY) \
 			-DWHOLE_REGISTER=$$whole -DSTRIDED_ACCESS=$$strided -DINDEXED_ACCESS=$$indexed \
 			-DINDEXED_SEGMENT=$$segment_indexed "$$src" -o "$$elf"; \
 		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
@@ -992,6 +1010,35 @@ test-rv64-vector-ldst: $(SIM) bootrom-build
 	done
 	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-ldst --rom $(BOOTROM) \
 		-o $(TEST_OUT)/rv64-vector-ldst -t $(VECTOR_INT_TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: build-rv64-vector-zicclsm-tests test-rv64-vector-zicclsm
+build-rv64-vector-zicclsm-tests:
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-zicclsm
+	set -e; for mode in 0 1 2; do for sew in 16 32 64; do \
+		elf=$(TEST_BUILD_DIR)/rv64-vector-zicclsm/mode-$$mode-e$$sew.elf; \
+		$(RISCV_GCC) -march=rv64imach_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
+			-DTEST_MODE=$$mode -DTEST_SEW=$$sew -T tb/sw/directed/rv64_arch.ld \
+			tb/sw/directed/rv64_vector_zicclsm.S -o "$$elf"; \
+		$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
+		$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
+	done; done
+
+test-rv64-vector-zicclsm: $(SIM) bootrom-build build-rv64-vector-zicclsm-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-zicclsm --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-zicclsm -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
+
+.PHONY: test-rv64-vector-zicclsm-boundary
+test-rv64-vector-zicclsm-boundary: $(SIM) bootrom-build
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY)" = 1
+	mkdir -p $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary
+	$(RISCV_GCC) -march=rv64imac_zicsr_zve64x -mabi=lp64 -nostdlib -mno-relax \
+		-T tb/sw/directed/rv64_arch.ld tb/sw/directed/rv64_vector_zicclsm_boundary.S \
+		-o $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary/boundary.elf
+	$(RISCV_OBJCOPY) -O binary $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary/boundary.elf $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary/boundary.bin
+	$(PYTHON) tools/bin2hex.py 8 $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary/boundary.bin > $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary/boundary.elf.bin.hex
+	$(PYTHON) $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/rv64-vector-zicclsm-boundary --rom $(BOOTROM) \
+		-o $(TEST_OUT)/rv64-vector-zicclsm-boundary -t $(TEST_TIMEOUT) --require-pass-marker $(TEST_ARGS)
 
 .PHONY: test-rv64-vector-fp
 test-rv64-vector-fp: $(SIM) bootrom-build
@@ -1137,28 +1184,32 @@ test-rv64-pma-windows: $(SIM) bootrom-build
 PMA_APERTURE_TIMEOUT ?= 1200
 PMA_APERTURE_CHUNKS ?= $(if $(filter 1,$(RAM_LATENCY_SHIM)),16,1)
 PMA_APERTURE_JOBS ?= 1
-PMA_APERTURE_NAME = rv64-pma-aperture-$(PMA_APERTURE_CHUNKS)
-.PHONY: test-rv64-pma-aperture
-test-rv64-pma-aperture: $(SIM) bootrom-build
-	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
-	grep -Eq '(^| )-DSVCPU_RAM_SIZE_BYTES=134217728( |$$)' $(dir $(SIM))sim.cfg
+PMA_APERTURE_GUEST ?= 0
+PMA_APERTURE_NAME = rv64-pma-aperture-$(if $(filter 1,$(PMA_APERTURE_GUEST)),guest-,)$(PMA_APERTURE_CHUNKS)
+.PHONY: build-rv64-pma-aperture-tests test-rv64-pma-aperture
+build-rv64-pma-aperture-tests:
 	mkdir -p $(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME)
 	set -e; case "$(PMA_APERTURE_CHUNKS)" in 1|2|4|8|16|32|64) ;; *) exit 2;; esac; \
 	chunk=$$((0x8000000 / $(PMA_APERTURE_CHUNKS))); \
-	for mode in 0 1; do \
+	case "$(PMA_APERTURE_GUEST)" in 0) modes="0 1"; reserved=0x4000;; 1) modes=1; reserved=0x9000;; *) exit 2;; esac; \
+	for mode in $$modes; do \
 		i=0; while test "$$i" -lt "$(PMA_APERTURE_CHUNKS)"; do \
 			first=$$((0x80000000 + i * chunk)); \
 			end=$$((first + chunk)); \
-			if test "$$i" = 0; then first=$$((first + 0x4000)); fi; \
+			if test "$$i" = 0; then first=$$((first + reserved)); fi; \
 			elf=$(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME)/mode-$$mode-chunk-$$i.elf; \
-			$(RISCV_GCC) -march=rv64ima_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
-				-T tb/sw/directed/rv64_arch.ld -DPMA_SV39=$$mode -DPMA_TEST_FIRST=$$first -DPMA_TEST_END=$$end \
+			$(RISCV_GCC) -march=$(if $(filter 1,$(PMA_APERTURE_GUEST)),rv64imah,rv64ima)_zicsr_zifencei -mabi=lp64 -nostdlib -mno-relax \
+				-T tb/sw/directed/rv64_arch.ld -DPMA_SV39=$$mode -DPMA_GUEST=$(PMA_APERTURE_GUEST) -DPMA_TEST_FIRST=$$first -DPMA_TEST_END=$$end \
 				tb/sw/directed/rv64_pma_aperture.S -o "$$elf"; \
 			$(RISCV_OBJCOPY) -O binary "$$elf" "$$elf.bin"; \
 			$(PYTHON) tools/bin2hex.py 8 "$$elf.bin" > "$$elf.bin.hex"; \
 			i=$$((i + 1)); \
 		done; \
 	done
+
+test-rv64-pma-aperture: $(SIM) bootrom-build build-rv64-pma-aperture-tests
+	test "$(EXPERIMENTAL_RVA23_DISCOVERY):$(RAM_BACKEND)" = 1:sim
+	grep -Eq '(^| )-DSVCPU_RAM_SIZE_BYTES=134217728( |$$)' $(dir $(SIM))sim.cfg
 	$(PYTHON) -u $(TEST_RUNNER) $(SIM) $(TEST_BUILD_DIR)/$(PMA_APERTURE_NAME) --rom $(BOOTROM) \
 		-o $(TEST_OUT)/$(PMA_APERTURE_NAME) -t $(PMA_APERTURE_TIMEOUT) --jobs $(PMA_APERTURE_JOBS) \
 		--require-pass-marker $(TEST_ARGS)

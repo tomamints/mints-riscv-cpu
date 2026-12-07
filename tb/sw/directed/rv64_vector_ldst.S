@@ -431,6 +431,7 @@ after_vacant:
     la a1, input
     addi a1, a1, 1
     vsetivli zero, 2, e16, m1, tu, mu
+#if !EXPECT_VECTOR_MISALIGNED
     fault misaligned_load, after_misaligned, 4, a1, 0
 misaligned_load:
     vle16.v v8, (a1)
@@ -441,6 +442,7 @@ misaligned_store:
     vse16.v v8, (a1)
     j fail
 after_mis_store:
+#endif
     la a1, input
     vsetivli zero, 2, e16, m1, tu, mu
     csrwi vstart, 1
@@ -491,12 +493,16 @@ after_pmp:
     reserved_vector 0x00b58407      /* Packed mask load may not be masked. */
     reserved_vector 0x0285d427      /* Whole-register store encodes EEW=8. */
     addi a1, a1, 1
+#if !EXPECT_VECTOR_MISALIGNED
     fault whole_misaligned, after_whole_misaligned, 4, a1, 0
 whole_misaligned:
     vl1re16.v v8, (a1)
     j fail
 after_whole_misaligned:
     check s8, 13
+#else
+    check s8, 10
+#endif
     j pass
 #else
 #error Select a test

@@ -544,7 +544,13 @@ module memunit (
 	assign data_next_beat = {data_pmp_addr[XLEN-1:3], 3'b000} + Addr'(8);
 	assign data_pma_mapped = mmap_decode(data_pmp_addr, mmap_dbg_addr) != MMAP_UNKNOWN;
 	assign data_pma_split_fault = data_pma_mapped && data_crosses_word &&
+`ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+		(vector_ram_only ? (mmap_decode(data_next_beat, mmap_dbg_addr) != MMAP_RAM ||
+			data_next_beat >= MMAP_RAM_LIMIT) :
+			!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat)));
+`else
 		!(mmap_is_ram(data_next_beat) || mmap_is_rom(data_next_beat));
+`endif
 	assign data_pma_allow =
 `ifdef SVCPU_EXPERIMENTAL_H_VMEM
 		data_hlvx ? ((mmap_is_ram(data_pmp_addr) || mmap_is_rom(data_pmp_addr)) &&
@@ -552,7 +558,7 @@ module memunit (
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
 		vector_ram_only ? (mmap_decode(data_pmp_addr, mmap_dbg_addr) == MMAP_RAM &&
-			data_pmp_addr < MMAP_RAM_LIMIT &&
+			data_pmp_addr < MMAP_RAM_LIMIT && !data_pma_split_fault &&
 			!(state == TranslateWait && translated_io)) :
 `endif
 `ifdef SVCPU_EXPERIMENTAL_CMO
@@ -1028,12 +1034,17 @@ module memunit (
 								end else
 `endif
 `ifdef SVCPU_EXPERIMENTAL_VECTOR_LDST
+`ifndef SVCPU_EXPERIMENTAL_RVA23_DISCOVERY
+								// The smaller vector profiles retain aligned-only elements.
+								// Discovery handles ordinary RAM elements through the
+								// same checked split path as scalar Zicclsm accesses.
 								if (vector_ram_only && access_misaligned(ctrl.funct3, addr)) begin
 									fault_detail <= SV39_FAULT_NONE;
 									fault_cause <= ctrl.is_load ? LOAD_ADDRESS_MISALIGNED : STORE_AMO_ADDRESS_MISALIGNED;
 									fault_value <= addr;
 									state <= Fault;
 								end else
+`endif
 `endif
 								if (ctrl.is_amo && amo_misaligned(ctrl.funct3, addr)) begin
 									fault_detail <= SV39_FAULT_NONE;

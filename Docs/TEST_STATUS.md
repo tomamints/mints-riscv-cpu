@@ -3526,7 +3526,7 @@ make test-rv64-svnapot EXPERIMENTAL_RVA23_DISCOVERY=1 \
 | Fixed XLEN and B/V discovery | The candidate is RV64 at all supported privilege levels. `priv_xlen` checks the fixed widths. The candidate advertises the implemented B and V extensions. |
 | Trap codes and delegation | The separate 1.13 reference suite and `hedeleg` fixture cover CSR readback, including the allocated software-check and hardware-error delegation bits. This does not claim the optional features that generate those exceptions. |
 | PBMTE and A/D | Live PBMTE synchronization has directed cases for both translation stages. The candidate uses mandatory Svade fault-on-clear A/D. Svadu and its hardware A/D updates are not claimed. |
-| Misaligned atomicity granule | This is not required by the RVA23S64 profile. The qualifying scalar misaligned-access cases are covered separately under Zicclsm. No stronger atomicity claim is made. |
+| Misaligned atomicity granule | This is not required by the RVA23S64 profile. Scalar and, in the later correction, regular vector misaligned access to qualifying RAM are covered under Zicclsm. No stronger atomicity claim is made. |
 | HPM, timers and MSIP | The 1.13/Sha tests and guest HPM/Sstc fixtures cover selected pending, priority and delegation behaviors. The ACLINT MSIP fixture verifies that only bit zero is writable and readable in a 32-bit access. The optional Shlcofideleg extension and exhaustive interrupt concurrency are not claimed. |
 | MXR | The G-stage child receives MXR when translating an explicit access, but not for an implicit VS page-table read. The live nested-walker contract verifies the sampled control at that interface. |
 | PBMT I/O ordering and the rest of H | The existing memory-path and directed privilege probes are scoped evidence. This review does not exhaust all legal instruction, cause, permission and ordering combinations. |
@@ -3549,6 +3549,78 @@ ACT4.
 [Privileged 1.13 change list](https://docs.riscv.org/reference/isa/v20260120/priv/priv-preface.html),
 [RVA23 v1.0](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 and [MXR clarification](https://github.com/riscv/riscv-isa-manual/pull/1543).
+
+The later vector-alignment candidate replays **145/145 directed cases
+per RAM model** across 21 targets, in addition to the WFI and
+vector-alignment matrices. That replay covers all eight Sha components
+through CSR-bank and trap-value invariants, Direct trap entry, Bare and
+Sv39/Sv39x4 transitions, plus the H, timer, cache maintenance and
+guest-interrupt exercises. This candidate has fixed 64-bit modes,
+no guest external interrupt lines (GEILEN=0), hardware A/D updates
+out of scope (Svade), and no debug address triggers. The direct-mode
+trap vector, trap-value address and ordinary guest translation
+requirements remain in scope. Page-selected I/O ordering has only
+the scoped memory-path evidence above, not a complete ordering proof.
+
+#### Discovery vector element alignment
+
+`Zicclsm` covers ordinary misaligned vector as well as scalar memory
+accesses in qualifying main memory. The discovery candidate previously
+trapped all misaligned vector elements before their normal RAM access
+could complete. Discovery now reuses the checked scalar split-access
+path for those elements. Both beats must qualify for vector RAM access,
+and a cross-page element must complete both translations and access
+checks before either data beat is issued. The earlier aligned-only
+experimental vector configuration is unchanged. This does not add
+misaligned AMOs, vector I/O access, or atomic split loads and stores.
+
+The new fixtures combine EEW 16, 32 and 64 with M/Bare, HS/Sv39, and
+VS/Sv39 plus Sv39x4. They exchange distinct bytes using unit-stride,
+strided, indexed, segmented and fault-only-first instructions, including
+elements crossing a 2 MiB leaf boundary. They check the result bytes,
+guard bytes, and the successful fault-only-first outcome. The old
+discovery simulator fails all **9/9** cases. The corrected normal, delayed
+(seed 177) and IRQ builds pass **9/9** each. The same ELFs pass **9/9**
+on Sail 0.16. A separate boundary test passes with normal and delayed
+RAM, checking that a split element cannot read or write beyond the
+RAM aperture, and that the in-range bytes and load destination are
+untouched.
+
+```sh
+make test-rv64-vector-zicclsm test-rv64-vector-zicclsm-boundary \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+```
+
+[RVA23U64 requirements](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
+and the [profile maintainers' Zicclsm clarification](https://github.com/riscv/riscv-profiles/issues/202).
+
+#### Guest WFI controls and ACT4 disposition
+
+`test-rv64-wfi-guest-controls` crosses VS/VU with all values of
+`mstatus.TW` and `hstatus.VTW`. It checks the allowed completion or
+exception, saved mode, PC and instruction value. The unconstrained
+VS case pairs a locally enabled pending virtual timer with global
+guest interrupts disabled. All eight combinations pass on normal,
+delayed and ACT4 IRQ builds.
+
+The pinned ACT4 VS WFI timeout binary expects no trap. The IRQ run
+instead records a supervisor trap with the virtual-instruction
+exception and the WFI instruction value. Immediate trapping in that
+case is legal. `tools/act4/audit_rva23_replay.py` reconciles every
+pinned ELF and preserves the raw failure while recording the separate
+local disposition. It rejects other failures, an unexpected trap
+diagnostic, or a missing independent matrix. This is not an upstream
+waiver or a certification result.
+
+```sh
+make test-rv64-wfi-guest-controls \
+  EXPERIMENTAL_RVA23_DISCOVERY=1 DCACHE_LINE_COUNT=512 DCACHE_STORE_BUFFER_DEPTH=8
+python3 tools/act4/audit_rva23_replay.py ACT_OUTPUT ACT_RUN IRQ_SIM BOOTROM \
+  SAIL_JSON DIRECTED_IRQ_LOGS --act-revision 8885b81f0ec407feed6e17ec17da5f8728429357
+```
+
+[Hypervisor WFI rules](https://docs.riscv.org/reference/isa/v20240411/priv/hypervisor.html#_hypervisor_status_register_hstatus)
+and [upstream test-plan discussion](https://github.com/riscv/riscv-arch-test/issues/2511).
 
 ### Instruction encodings in supervisor trap values
 

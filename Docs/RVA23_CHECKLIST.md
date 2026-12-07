@@ -67,7 +67,7 @@ for the behaviors and configurations it exercises, not a compliance claim.
 | Ziccif | Candidate PMA ACT4, [single-fetch-beat selector proof][control-proof] and [aligned fetch/DMA UVM replay][candidate-memory] | State which regions qualify as coherent, cacheable main memory. Verify that supported naturally aligned instruction reads cannot tear. |
 | Ziccrse | Candidate PMA ACT4, [D-cache drain/bypass and RAM-bus progress proofs][lrsc-progress], [page-table cache-read transitions][dcache-ptw], [nested walker progress and two cold 4 KiB walks within one LR/SC pair][cold-lrsc], [per-page Bare/Sv39 loop sweep][qualification-followup], and DMA regression | Complete the full-core progress argument across translation and memory arbitration. Keep the RAM service and interference assumptions explicit. |
 | Ziccamoa | Candidate PMA ACT4, [host and guest alias tests with all nine AMOs at both widths][candidate-memory] and [RAM arbiter/Zaamo serialization proof with DMA][control-proof] | Check each required AMO width and operation across the complete memory path and every qualifying region and master. |
-| Zicclsm | ACT4, directed cross-page cases, [whole-aperture page sweep and symbolic byte lanes][qualification-followup] | Check all required scalar access sizes for qualifying main memory, including split accesses. Keep fault behavior for non-qualifying regions separate. |
+| Zicclsm | ACT4, [scalar aperture sweep and symbolic byte lanes][qualification-followup], and [misaligned vector elements across translation boundaries][vector-alignment] | Retain scalar and regular vector access checks for qualifying RAM. A split access must not issue a beat to a non-qualifying region. Misaligned AMOs and atomicity of misaligned accesses are separate. |
 | Za64rs | Candidate PMA ACT4, [local invalidation proof][control-proof], and [setup/consumption in the composed path with word-lane, adjacent-write and overlap tests][lrsc-progress] | Retain the tested eight-byte footprint through all qualifying paths. Keep constrained LR/SC eventual success separate. |
 | Zihintpause | Candidate matched scalar ACT4 including the pause hint | Retain legal, no-result execution. No throttling effect is required for this implementation. |
 | Zic64b | Candidate 64-byte build configuration and Linux CBO check | Check all applicable cache geometries, alignment and matching CBO size declarations. |
@@ -97,9 +97,10 @@ the RTL, before any page-selected memory-type override. The
 [standalone discovery device tree](../platform/riscv_cpu_rva23_candidate.dts)
 inherits a 64 MiB RAM window from its RVV fixture. Linux enumeration of
 that smaller window does not qualify the remainder of the simulator RAM.
-Separate host and two-stage guest bare-metal probes pass in four scratch
-windows, including both sides of the 64 MiB boundary and near the upper
-end of simulator RAM. The modeled DMA is not a cache-snooping agent. Its
+Separate host and two-stage guest bare-metal window probes cover both
+sides of the 64 MiB boundary and near the upper end of simulator RAM.
+The guest aperture fixture also supports sampling each scratch page and
+each intervening boundary under active Sv39 and Sv39x4. The modeled DMA is not a cache-snooping agent. Its
 shared buffers are covered by a software-managed CBO handoff, not a
 coherent DMA or multi-hart claim.
 Boot ROM, MMIO and unmapped regions are outside this main-memory claim.
@@ -240,14 +241,16 @@ ordering or forward-progress case.
    firmware hashes, and reference inputs. Both post-MXR simulator builds
    pass [Linux/RVV, Supm and the KVM guest][post-mxr-replay]. Keep these
    results separate from the matching ACT4 build with the IRQ fixture.
-   Repeat affected checks after RTL changes. The DE0-CV and default
+   The later vector alignment correction requires a separate replay;
+   do not attach the earlier Linux or ACT4 results to its executable. The DE0-CV and default
    simulator builds are not part of this claim.
 2. **Resolve the ACT4 disposition.** The pinned raw result is
    **3,223/3,224**, with no case left unrun. Keep the VS WFI case recorded
-   as a raw failure. An independent check supports the architectural
-   behavior, but does not change the pinned result. For a clean upstream
-   result, replay a checker that accepts the permitted outcomes, or record
-   the applicable upstream disposition. Keep historical probe baselines
+   as a raw failure. The independent [guest WFI matrix][guest-wfi-matrix]
+   and raw UART diagnostic justify the local architectural disposition.
+   They do not waive the upstream verdict. For a clean upstream result,
+   replay a checker that accepts the permitted outcomes, or record an
+   applicable upstream disposition. Keep historical probe baselines
    separate, including the [Bare-mode PMP results][pmp-boundary].
 3. **Close requirements not settled by the ACT4 count.** Record evidence
    and explicit assumptions for each mandatory row above. Finish the
@@ -277,6 +280,8 @@ ordering or forward-progress case.
    manifest with the release. Distinguish project validation evidence from
    any separate RISC-V certification result.
 
+[vector-alignment]: TEST_STATUS.md#discovery-vector-element-alignment
+[guest-wfi-matrix]: TEST_STATUS.md#guest-wfi-controls-and-act4-disposition
 [live-register-timing]: TEST_STATUS.md#live-register-producerconsumer-timing
 [post-mxr-replay]: TEST_STATUS.md#privileged-113-delta-review
 [translated-atomic-cache]: TEST_STATUS.md#cold-two-stage-lrsc-translation

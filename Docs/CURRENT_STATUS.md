@@ -100,7 +100,7 @@ ties selected architectural advertisement and Linux DT capabilities to
 an explicit simulator configuration. It does not change the original
 integration flags, default build or validated DE0-CV profile.
 
-The latest [qualification replay](TEST_STATUS.md#privileged-113-delta-review)
+The post-MXR [qualification baseline](TEST_STATUS.md#privileged-113-delta-review)
 records **3,223/3,224** pinned upstream ACT4 cases with none unrun on
 the IRQ test build. The raw VS WFI failure remains recorded. The matching
 normal and separately identified `-O3` builds both passed Linux/RVV, all
@@ -108,8 +108,10 @@ normal and separately identified `-O3` builds both passed Linux/RVV, all
 [KVM guest BusyBox replay](TEST_STATUS.md#privileged-113-delta-review).
 Separate [timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
 cover 22 vector geometries, guest RAM atomics and software-managed CPU/DMA
-buffer handoff. These results do not establish general PMA, Zkt/Zvkt or
-complete Supervisor 1.13/Sha behavior.
+buffer handoff. A subsequent candidate change adds [misaligned vector
+elements in normal RAM](TEST_STATUS.md#discovery-vector-element-alignment).
+Its test results are recorded separately. The candidate does not claim
+complete RVA23S64 conformance.
 
 
 The RVA23S64 audit is separate from the physical DE0-CV Linux results. The
