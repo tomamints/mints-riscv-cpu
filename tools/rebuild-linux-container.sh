@@ -13,7 +13,7 @@ case "$profile" in
   *) echo "Unknown PLATFORM_PROFILE: $profile" >&2; exit 2 ;;
 esac
 kernel_image=build/external/linux-out/Image-linux-6.12-riscv64-busybox-$mode-initramfs$suffix
-sources() {
+host-sources() {
   if [[ ! -f /sources/linux-6.12/Makefile ]]; then
     curl -fL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz -o /sources/linux-6.12.tar.xz
     echo 'b1a2562be56e42afb3f8489d4c2a7ac472ac23098f1ef1c1e40da601f54625eb  /sources/linux-6.12.tar.xz' | sha256sum -c -
@@ -22,9 +22,33 @@ sources() {
   if [[ ! -d build/external/opensbi/.git ]]; then
     git clone --depth 1 --branch v1.3.1 https://github.com/riscv-software-src/opensbi.git build/external/opensbi
   fi
+}
+
+busybox_archive() {
+  local archive=/sources/busybox-1.36.1.tar.bz2
+  local sha=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
+  local url
+  if [[ -f $archive ]] && printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -; then
+    return
+  fi
+  for url in \
+    https://busybox.net/downloads/busybox-1.36.1.tar.bz2 \
+    https://sources.buildroot.net/busybox/busybox-1.36.1.tar.bz2; do
+    if curl --fail --location --silent --show-error --connect-timeout 10 --max-time 120 \
+      "$url" -o "$archive.tmp" &&
+      printf '%s  %s\n' "$sha" "$archive.tmp" | sha256sum -c -; then
+      mv -- "$archive.tmp" "$archive"
+      return
+    fi
+  done
+  rm -f -- "$archive.tmp"
+  echo "Could not download the verified BusyBox 1.36.1 archive" >&2
+  return 1
+}
+
+guest-sources() {
   if [[ ! -f build/toolchain-src/busybox/Makefile ]]; then
-    curl -fL --retry 3 https://busybox.net/downloads/busybox-1.36.1.tar.bz2 -o /sources/busybox-1.36.1.tar.bz2
-    echo 'b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314  /sources/busybox-1.36.1.tar.bz2' | sha256sum -c -
+    busybox_archive
     mkdir -p build/toolchain-src/busybox
     tar -xjf /sources/busybox-1.36.1.tar.bz2 --strip-components=1 -C build/toolchain-src/busybox
   fi
@@ -33,6 +57,11 @@ sources() {
     mkdir -p /sources/musl-cross-make
     tar -xzf /sources/musl-cross-make.tar.gz --strip-components=1 -C /sources/musl-cross-make
   fi
+}
+
+sources() {
+  host-sources
+  guest-sources
 }
 
 toolchain() {
@@ -132,7 +161,7 @@ if [[ "$stage" == all ]]; then
   fi
 else
   case "$stage" in
-    sources|toolchain|firmware|busybox|kernel|simulator|image) run_stage "$stage" ;;
+    sources|host-sources|guest-sources|toolchain|firmware|busybox|kernel|simulator|image) run_stage "$stage" ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac
 fi

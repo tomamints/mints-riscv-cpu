@@ -23,10 +23,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Check the smoke-test result monitor
         run: python3 -m unittest discover -s tools -p test_run_h_kvm_smoke.py
-      - name: Prepare the pinned toolchain, source tree and firmware
+      - name: Prepare the pinned toolchain, host sources and firmware
         run: |
           docker build -f Dockerfile.linux -t "$DOCKER_IMAGE" .
-          for stage in sources firmware; do
+          for stage in host-sources firmware; do
             docker run --rm --init -v "$PWD:/repo" -v "$SOURCES_VOLUME:/sources" \
               -e JOBS "$DOCKER_IMAGE" bash tools/rebuild-linux-container.sh "$stage"
           done
@@ -36,7 +36,7 @@ jobs:
       - name: Build and validate the Linux guest on the scheduled run
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          for stage in toolchain busybox kernel; do
+          for stage in guest-sources toolchain busybox kernel; do
             docker run --rm --init -v "$PWD:/repo" -v "$SOURCES_VOLUME:/sources" \
               -e JOBS "$DOCKER_IMAGE" bash tools/rebuild-linux-container.sh "$stage"
           done
