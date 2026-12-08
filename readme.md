@@ -163,9 +163,13 @@ Additional details: [current status and profile comparison](Docs/CURRENT_STATUS.
 
 ## Scope and limitations
 
-The validated userspace uses static RV64IMAC / LP64 binaries. Floating-point
-F/D, vector execution, SMP/cache coherence and full RVA23 compliance are not
-claimed. The board root filesystem is a RAM-based initramfs; microSD is additional
+The baseline simulator and the validated DE0-CV profile run static RV64IMAC /
+LP64 userspace. Floating-point F/D, vector execution and hypervisor support
+are exercised separately in [opt-in Verilator configurations](Docs/TEST_STATUS.md#opt-in-linux-isa-discovery-candidate),
+not in the default simulator or the FPGA profile. SMP, cache coherence and full
+RVA23S64 compliance are not claimed.
+
+The board root filesystem is a RAM-based initramfs. microSD is additional
 storage. Long-duration stability and 250 Hz board operation are not established.
 Experimental write-back cache support is outside the validated board profile.
 

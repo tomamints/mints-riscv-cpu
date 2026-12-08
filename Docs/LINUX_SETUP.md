@@ -124,6 +124,11 @@ controller. It is not full hypervisor conformance or FPGA signoff.
 The GitHub workflow runs the short API/MMIO probe for changes and the
 full guest boot on its weekly schedule or when manually dispatched. A
 fresh host-only build does not require a guest kernel image.
+The [full GitHub Actions run](https://github.com/tomamints/mints-riscv-cpu/actions/runs/47965218004)
+built the Linux host and guest from source on a GitHub-hosted Ubuntu
+runner and reached both `BUSYBOX-TEST-PASS` and `KVM-GUEST-SMOKE-PASS`.
+That run used the H-only Verilator profile. The vector and discovery
+configurations below have separate verification results.
 
 ### KVM and RVV on the same simulator
 
@@ -184,17 +189,22 @@ the transfer data. `+TRACE_WINDOW_BEGIN=<cycle> +TRACE_WINDOW_END=<cycle>`
 limits retirement output to an inclusive decimal cycle range.
 These options are simulation-only.
 
-To boot the ordinary, non-virtualized BusyBox Linux image on that
-simulator, use the legacy device tree and the same simulator executable:
+To boot ordinary, non-virtualized BusyBox Linux on the discovery
+simulator, first build the candidate executable above and the legacy
+Linux and OpenSBI inputs from [Build and run in Verilator](#build-and-run-in-verilator).
+This check uses the legacy device tree and does not require the KVM
+replay to have finished.
 
 ```sh
 docker run --rm --init -v "$PWD:/repo" -w /repo mints-linux-verilator:5.046 bash -ec '
-  d=build/rv64-integration/plain-linux
-  make opensbi-ram-image linux-bootrom-build PLATFORM_BUILD_DIR="$d" \
+  sim=build/isa-discovery/candidate/obj/sim
+  d=build/isa-discovery/candidate/plain-linux
+  test -x "$sim" || { echo "Build the discovery candidate executable first." >&2; exit 1; }
+  make opensbi-ram-image linux-bootrom-build PLATFORM_PROFILE=legacy PLATFORM_BUILD_DIR="$d" \
     OPENSBI_BIN=build/external/opensbi/build/platform/generic/firmware/fw_jump.bin \
     LINUX_IMAGE_BIN=build/external/linux-out/Image-linux-6.12-riscv64-busybox-autotest-initramfs
   exec python3 tools/run-h-kvm-smoke.py --plain-linux --log "$d/uart.log" -- \
-    build/rv64-integration/obj/sim "$d/bootrom_linux.hex" "$d/opensbi_ram.hex" 2200000000
+    "$sim" "$d/bootrom_linux.hex" "$d/opensbi_ram.hex" 2200000000
 '
 ```
 
