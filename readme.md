@@ -61,6 +61,12 @@ table below for the settings used by the two Linux environments.
 
 ## Verification
 
+The [v0.1.0-rc.1 source release candidate](Docs/releases/v0.1.0-rc.1.md) records
+the final regression for the opt-in Verilator configuration, including
+standalone Linux/RVV, a Linux KVM guest through BusyBox, and **3,223/3,224**
+fixed ACT4 cases. The known WFI failure remains in that count. This is
+not a full RVA23S64 or FPGA qualification.
+
 - **Linux simulation:** Verilator boots OpenSBI, Linux and BusyBox through
   `BUSYBOX-TEST-PASS`.
 - **RV64 architectural tests:** ACT4 and seeded Sail/Spike comparisons run in Verilator.

@@ -241,9 +241,9 @@ ordering or forward-progress case.
    firmware hashes, and reference inputs. Both post-MXR simulator builds
    pass [Linux/RVV, Supm and the KVM guest][post-mxr-replay]. Keep these
    results separate from the matching ACT4 build with the IRQ fixture.
-   The later vector alignment correction requires a separate replay;
-   do not attach the earlier Linux or ACT4 results to its executable. The DE0-CV and default
-   simulator builds are not part of this claim.
+   The [v0.1.0-rc.1 verification manifest](releases/v0.1.0-rc.1-evidence.json)
+   records the separate final replay after the vector alignment correction.
+   The DE0-CV and default simulator builds are outside its scope.
 2. **Resolve the ACT4 disposition.** The pinned raw result is
    **3,223/3,224**, with no case left unrun. Keep the VS WFI case recorded
    as a raw failure. The independent [guest WFI matrix][guest-wfi-matrix]

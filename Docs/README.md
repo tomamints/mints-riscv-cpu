@@ -11,6 +11,7 @@ separate; use the appropriate profile when building.
 | Physical board wiring, build and boot (Japanese) | [DE0-CV Linux guide](../fpga/de0-cv/soc/README.md) |
 | Linux profiles and software stack | [Linux setup](LINUX_SETUP.md) |
 | Dependencies and recovery after deleting build outputs | [Rebuild from clean](REBUILD_FROM_CLEAN.md) |
+| Release candidate, scope and reproduction | [v0.1.0-rc.1 release notes](releases/v0.1.0-rc.1.md) |
 | What was actually tested | [Test status](TEST_STATUS.md) |
 | Meaning of the Linux boot milestones | [Linux validation scope](LINUX_MILESTONES.md) |
 | Simulation correctness / performance workloads | [Linux baseline](LINUX_BASELINE.md) |

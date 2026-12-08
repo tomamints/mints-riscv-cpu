@@ -108,10 +108,12 @@ normal and separately identified `-O3` builds both passed Linux/RVV, all
 [KVM guest BusyBox replay](TEST_STATUS.md#privileged-113-delta-review).
 Separate [timing and memory-path checks](TEST_STATUS.md#candidate-vector-timing-and-memory-path-acceptance)
 cover 22 vector geometries, guest RAM atomics and software-managed CPU/DMA
-buffer handoff. A subsequent candidate change adds [misaligned vector
-elements in normal RAM](TEST_STATUS.md#discovery-vector-element-alignment).
-Its test results are recorded separately. The candidate does not claim
-complete RVA23S64 conformance.
+buffer handoff. The later [v0.1.0-rc.1 source release candidate](releases/v0.1.0-rc.1.md)
+adds regular misaligned vector accesses to qualifying RAM. Its separate
+final replay passed Linux/RVV, Supm, KVM guest BusyBox and the RAM aperture
+sweep on the recorded builds. ACT4 again reports **3,223/3,224**, with the
+known VS WFI failure. The candidate does not claim complete RVA23S64
+conformance.
 
 
 The RVA23S64 audit is separate from the physical DE0-CV Linux results. The

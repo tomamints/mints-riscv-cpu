@@ -1,0 +1,143 @@
+{
+  "release": "v0.1.0-rc.1",
+  "status": "source-release-candidate",
+  "full_rva23s64_conformance_claimed": false,
+  "riscv_certification_claimed": false,
+  "tested_implementation_revision": "e77ae9778f29bcc18a8b4ab246c9558e4fc8d2c3",
+  "memunit_rtl_sha256": "7e978d7e7ad845175bf65bbfadbdbd80ae4b37b14fe74a47d47eb1b319618aed",
+  "scope": {
+    "platform": "single-hart opt-in Verilator simulation",
+    "ram_bytes": 134217728,
+    "cache_block_bytes": 64,
+    "excluded": [
+      "default simulator",
+      "DE0-CV FPGA"
+    ]
+  },
+  "build": {
+    "container_platform": "linux/arm64",
+    "recorded_image_id": "sha256:51ea578442bbbb18b30ae73301e64c17689f822c3a12fdb0dfc0f59469e86fa9",
+    "verilator": "5.046",
+    "sail": "0.16",
+    "make": {
+      "EXPERIMENTAL_RVA23_DISCOVERY": 1,
+      "DCACHE_LINE_COUNT": 512,
+      "DCACHE_STORE_BUFFER_DEPTH": 8,
+      "OPT_FAST": "-O3",
+      "OPT_SLOW": "-O2"
+    },
+    "roles": {
+      "normal": {
+        "ACT4_EXT_IRQ": 0,
+        "RAM_LATENCY_SHIM": 0
+      },
+      "shim": {
+        "ACT4_EXT_IRQ": 0,
+        "RAM_LATENCY_SHIM": 1
+      },
+      "irq": {
+        "ACT4_EXT_IRQ": 1,
+        "RAM_LATENCY_SHIM": 0
+      }
+    }
+  },
+  "delayed_ram_plusargs": {
+    "RAM_SHIM_SEED": 177,
+    "RAM_SHIM_RSP_MIN": 7,
+    "RAM_SHIM_RSP_MAX": 56,
+    "RAM_SHIM_READY_MAX": 13,
+    "RAM_SHIM_REFRESH_PERIOD": 173,
+    "RAM_SHIM_REFRESH_LEN": 19
+  },
+  "simulator_artifacts": {
+    "normal": {
+      "binary_sha256": "665dab0d553beb05dd8ceeeca9773233e8bbd10399cdb298f5d5694e5d98a5f1",
+      "sim_cfg_sha256": "9de922fdf096cec3bdb86ac9c6e393032e2c5bbeaf560c30e91ce457cba790a8"
+    },
+    "shim": {
+      "binary_sha256": "42ecd2250591be1cebef4c6c7c20677e8ac041902cd50ffb928ab3ea3ae65c51",
+      "sim_cfg_sha256": "ba8d14c83e2771a86b243d4c2715d0944883c960a02e9e8fc491650c91c264f1"
+    },
+    "irq": {
+      "binary_sha256": "33590e38bdfe8ed5b1da5c68ded846733c363379f9f08143950ce0fbcd0e1860",
+      "sim_cfg_sha256": "c2000c57e96adff293f8f4648925d31437438374e879f2ccbd9d5cdf8cbca832"
+    }
+  },
+  "linux_fixture_images": {
+    "rvv": {
+      "bootrom_sha256": "41cf0c3c0216b1a925e88513dbb66bf381e98aff5d21d9c95f4bfd8f3803c302",
+      "ram_sha256": "ff6bdac0b0b12d0a91d63d34e11eb771699c5f1941cb144b50a9b7882beaea3f"
+    },
+    "supm": {
+      "bootrom_sha256": "41cf0c3c0216b1a925e88513dbb66bf381e98aff5d21d9c95f4bfd8f3803c302",
+      "ram_sha256": "abe5f06f2556a2769271d57cfe5ba6ab6790600cc9a83591b80d98bf9cf7e4fc"
+    },
+    "kvm": {
+      "bootrom_sha256": "874f672a05011bac9ca59e0b0ac2e38ed257c115f9be983ec243621e7b63c603",
+      "ram_sha256": "1b06b12721575f311f9d33ff14d29febcb90e193d35a1bcd1c94139f4b583dca"
+    }
+  },
+  "act4": {
+    "upstream_revision": "8885b81f0ec407feed6e17ec17da5f8728429357",
+    "sail_config_sha256": "78dce5802be90ec70e5c66f767b6cac75fecc43c719984b7f0206680e8f98f4c",
+    "bootrom_sha256": "ab873ad99c28299c0c7bbc98159a28f5fefb35a9804cb82081e8762f08b6a93a",
+    "elf_verdict_ledger_sha256": "aa3d129ccd502e040c378a32c4cdb0a386864e85e5467620a43e23e30964b793",
+    "selected": 3224,
+    "passed": 3223,
+    "failed": 1,
+    "unrun": 0,
+    "wfi": {
+      "case": "priv/InterruptsS/InterruptsS_wfi_timeout_VS-00.elf",
+      "raw_status": "fail",
+      "elf_sha256": "7350ca8dbce78f9372ce0b43da6aa61ca1efdbb70780b0a32e2fffb32041a0df",
+      "local_disposition": "allowed-architectural-outcome",
+      "upstream_waiver": false,
+      "discussion": "https://github.com/riscv/riscv-arch-test/issues/2511"
+    }
+  },
+  "other_results": {
+    "s64_and_memory_directed_each_ram_model": {
+      "pass": 145,
+      "selected": 145
+    },
+    "wfi_matrix_each_build": {
+      "pass": 8,
+      "selected": 8
+    },
+    "misaligned_vector_each_build_and_sail": {
+      "pass": 9,
+      "selected": 9
+    },
+    "misaligned_vector_boundary_each_ram_model": {
+      "pass": 1,
+      "selected": 1
+    },
+    "pma_aperture_each_ram_model": {
+      "host_pass": 32,
+      "two_stage_guest_pass": 16,
+      "selected": 48
+    },
+    "public_index_vector_timing_each_ram_model": {
+      "matched": 3328,
+      "selected": 3328,
+      "geometries": 22
+    },
+    "formal_contracts_passed": [
+      "discovery_ram_map_contract",
+      "scalar_ram_lanes_contract",
+      "translated_atomic_cache_contract",
+      "lrsc_repeated_retry_contract"
+    ],
+    "standalone_linux_rvv": "pass",
+    "linux_supm": {
+      "pass": 61,
+      "skipped": 0
+    },
+    "linux_kvm_markers": [
+      "KVM-HOST-SMOKE-PASS",
+      "KVM-VECTOR-CONTEXT-PASS",
+      "BUSYBOX-TEST-PASS",
+      "KVM-GUEST-SMOKE-PASS"
+    ]
+  }
+}
